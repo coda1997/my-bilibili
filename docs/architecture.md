@@ -90,12 +90,28 @@ an imaginary testing layer that has no executable behavior.
 ## Delivery control plane
 
 Separate the product from development tooling. The initial Go `dev` command
-records evidence and runs deterministic checks. It does not choose agents,
-approve changes, or implement an autonomous workflow.
+records evidence and runs deterministic checks. `internal/orchestrator` adds
+the scoped [Phase 2 controller](../specs/0032-go-dag-orchestrator/spec.md):
+`dev orchestrate plan` computes deterministic earliest execution waves with
+disjoint write scopes, `packet` renders bounded assignments with exact input
+hashes and resolved commit SHAs, and `run` executes those waves in isolated
+detached Git worktrees. It has no dependency on product business packages.
 
-A later controller should own scheduling, budgets, bounded retries, trusted
-policy versions, execution isolation, and promotion decisions. Agent outputs
-are inputs to those decisions, not authority to change the rules.
+The controller verifies write scope with `internal/spec`, runs canonical
+`internal/check.Run`, persists state for resume, and enforces cumulative R4
+repair/failure/review budgets through Schema v2 `internal/runlog`. Git admin
+mutations and state writes are serialized; a failed wave integration rolls
+back to its baseline. Task `checks` strings remain declarative and are never
+executed as shell commands. Worker adapters use direct argv subprocesses.
+
+After integration, the controller either writes an independent review handoff
+packet or dispatches a distinct reviewer command in a fresh worktree and
+verifies that the candidate stayed unchanged. Worktrees provide isolation,
+not a security sandbox; custom commands must honor their assigned role.
+`awaiting-independent-review` and `reviewed` both leave the run open. Neither
+status grants technical acceptance, human policy approval, or merge authority.
+There is no autonomous push, PR creation, branch merge, or self-approval.
+Controller outputs remain evidence for independent review and human decisions.
 
 ## Decisions
 

@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-11-25. The accepted macOS P0 client is on `master`:
+Updated 2026-12-01. The accepted macOS P0 client is on `master`:
 [PR #16](https://github.com/coda1997/my-bilibili/pull/16) was squash-merged as
 [`ec4e275`](https://github.com/coda1997/my-bilibili/commit/ec4e27514e9021658205b1c0dc1ddb97b0992bac).
 The earlier Ubuntu fullscreen fixture timeout on `ec4e275` was stabilized using
@@ -10,7 +10,15 @@ Phase 0 workflow hygiene ([PR #20](https://github.com/coda1997/my-bilibili/pull/
 [`66f00fc`](https://github.com/coda1997/my-bilibili/commit/66f00fc70420d506fbd4fbc50adbd14df0133ab1))
 and Ubuntu-race + cross-compilation CI ([PR #21](https://github.com/coda1997/my-bilibili/pull/21),
 [`f5a7fd3`](https://github.com/coda1997/my-bilibili/commit/f5a7fd3c305d5a8ef4a137f68324cc33e71b80cf))
-have landed on `master`. See [CI evidence](#verification-and-availability).
+have landed on `master`. Phase 1 structured telemetry, R4 guardrails, and
+cross-OS import boundaries ([PR #22](https://github.com/coda1997/my-bilibili/pull/22),
+`2456de0`) have also landed on `master`.
+Phase 2 Go DAG controller and CLI integration are implemented and independently
+code-reviewed locally at `b1419cc` under
+[spec 0032](specs/0032-go-dag-orchestrator/spec.md)
+([handoff 0045](reports/0045-phase2-dag-orchestrator.md)), pending candidate PR
+CI and separate human policy/merge approval. See
+[CI evidence](#verification-and-availability).
 
 This is the only file that carries current state. Update it in the same change
 that moves the state. History lives in `reports/` and `git log`; agents do not
@@ -47,18 +55,25 @@ Exit criteria are in [stage zero](docs/stage-zero.md).
 
 ## Next actions
 
-- Review and approve the Phase 1 structured telemetry, R4 guardrails, and
-  cross-OS import boundary Draft PR ([spec 0031](specs/0031-dev-structured-telemetry-guardrails/spec.md))
-  after CI passes (modifies `internal/spec`, `internal/runlog`, `cmd/dev`,
-  `internal/architecture`, and workflow docs, requiring separate human policy approval).
+- Push `codex/phase2-dag-orchestrator` (upon owner authorization) to run exact-candidate
+  PR CI (`Check (ubuntu-24.04)`) for Phase 2 ([spec 0032](specs/0032-go-dag-orchestrator/spec.md),
+  [handoff 0045](reports/0045-phase2-dag-orchestrator.md)); obtain separate human
+  policy approval before merge. Technical review is not policy or merge approval.
 - Continue post-P0 desktop client slices (`0028` manual walkthrough / `0029`
-  bounded guest probe) and Phase 2 Go DAG controller planning.
+  bounded guest probe) within their existing approval boundaries.
+- Plan Phase 3 RSI reflection/evaluation after reviewing Phase 2 evidence;
+  Phase 3 implementation is outside the current scope.
 
 ## Owner action queue
 
 No owner action or further account verification is pending for P0. Portable
 libmpv distribution, signing/notarization, Windows playback and a public
 release are separate work.
+
+For Phase 2 (`codex/phase2-dag-orchestrator`, reviewed code candidate `b1419cc`),
+authorize pushing the branch and opening a Draft PR for Ubuntu PR CI, then
+review the control-plane/policy changes and decide policy adoption and merge
+once CI passes. The Go controller cannot approve policy or merge.
 
 ## Follow-ups
 
@@ -68,11 +83,15 @@ release are separate work.
 - LOG-ADV-001 was addressed by the account-pane integration at `cc039a8`: an
   unconfirmed save no longer claims no credentials were stored. Disposition
   closed without another review round or remote issue.
+- Phase 2 code-review advisories (`CR-01`..`CR-03`, [handoff 0045](reports/0045-phase2-dag-orchestrator.md#found-not-done)):
+  prioritize `Agent error`/`OutputMessage` ahead of raw `Stdout`/`Stderr` inside the 4 MiB agent log cap (`controller.go`), reject `.agent/runs` and `.agent/orchestrator` in `ValidateWorktreeRoot` (`git.go`), and prune missing worktree metadata in `RemoveWorktree` (`git.go`). Deferred under R2/R5 (no spec violation; 0 remote issues filed).
 
 ## Verification and availability
 
 | Revision / scope | Result | Evidence |
 | --- | --- | --- |
+| Phase 1 `master` at `2456de0` (PR #22) | Landed: structured telemetry, R4 guardrails, and cross-OS import boundaries; PR CI passed. | [PR #22](https://github.com/coda1997/my-bilibili/pull/22) · [PR #22 CI](https://github.com/coda1997/my-bilibili/actions/runs/45623522978) |
+| Phase 2 local candidate `b1419cc` (spec 0032) | All 7 canonical `dev check --race` steps, 4-target `CGO_ENABLED=0` cross-compilation (`darwin`/`windows`), and independent neon code review (`approve`, 0 BLOCKING, 4 ADVISORY) passed on macOS arm64. Ubuntu PR CI and separate human policy approval pending; Windows worktree runtime remains `not-tested`. | [Handoff 0045](reports/0045-phase2-dag-orchestrator.md) · [Contract](specs/0032-go-dag-orchestrator/spec.md#verification-matrix) |
 | `master` push at `f5a7fd3` (PR #21) | Ubuntu race checks and `darwin`/`windows` cross-compilation (`go vet` + `go build`, default and `-tags e2e`) passed. | [Master CI (`f5a7fd3`)](https://github.com/coda1997/my-bilibili/actions/runs/45433019721) |
 | `master` push at `a3e8fe0` | macOS and Ubuntu race checks and the Windows check all passed (including stabilized fullscreen fixtures from `c6a9152`). | [Master CI (`a3e8fe0`)](https://github.com/coda1997/my-bilibili/actions/runs/44429566237) · [Master CI (`c6a9152`)](https://github.com/coda1997/my-bilibili/actions/runs/44427348642) |
 | PR #16 head `2d3fcd5` (CI tested merge `8e24962`) | macOS and Ubuntu race checks passed; the standard Windows check passed. | [PR CI](https://github.com/coda1997/my-bilibili/actions/runs/44318195874) |
