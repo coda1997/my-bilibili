@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "spec_id": "0032-go-dag-orchestrator",
+  "tasks": [
+    {
+      "id": "ORC-001",
+      "title": "Implement DAG wave planner and minimal context packet renderer",
+      "depends_on": [],
+      "write_paths": [
+        "internal/orchestrator/dag.go",
+        "internal/orchestrator/dag_test.go",
+        "internal/orchestrator/packet.go",
+        "internal/orchestrator/packet_test.go"
+      ],
+      "acceptance": [
+        "ORC-AC-01"
+      ],
+      "checks": [
+        "go test -count=1 -race ./internal/orchestrator -run 'Test(BuildPlan|BuildPacket)'",
+        "go run ./cmd/dev check --race"
+      ]
+    },
+    {
+      "id": "ORC-002",
+      "title": "Implement pluggable CLI runner, Git worktree lifecycle, and atomic state store",
+      "depends_on": [],
+      "write_paths": [
+        "internal/orchestrator/runner.go",
+        "internal/orchestrator/runner_test.go",
+        "internal/orchestrator/git.go",
+        "internal/orchestrator/git_test.go",
+        "internal/orchestrator/state.go",
+        "internal/orchestrator/state_test.go"
+      ],
+      "acceptance": [
+        "ORC-AC-02"
+      ],
+      "checks": [
+        "go test -count=1 -race ./internal/orchestrator -run 'Test(ExecRunner|Worktree|VerifyWorktreeScope|CherryPick|State)'",
+        "go run ./cmd/dev check --race"
+      ]
+    },
+    {
+      "id": "ORC-003",
+      "title": "Implement wave-by-wave DAG controller with R4 repair loop, resume, and review gate",
+      "depends_on": [
+        "ORC-001",
+        "ORC-002"
+      ],
+      "write_paths": [
+        "internal/orchestrator/controller.go",
+        "internal/orchestrator/controller_test.go"
+      ],
+      "acceptance": [
+        "ORC-AC-03"
+      ],
+      "checks": [
+        "go test -count=1 -race ./internal/orchestrator",
+        "go run ./cmd/dev check --race"
+      ]
+    },
+    {
+      "id": "ORC-004",
+      "title": "Wire dev orchestrate CLI commands, offline CLI tests, and workflow documentation",
+      "depends_on": [
+        "ORC-003"
+      ],
+      "write_paths": [
+        "cmd/dev/main.go",
+        "cmd/dev/orchestrate.go",
+        "cmd/dev/orchestrate_test.go",
+        "docs/architecture.md",
+        "docs/workflow.md",
+        "docs/testing.md",
+        "STATUS.md"
+      ],
+      "acceptance": [
+        "ORC-AC-04"
+      ],
+      "checks": [
+        "go test -count=1 -race ./internal/orchestrator ./cmd/dev",
+        "go run ./cmd/dev check --race"
+      ]
+    }
+  ]
+}
