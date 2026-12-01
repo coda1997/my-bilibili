@@ -95,6 +95,42 @@ When the skill-creator tooling is available, also run its bundled
 tool path/version and any unavailable validation; this external authoring
 check is not a Python runtime requirement for the Go project.
 
+## Orchestrator offline checks
+
+The [Phase 2 controller contract](../specs/0032-go-dag-orchestrator/spec.md)
+and [workflow](workflow.md#task-dag-orchestration) define these CLI surfaces:
+
+```sh
+go run ./cmd/dev orchestrate plan --spec specs/<id>
+go run ./cmd/dev orchestrate packet --spec specs/<id> --role implementation --task <task-id> --base <rev>
+go run ./cmd/dev orchestrate packet --spec specs/<id> --role code-review --base <rev> --head <rev> --out <file>
+go run ./cmd/dev orchestrate run --spec specs/<id> --run <run-id> --race
+go test -count=1 -race ./internal/check ./internal/orchestrator ./cmd/dev
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...
+```
+
+Execution requires an authorized clean control checkout and an open Schema v2
+run created with `dev run new`. The default worker is a live CLI adapter;
+running `dev orchestrate run` is separate from running the offline test suite.
+Use the full canonical `dev check --race` for candidate verification, and
+`dev verify-scope --spec specs/<id> --task <task-id> --base <rev>` for scope.
+
+Default `go test` makes zero live LLM calls. Planner/packet tests use controlled
+spec snapshots; runner/controller tests use deterministic fakes and local
+helper subprocesses in temporary Git repos. `TestOrchestrate` CLI tests exercise
+JSON and flag guards, resolved revisions, regular-file output, parallel waves,
+handoff and command review, resume, and structured halt/failure summaries.
+The CLI integration seam replaces only canonical checks with a fast injected
+function while still running real custom worker/reviewer subprocesses via
+`GO_WANT_HELPER_PROCESS=1`. This proves process/filesystem wiring and controller
+behavior, not live model quality or a particular provider installation.
+
+Race tests establish behavior on the actual test host. macOS/Ubuntu tests and
+Windows cross-compilation leave real Windows runtime `git worktree`
+orchestration **not-tested**; they do not prove Windows process, locking, or
+cleanup behavior. Independent review, exact-candidate PR CI, and separate human
+policy approval remain additional requirements.
+
 ## Native macOS client checks
 
 Use an unlocked Mac with the development libmpv installed. Build the fixture

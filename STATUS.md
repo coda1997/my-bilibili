@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-11-25. The accepted macOS P0 client is on `master`:
+Updated 2026-12-01. The accepted macOS P0 client is on `master`:
 [PR #16](https://github.com/coda1997/my-bilibili/pull/16) was squash-merged as
 [`ec4e275`](https://github.com/coda1997/my-bilibili/commit/ec4e27514e9021658205b1c0dc1ddb97b0992bac).
 The earlier Ubuntu fullscreen fixture timeout on `ec4e275` was stabilized using
@@ -10,7 +10,13 @@ Phase 0 workflow hygiene ([PR #20](https://github.com/coda1997/my-bilibili/pull/
 [`66f00fc`](https://github.com/coda1997/my-bilibili/commit/66f00fc70420d506fbd4fbc50adbd14df0133ab1))
 and Ubuntu-race + cross-compilation CI ([PR #21](https://github.com/coda1997/my-bilibili/pull/21),
 [`f5a7fd3`](https://github.com/coda1997/my-bilibili/commit/f5a7fd3c305d5a8ef4a137f68324cc33e71b80cf))
-have landed on `master`. See [CI evidence](#verification-and-availability).
+have landed on `master`. Phase 1 structured telemetry, R4 guardrails, and
+cross-OS import boundaries ([PR #22](https://github.com/coda1997/my-bilibili/pull/22),
+`2456de0`) have also landed on `master`.
+Phase 2 Go DAG controller and CLI integration are implemented locally under
+[spec 0032](specs/0032-go-dag-orchestrator/spec.md), pending independent code
+review, candidate PR CI, and separate human policy approval. See
+[CI evidence](#verification-and-availability).
 
 This is the only file that carries current state. Update it in the same change
 that moves the state. History lives in `reports/` and `git log`; agents do not
@@ -47,18 +53,23 @@ Exit criteria are in [stage zero](docs/stage-zero.md).
 
 ## Next actions
 
-- Review and approve the Phase 1 structured telemetry, R4 guardrails, and
-  cross-OS import boundary Draft PR ([spec 0031](specs/0031-dev-structured-telemetry-guardrails/spec.md))
-  after CI passes (modifies `internal/spec`, `internal/runlog`, `cmd/dev`,
-  `internal/architecture`, and workflow docs, requiring separate human policy approval).
+- Complete independent code review and exact-candidate PR CI for Phase 2
+  ([spec 0032](specs/0032-go-dag-orchestrator/spec.md)); obtain separate human
+  policy approval before merge. Local implementation/checks are not approval.
 - Continue post-P0 desktop client slices (`0028` manual walkthrough / `0029`
-  bounded guest probe) and Phase 2 Go DAG controller planning.
+  bounded guest probe) within their existing approval boundaries.
+- Plan Phase 3 RSI reflection/evaluation after reviewing Phase 2 evidence;
+  Phase 3 implementation is outside the current scope.
 
 ## Owner action queue
 
 No owner action or further account verification is pending for P0. Portable
 libmpv distribution, signing/notarization, Windows playback and a public
 release are separate work.
+
+For Phase 2, review the workflow-policy changes and decide policy adoption and
+merge after the independent code review and candidate PR CI are available.
+Those evidence gates are still pending; the Go controller cannot approve them.
 
 ## Follow-ups
 
@@ -73,6 +84,9 @@ release are separate work.
 
 | Revision / scope | Result | Evidence |
 | --- | --- | --- |
+| Phase 1 `master` at `2456de0` (PR #22) | Landed: structured telemetry, R4 guardrails, and cross-OS import boundaries; PR CI passed. | [PR #22](https://github.com/coda1997/my-bilibili/pull/22) · [PR #22 CI](https://github.com/coda1997/my-bilibili/actions/runs/45623522978) |
+| Phase 2 local implementation (spec 0032) | Controller and CLI/docs integrated locally; independent code review, candidate PR CI, and human policy approval pending. | [Contract and verification matrix](specs/0032-go-dag-orchestrator/spec.md#verification-matrix) |
+| ORC-004 local checks, macOS arm64 (uncommitted from `6a1c693`) | Required package race tests and Windows amd64 cross-build passed. Full canonical check passed steps 1–5, then stopped at repository-wide tests: loopback bind permission errors and playback smoke fixture failures; step 7 was not reached. | `go test -count=1 -race ./internal/check ./internal/orchestrator ./cmd/dev`; `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...`; `dev check --race`. Windows worktree runtime remains not-tested. |
 | `master` push at `f5a7fd3` (PR #21) | Ubuntu race checks and `darwin`/`windows` cross-compilation (`go vet` + `go build`, default and `-tags e2e`) passed. | [Master CI (`f5a7fd3`)](https://github.com/coda1997/my-bilibili/actions/runs/45433019721) |
 | `master` push at `a3e8fe0` | macOS and Ubuntu race checks and the Windows check all passed (including stabilized fullscreen fixtures from `c6a9152`). | [Master CI (`a3e8fe0`)](https://github.com/coda1997/my-bilibili/actions/runs/44429566237) · [Master CI (`c6a9152`)](https://github.com/coda1997/my-bilibili/actions/runs/44427348642) |
 | PR #16 head `2d3fcd5` (CI tested merge `8e24962`) | macOS and Ubuntu race checks passed; the standard Windows check passed. | [PR CI](https://github.com/coda1997/my-bilibili/actions/runs/44318195874) |

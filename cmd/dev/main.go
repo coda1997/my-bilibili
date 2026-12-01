@@ -24,6 +24,9 @@ import (
 const usage = `Usage:
   dev check [--race] [--run <id>]
   dev verify-scope --spec specs/<id> --task <task-id> [--base <rev>] [--head <rev>]
+  dev orchestrate plan --spec specs/<id>
+  dev orchestrate packet --spec specs/<id> --role <implementation|code-review> --base <rev> [--task <task-id>] [--head <rev>] [--run <run-id>] [--worktree <path>] [--out <file>]
+  dev orchestrate run --spec specs/<id> --run <run-id> [--worker-profile codex-gpt-6.1-sol-high|custom] [--worker-cmd <json-array>] [--reviewer-mode handoff|command] [--reviewer-cmd <json-array>] [--max-parallel N] [--worktree-root <rel-dir>] [--timeout <duration>] [--resume] [--keep-worktrees] [--race]
   dev run new --spec specs/<id> [--allow-dirty]
   dev run list
   dev run status --id <id> [--events]
@@ -81,6 +84,8 @@ func execute(ctx context.Context, root string, args []string, out, errOut io.Wri
 		return recordedCheck(ctx, root, store, *id, *race, out, check.Run)
 	case "verify-scope":
 		return verifyScopeCommand(ctx, root, args[1:], out, errOut)
+	case "orchestrate":
+		return orchestrateCommand(ctx, root, store, args[1:], out, errOut)
 	case "run":
 		return runCommand(root, store, args[1:], out, errOut)
 	default:

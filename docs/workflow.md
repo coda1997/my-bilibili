@@ -5,7 +5,8 @@
 The intended workflow is lead planning, independent architecture review,
 contract freeze, isolated implementation, candidate integration, deterministic
 checks, independent risk-based reviews, bounded repair, and controlled merge.
-It is a protocol first. Only the local evidence recorder and checks exist now.
+The local evidence recorder, deterministic checks, and scoped Go DAG controller
+support this protocol; review and human approval remain separate gates.
 
 The owner adopted the five task-scope/check/review policies on 2026-11-10.
 See the [adoption record](../reports/0003-policy-adoption.md) for the exact
@@ -147,6 +148,75 @@ and start a new one if recovery cannot establish integrity.
 The control checkout owns these paths. Worktree-specific copies are not a
 shared database. Multi-host execution, authenticated writers, idempotent
 distributed dispatch, and automatic stale-lock recovery are out of scope.
+
+## Task-DAG orchestration
+
+The [Phase 2 contract](../specs/0032-go-dag-orchestrator/spec.md) adds planning,
+assignment rendering, and execution for a reviewed task graph:
+
+```sh
+go run ./cmd/dev orchestrate plan --spec specs/<id>
+go run ./cmd/dev orchestrate packet --spec specs/<id> --role implementation --task <task-id> --base <rev>
+go run ./cmd/dev orchestrate packet --spec specs/<id> --role code-review --base <rev> --head <rev> --out <file>
+go run ./cmd/dev run new --spec specs/<id>
+go run ./cmd/dev orchestrate run --spec specs/<id> --run <run-id> --race
+```
+
+`plan` prints deterministic JSON waves, with task IDs sorted and disjoint write
+paths within each wave. `packet` resolves Git revisions to exact commit SHAs,
+includes frozen-input hashes and verbatim acceptance criteria, and writes
+Markdown to stdout or a regular `--out` file (symlinks are rejected). A
+`code-review` packet may name one `--task` or omit it for the whole run;
+`implementation` requires a task and disallows `--head`. `--run` and
+`--worktree` optionally identify the run and display the assigned worktree.
+Packets grant no additional authority.
+
+`run` requires a clean control checkout and an open Schema v2 run whose frozen
+spec/task hashes match the current spec. Use it only within authorized
+implementation scope: it creates detached worktrees, commits verified task
+changes locally, and cherry-picks them onto the control checkout. Parallel
+tasks start from the same wave baseline; waves integrate in task-ID order.
+`--max-parallel` defaults to `1` and must be at least `1`. Worktrees default to
+`.agent/worktrees`; `--worktree-root` selects another safe ASCII path under
+`.agent/`. `--timeout` sets a non-negative per-agent duration (`0` disables it).
+`--keep-worktrees` retains final worktrees for inspection.
+
+The default worker profile, `codex-gpt-6.1-sol-high`, invokes `codex exec -m
+copilot/gpt-6.1-sol` with high reasoning effort and the role's sandbox option.
+`--worker-profile custom --worker-cmd '<json-array>'` selects an explicit argv
+adapter. No shell is invoked: JSON must contain a single nonempty string
+array with a nonblank executable. Exact argument tokens `{workdir}`,
+`{output_file}`, `{task_id}`, `{role}`, and `{sandbox}` are substituted;
+the assignment is sent on stdin. The preset rejects `--worker-cmd`; custom
+requires it. Task `checks` strings are never executed. Scope verification and
+canonical `internal/check.Run` determine task validation.
+
+The default `--reviewer-mode handoff` writes a read-only review packet into
+the run's evidence, returns `awaiting-independent-review`, and leaves the run
+open. It rejects `--reviewer-cmd`. For a separately authorized independent
+review command, use `--reviewer-mode command --reviewer-cmd '<json-array>'`;
+this requires a command distinct from the worker's argv template. Review runs
+in a fresh detached worktree and must exit cleanly without modifying files or
+HEAD. The preset's review sandbox is `read-only`; custom adapters must honor
+the read-only contract themselves. Only an unchanged successful review
+records a formal round and returns `reviewed`. That status records command
+completion, not a parsed approval verdict; the run stays open for a human
+decision.
+
+Controller state lives at `.agent/orchestrator/<run-id>.json`, alongside the
+run recorder rather than inside its immutable event stream. `--resume` checks
+hashes and integrated ancestry, skips completed tasks, preserves cumulative
+R4 budgets, and can continue a handoff directly into command review. State and
+run evidence are controller-owned. Do not edit them or frozen inputs manually.
+Repeated failures or exhausted budgets halt as `needs-human`; only recorded
+explicit human direction may extend the R4 allowance. A structured run summary
+is printed even for `needs-human` or `failed`, with a nonzero exit status.
+
+The controller never pushes, creates a PR, merges branches, files issues,
+approves its own work, or adopts workflow policy. Independent technical review,
+candidate PR CI, and separate human policy/merge approval remain required.
+Windows compilation does not establish Windows `git worktree` runtime behavior;
+see [test boundaries](testing.md#orchestrator-offline-checks).
 
 ## Risk lanes
 
