@@ -26,11 +26,10 @@
 | Native macOS `preview-smoke` (all 5 stages) | Matched binaries (`app` `fd49f1c9...`, `driver` `425de7b6...`): `recommendations` (8), `client` (54), `full` (30), `source` (25), `danmaku` (30) | Pass (147/147 checks) | Local `darwin/arm64` synthetic fixtures under `.agent/runs/20261202T123325Z-809cee452405/evidence/` |
 | Independent architecture review | Pre-freeze Round 2/3 (`0a7cddbf-65d3-4967-b180-a79ac75a8231`, neon) | **`proceed`** | Closed `REC-AR-05`..`10`; 0 open findings |
 | Independent code review | Round 1/3 (`ef6edecc-4f6e-49ab-8316-d5dd84082f68`, neon) on `a274df1` | **`approve`** | 0 `BLOCKING`, 0 `ADVISORY`; 0/5 remote issues |
-| Candidate PR CI | GitHub Actions `Check (ubuntu-24.04)` | Pending | Triggered via Draft PR |
-| Bounded live guest walkthrough | Rebuilt normal developer app (`.agent/0029-live-walkthrough/my-bilibili.app`, SHA-256 `31f7918064c75b20aef5692a4870c668a0868e9307b2ccd0811023ed5a9bd2c8`) | Pending | Owner live guest check (1 first batch, 1 「换一换」, 1 Play/Back; zero login/Keychain) |
+| Candidate PR CI (initial head `312169c`) | GitHub Actions `Check (ubuntu-24.04)` ([run 46897977182](https://github.com/coda1997/my-bilibili/actions/runs/46897977182)) | Pass | Ubuntu 24.04 `--race` + 4-target cross-compilation |
+| Bounded live guest walkthrough | Rebuilt normal developer app (`.agent/0029-live-walkthrough/my-bilibili.app`, SHA-256 `31f7918064c75b20aef5692a4870c668a0868e9307b2ccd0811023ed5a9bd2c8`) launched on macOS (`darwin/arm64`, 2026-12-02); owner reported `功能正常` (exit code `0`) and noted multiple UX polish items deferred on hold for a future UX pass | Pass (functional) | Owner bounded live macOS walkthrough; UX polish intentionally deferred |
 
 ## Remaining
 
-- Candidate PR CI (`Check (ubuntu-24.04)`) on the PR head.
-- Owner confirmation of the bounded live guest walkthrough on the rebuilt normal macOS developer build before Scheme B merge.
 - Signed-in personalized recommendations remain deferred to a separate follow-up slice with dedicated test-account probe authorization.
+- Desktop UX polish items observed during the 2026-12-02 live walkthrough are explicitly held for a dedicated future UX pass (not blocking functional acceptance of `0029`).
