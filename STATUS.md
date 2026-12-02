@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-01. The accepted macOS P0 client is on `master`:
+Updated 2026-12-02. The accepted macOS P0 client is on `master`:
 [PR #16](https://github.com/coda1997/my-bilibili/pull/16) was squash-merged as
 [`ec4e275`](https://github.com/coda1997/my-bilibili/commit/ec4e27514e9021658205b1c0dc1ddb97b0992bac).
 The earlier Ubuntu fullscreen fixture timeout on `ec4e275` was stabilized using
@@ -13,12 +13,16 @@ and Ubuntu-race + cross-compilation CI ([PR #21](https://github.com/coda1997/my-
 have landed on `master`. Phase 1 structured telemetry, R4 guardrails, and
 cross-OS import boundaries ([PR #22](https://github.com/coda1997/my-bilibili/pull/22),
 `2456de0`) have also landed on `master`.
-Phase 2 Go DAG controller and CLI integration are implemented and independently
-code-reviewed locally at `b1419cc` under
-[spec 0032](specs/0032-go-dag-orchestrator/spec.md)
-([handoff 0045](reports/0045-phase2-dag-orchestrator.md)), pending candidate PR
-CI and separate human policy/merge approval. See
-[CI evidence](#verification-and-availability).
+Phase 2 Go DAG controller and CLI integration
+([PR #23](https://github.com/coda1997/my-bilibili/pull/23), `99d2dc1`) have landed
+on `master`; [PR #23 CI](https://github.com/coda1997/my-bilibili/actions/runs/46687059742)
+passed. Phase 3 metrics, R8 reflection, frozen offline evals, TCB promotion guard
+and CLI/policy docs are implemented locally under
+[spec 0033](specs/0033-rsi-metrics-reflect-evals/spec.md), pending controller
+integration of RSI-004, exact-candidate independent code review, candidate PR CI
+and separate human policy/merge approval. Scheme B takes effect only upon that
+separate approval and merge of the Phase 3 PR; this candidate grants no new
+remote or merge authority. See [verification](#verification-and-availability).
 
 This is the only file that carries current state. Update it in the same change
 that moves the state. History lives in `reports/` and `git log`; agents do not
@@ -55,14 +59,20 @@ Exit criteria are in [stage zero](docs/stage-zero.md).
 
 ## Next actions
 
-- Push `codex/phase2-dag-orchestrator` (upon owner authorization) to run exact-candidate
-  PR CI (`Check (ubuntu-24.04)`) for Phase 2 ([spec 0032](specs/0032-go-dag-orchestrator/spec.md),
-  [handoff 0045](reports/0045-phase2-dag-orchestrator.md)); obtain separate human
-  policy approval before merge. Technical review is not policy or merge approval.
+- Integrate RSI-004 into the Phase 3 candidate ([spec 0033](specs/0033-rsi-metrics-reflect-evals/spec.md)),
+  freeze its exact source identity, rerun canonical `dev check --race` in an
+  environment permitting local loopback listeners and resolve the observed
+  out-of-scope target-smoke failures through the controller, then run all four
+  cross-compilation targets and obtain independent code review. Open a
+  Draft PR on `codex/phase3-rsi-loop` only with existing explicit remote
+  authorization; record candidate PR CI and obtain separate human policy
+  approval and merge decision. Technical review/eval eligibility is not policy
+  adoption or merge approval.
 - Continue post-P0 desktop client slices (`0028` manual walkthrough / `0029`
   bounded guest probe) within their existing approval boundaries.
-- Plan Phase 3 RSI reflection/evaluation after reviewing Phase 2 evidence;
-  Phase 3 implementation is outside the current scope.
+- After independent code review, the controller writes the sanitized Phase 3
+  handoff and records the reviewed candidate and PR CI evidence. Do not treat
+  local worker checks or a dirty working tree as clean-candidate acceptance.
 
 ## Owner action queue
 
@@ -70,10 +80,15 @@ No owner action or further account verification is pending for P0. Portable
 libmpv distribution, signing/notarization, Windows playback and a public
 release are separate work.
 
-For Phase 2 (`codex/phase2-dag-orchestrator`, reviewed code candidate `b1419cc`),
-authorize pushing the branch and opening a Draft PR for Ubuntu PR CI, then
-review the control-plane/policy changes and decide policy adoption and merge
-once CI passes. The Go controller cannot approve policy or merge.
+For Phase 3 (`codex/phase3-rsi-loop`, [spec 0033](specs/0033-rsi-metrics-reflect-evals/spec.md)),
+review the prepared candidate and authorize pushing/opening its Draft PR if not
+already explicitly authorized, then decide separate human policy adoption and
+merge after independent code review and candidate PR CI pass. Review time is
+not estimated yet; the controller must supply the exact reviewed candidate,
+evidence and proposed policy before this decision. This unblocks Scheme B
+activation only upon approval and merge. Every TCB PR always retains a separate
+explicit human policy approval and merge decision; the Go controller/eval
+report cannot supply either.
 
 ## Follow-ups
 
@@ -84,14 +99,19 @@ once CI passes. The Go controller cannot approve policy or merge.
   unconfirmed save no longer claims no credentials were stored. Disposition
   closed without another review round or remote issue.
 - Phase 2 code-review advisories (`CR-01`..`CR-03`, [handoff 0045](reports/0045-phase2-dag-orchestrator.md#found-not-done)):
-  prioritize `Agent error`/`OutputMessage` ahead of raw `Stdout`/`Stderr` inside the 4 MiB agent log cap (`controller.go`), reject `.agent/runs` and `.agent/orchestrator` in `ValidateWorktreeRoot` (`git.go`), and prune missing worktree metadata in `RemoveWorktree` (`git.go`). Deferred under R2/R5 (no spec violation; 0 remote issues filed).
+  addressed in Phase 3 task RSI-002: preserve `Agent error`/`OutputMessage` ahead
+  of noisy raw logs, reject reserved run/state worktree roots and prune missing
+  worktree registrations. Discriminating regression tests are integrated;
+  Phase 3 independent code review and candidate PR CI remain pending. No remote
+  issues were filed for these advisories.
 
 ## Verification and availability
 
 | Revision / scope | Result | Evidence |
 | --- | --- | --- |
 | Phase 1 `master` at `2456de0` (PR #22) | Landed: structured telemetry, R4 guardrails, and cross-OS import boundaries; PR CI passed. | [PR #22](https://github.com/coda1997/my-bilibili/pull/22) · [PR #22 CI](https://github.com/coda1997/my-bilibili/actions/runs/45623522978) |
-| Phase 2 local candidate `b1419cc` (spec 0032) | All 7 canonical `dev check --race` steps, 4-target `CGO_ENABLED=0` cross-compilation (`darwin`/`windows`), and independent neon code review (`approve`, 0 BLOCKING, 4 ADVISORY) passed on macOS arm64. Ubuntu PR CI and separate human policy approval pending; Windows worktree runtime remains `not-tested`. | [Handoff 0045](reports/0045-phase2-dag-orchestrator.md) · [Contract](specs/0032-go-dag-orchestrator/spec.md#verification-matrix) |
+| Phase 2 `master` at `99d2dc1` (PR #23, spec 0032) | Landed: Go DAG controller and CLI integration; candidate PR CI passed. Windows worktree runtime remains `not-tested`. | [PR #23](https://github.com/coda1997/my-bilibili/pull/23) · [PR #23 CI](https://github.com/coda1997/my-bilibili/actions/runs/46687059742) · [Contract](specs/0032-go-dag-orchestrator/spec.md#verification-matrix) |
+| Phase 3 RSI-004 local uncommitted worker changes (spec 0033) | CLI/policy docs implemented; targeted race tests across all five assigned packages, the real offline eval (6/6 required), Windows amd64 cross-build and write scope passed on macOS arm64. Canonical spec/workflow validation (20 files), formatting, tidy and vet passed; the full race step failed outside RSI-004 on denied loopback listeners and three target-smoke media-failure assertions, so the final canonical build step was not reached. Clean integrated candidate, independent code review, candidate PR CI and separate human policy/merge approval remain pending; Scheme B is not yet effective. | [Contract](specs/0033-rsi-metrics-reflect-evals/spec.md#verification-matrix) · [Offline checks](docs/testing.md#rsi-offline-checks) |
 | `master` push at `f5a7fd3` (PR #21) | Ubuntu race checks and `darwin`/`windows` cross-compilation (`go vet` + `go build`, default and `-tags e2e`) passed. | [Master CI (`f5a7fd3`)](https://github.com/coda1997/my-bilibili/actions/runs/45433019721) |
 | `master` push at `a3e8fe0` | macOS and Ubuntu race checks and the Windows check all passed (including stabilized fullscreen fixtures from `c6a9152`). | [Master CI (`a3e8fe0`)](https://github.com/coda1997/my-bilibili/actions/runs/44429566237) · [Master CI (`c6a9152`)](https://github.com/coda1997/my-bilibili/actions/runs/44427348642) |
 | PR #16 head `2d3fcd5` (CI tested merge `8e24962`) | macOS and Ubuntu race checks passed; the standard Windows check passed. | [PR CI](https://github.com/coda1997/my-bilibili/actions/runs/44318195874) |

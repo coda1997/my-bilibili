@@ -58,8 +58,13 @@ Assign roles with `docs/templates/assignment.md`.
   is needed. Keep assignments scoped and preserve reviewer independence.
 - Do not claim independent review when the implementation author performed it.
 - Do not claim a playback, platform, packaging, or CI check that was not run.
-- Preserve existing user work. Do not commit, push, publish, or change remote
-  settings without a request to do so.
+- Preserve existing user work and honor the assignment's commit/write limits.
+  Remote actions and merge decisions follow
+  [Scheme B](docs/workflow.md#tiered-remote-and-tcb-policy), effective only upon
+  separate human policy approval and merge of the Phase 3 PR. Until then,
+  pushes and Draft PRs require explicit authorization. TCB PRs always require
+  separate explicit human policy approval and merge decision; release and
+  remote settings changes require their own authorization.
 - Keep secrets, live account cookies, signed media URLs, and private media out
   of specifications, fixtures, logs, screenshots, and reports.
 
@@ -76,9 +81,14 @@ Assign roles with `docs/templates/assignment.md`.
   remaining blockers in `STATUS.md` before handing off. Only sanitized final
   conclusions go in `reports/`. Do not manually edit published run events or frozen inputs.
 - The local recorder is an observability tool, not a trusted merge gate.
-- Run records never substitute for independent review. Changes to checks,
-  workflow policy, task scope, or CI need separate human review before use as
-  trusted automation policy.
+- Use `dev metrics` to summarize validated run history, `dev reflect` for
+  non-authoritative R8 proposals, and `dev eval` for the frozen offline suite
+  and A/B comparison. None is independent approval or merge authority.
+- Run records never substitute for independent review. Apply the canonical TCB
+  boundary and [Scheme B](docs/workflow.md#tiered-remote-and-tcb-policy): every
+  TCB PR requires separate human policy approval and merge decision. Mutable
+  changes retain contract review, independent review and candidate PR CI;
+  eval eligibility never waives these gates.
 
 ## Code review rules
 
