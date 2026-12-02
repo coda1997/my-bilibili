@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "spec_id": "0033-rsi-metrics-reflect-evals",
+  "tasks": [
+    {
+      "id": "RSI-001",
+      "title": "Implement TCB promotion guard, run metrics aggregator, and R8 reflection engine",
+      "depends_on": [],
+      "write_paths": [
+        "internal/rsi/tcb.go",
+        "internal/rsi/tcb_test.go",
+        "internal/rsi/metrics.go",
+        "internal/rsi/metrics_test.go",
+        "internal/rsi/reflect.go",
+        "internal/rsi/reflect_test.go"
+      ],
+      "acceptance": [
+        "RSI-AC-01"
+      ],
+      "checks": [
+        "go test -count=1 -race ./internal/rsi -run 'Test(ClassifyChangePaths|Metrics|Reflect)'",
+        "go run ./cmd/dev check --race"
+      ]
+    },
+    {
+      "id": "RSI-002",
+      "title": "Address Phase 2 orchestrator advisories CR-01 through CR-03 with regression tests",
+      "depends_on": [],
+      "write_paths": [
+        "internal/orchestrator/controller.go",
+        "internal/orchestrator/controller_test.go",
+        "internal/orchestrator/git.go",
+        "internal/orchestrator/git_test.go"
+      ],
+      "acceptance": [
+        "RSI-AC-02"
+      ],
+      "checks": [
+        "go test -count=1 -race ./internal/orchestrator",
+        "go run ./cmd/dev check --race"
+      ]
+    },
+    {
+      "id": "RSI-003",
+      "title": "Implement frozen offline workflow eval suite and A/B TCB promotion comparator",
+      "depends_on": [
+        "RSI-001",
+        "RSI-002"
+      ],
+      "write_paths": [
+        "evals/suite.json",
+        "internal/rsi/evals.go",
+        "internal/rsi/evals_test.go"
+      ],
+      "acceptance": [
+        "RSI-AC-03"
+      ],
+      "checks": [
+        "go test -count=1 -race ./internal/rsi",
+        "go run ./cmd/dev check --race"
+      ]
+    },
+    {
+      "id": "RSI-004",
+      "title": "Wire dev metrics, reflect, and eval CLI commands and reconcile Scheme B policy docs",
+      "depends_on": [
+        "RSI-003"
+      ],
+      "write_paths": [
+        "cmd/dev/main.go",
+        "cmd/dev/rsi.go",
+        "cmd/dev/rsi_test.go",
+        "AGENTS.md",
+        "docs/architecture.md",
+        "docs/workflow.md",
+        "docs/pull-requests.md",
+        "docs/agent-convergence.md",
+        "docs/testing.md",
+        "STATUS.md"
+      ],
+      "acceptance": [
+        "RSI-AC-04"
+      ],
+      "checks": [
+        "go test -count=1 -race ./internal/rsi ./internal/orchestrator ./cmd/dev ./internal/check ./internal/architecture",
+        "go run ./cmd/dev check --race"
+      ]
+    }
+  ]
+}
