@@ -81,11 +81,20 @@ func scenarioEnvironment(in []string, socket, fixtureScenario, clientScenario, h
 		}
 		return childEnvironment(in, socket, fixtureScenario), nil
 	}
-	if fixtureScenario != "" || !validClientScenario(clientScenario) || !filepath.IsAbs(historyDir) {
+	if fixtureScenario != "" || !validClientScenario(clientScenario) {
 		return nil, errors.New("invalid synthetic client scenario")
 	}
-	env := childEnvironment(in, socket, "")
-	return append(env, "MY_BILIBILI_E2E_CLIENT_SCENARIO="+clientScenario, "MY_BILIBILI_E2E_HISTORY_DIR="+historyDir), nil
+	env := append(childEnvironment(in, socket, ""), "MY_BILIBILI_E2E_CLIENT_SCENARIO="+clientScenario)
+	if clientScenario == "browse" {
+		if historyDir != "" {
+			return nil, errors.New("browse requires memory history")
+		}
+		return env, nil
+	}
+	if !filepath.IsAbs(historyDir) {
+		return nil, errors.New("invalid synthetic client history directory")
+	}
+	return append(env, "MY_BILIBILI_E2E_HISTORY_DIR="+historyDir), nil
 }
 func (p *ownedProcess) exited() bool {
 	if p.reaped {

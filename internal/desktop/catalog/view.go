@@ -25,13 +25,14 @@ type View struct {
 	controller     Controller
 	open           func(catalog.Entry) error
 	covers         CoverRenderer
-	query, entry   string
 	listQuery      string
 	list           *gui.ListState
 	rows           []catalog.Summary
 	phase          catalog.SearchPhase
 	actionError    string
 	hidden, closed bool
+	opening        catalog.VideoID
+	restore        catalog.VideoID
 }
 
 func New(controller Controller, open func(catalog.Entry) error, covers CoverRenderer) (*View, error) {
@@ -95,12 +96,32 @@ func (v *View) action(c *gui.Context, fn func() error) {
 	c.Invalidate()
 }
 
-func (v *View) submitEntry() error {
-	entry, err := catalog.ParseEntry(v.entry)
-	if err != nil {
-		return err
+func (v *View) AcceptsInput() bool {
+	return !v.closed && v.controller.State().Phase != catalog.SearchClosed
+}
+
+func (v *View) Search(query string) error {
+	if v.closed {
+		return catalog.Closed
+	}
+	return v.controller.Search(query)
+}
+
+func (v *View) Open(entry catalog.Entry) error {
+	if v.closed {
+		return catalog.Closed
 	}
 	return v.open(entry)
+}
+
+func (v *View) OpeningResult() catalog.VideoID { return v.opening }
+
+func (v *View) RestoreResult(id catalog.VideoID) bool {
+	if v.closed || id == "" {
+		return false
+	}
+	v.restore = id
+	return true
 }
 
 // Render consumes widget actions only. Ordinary construction reads copied
@@ -117,6 +138,14 @@ func (v *View) Render(c *gui.Context, width, height float32) {
 	v.listQuery, v.phase = s.Query, s.Phase
 	v.rows = slices.Clone(s.Results)
 	rows := v.rows
+	restore := v.restore
+	if restore != "" {
+		index := slices.IndexFunc(rows, func(row catalog.Summary) bool { return row.ID == restore })
+		first, last := v.list.Visible()
+		if index >= 0 && (index < first || index > last) {
+			v.list.ScrollIntoView(index)
+		}
+	}
 	v.list.Key = func(i int) any { return rows[i].ID }
 	v.list.Label = func(i int) string { return rows[i].Title }
 	width, height = max(width, 1), max(height, 1)
@@ -124,18 +153,6 @@ func (v *View) Render(c *gui.Context, width, height float32) {
 	theme := c.Theme()
 	gui.Column(c.Key("client-discovery")).Size(width, height).Padding(12).Gap(10).Children(func() {
 		gui.Text(c, "发现视频").FontSize(18).TextColor(theme.Text)
-		search := gui.TextInput(c.Key("client-search-text"), &v.query).Width(content).Height(34).
-			Label("搜索关键词").Placeholder("搜索视频").MaxLength(256).Disabled(s.Phase == catalog.SearchClosed)
-		searchButton := gui.Button(c.Key("client-search-submit"), "搜索").Width(content).Height(32).Disabled(s.Phase == catalog.SearchClosed)
-		if search.Submitted() || searchButton.Clicked() {
-			v.action(c, func() error { return v.controller.Search(v.query) })
-		}
-		entry := gui.TextInput(c.Key("client-open-text"), &v.entry).Width(content).Height(34).
-			Label("链接或视频编号").Placeholder("BV、av 或视频链接").MaxLength(2048).Disabled(s.Phase == catalog.SearchClosed)
-		openButton := gui.Button(c.Key("client-open-submit"), "打开链接或编号").Width(content).Height(32).Disabled(s.Phase == catalog.SearchClosed)
-		if entry.Submitted() || openButton.Clicked() {
-			v.action(c, v.submitEntry)
-		}
 		if text := v.actionError; text != "" {
 			gui.Text(c.Key("client-action-error"), text).Width(content).FontSize(12).TextColor(theme.Danger)
 		}
@@ -162,8 +179,9 @@ func (v *View) Render(c *gui.Context, width, height float32) {
 		if v.closed {
 			return
 		}
-		gui.List(c.Key("client-results"), v.list, len(rows)).Width(content).Grow(1).Rows(func(row gui.ListRow) {
-			if v.closed {
+		list := gui.List(c.Key("client-results"), v.list, len(rows)).Width(content).Grow(1).Label("搜索结果")
+		list.Rows(func(row gui.ListRow) {
+			if v.closed || v.hidden {
 				return
 			}
 			rc, value := row.Context, rows[row.Index]
@@ -175,13 +193,25 @@ func (v *View) Render(c *gui.Context, width, height float32) {
 						gui.Text(rc, value.Creator).Width(max(content-88, 1)).SingleLine().FontSize(11).TextColor(theme.TextMuted)
 					})
 				})
-				if gui.Button(rc.Key(fmt.Sprintf("client-result-%d", row.Index)), "播放视频").Width(content).Height(30).Clicked() {
-					v.action(c, func() error { return v.open(catalog.Entry{Kind: catalog.BVEntry, ID: string(value.ID)}) })
+				button := gui.Button(rc.Key(fmt.Sprintf("client-result-%s", value.ID)), "播放视频").
+					Width(content).Height(30).Tooltip(value.Title)
+				if restore == value.ID && v.restore != "" {
+					v.restore = ""
+					button.Focus()
+				}
+				if button.Clicked() {
+					v.opening = value.ID
+					v.action(c, func() error { return v.Open(catalog.Entry{Kind: catalog.BVEntry, ID: string(value.ID)}) })
+					v.opening = ""
 				}
 			})
 		})
-		if v.closed {
+		if v.closed || v.hidden {
 			return
+		}
+		if restore != "" && !slices.ContainsFunc(rows, func(row catalog.Summary) bool { return row.ID == restore }) {
+			v.restore = ""
+			list.Focus()
 		}
 		if s.LoadingMore {
 			gui.Text(c, "正在加载下一页…").Width(content).FontSize(12).TextColor(theme.TextMuted)
@@ -215,11 +245,11 @@ func (v *View) VisibleCoverIDs() []string {
 	return ids
 }
 
-func (v *View) Hide() { v.hidden = true }
+func (v *View) Hide() { v.hidden, v.restore = true, "" }
 func (v *View) Close() {
 	v.closed, v.hidden = true, true
 	v.controller, v.open, v.covers = nil, nil, nil
-	v.query, v.entry, v.listQuery = "", "", ""
+	v.listQuery, v.restore = "", ""
 	// The frame may still own the old ListState while a row callback closes.
 	// Drop our pointer without mutating the list currently being laid out.
 	v.rows, v.list, v.actionError = nil, nil, ""

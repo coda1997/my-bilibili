@@ -53,22 +53,24 @@ func (o Opener) Open(ctx context.Context, in playback.Input) (playback.Engine, e
 	if loader == nil {
 		loader = load
 	}
-	e := &engine{commands: make([][]string, 0, 32), stop: make(chan struct{}), done: make(chan struct{}),
+	e := &engine{commands: make([]queuedCommand, 0, 32), stop: make(chan struct{}), done: make(chan struct{}),
 		s: playback.Snapshot{State: playback.Loading, Rate: 1, Volume: 1}}
 	go e.run(ctx, in, o.Library, loader)
 	return e, nil
 }
 
 type engine struct {
-	mu       sync.RWMutex
-	s        playback.Snapshot
-	closed   bool
-	failure  playback.ErrorCode
-	tracks   Tracks
-	once     sync.Once
-	commands [][]string // Pending native arguments; protected by mu.
-	stop     chan struct{}
-	done     chan struct{}
+	mu                          sync.RWMutex
+	s                           playback.Snapshot
+	closed                      bool
+	failure                     playback.ErrorCode
+	tracks                      Tracks
+	once                        sync.Once
+	commands                    []queuedCommand
+	pauseRevision, pauseWitness uint64
+	pauseConfirmed, wantPaused  bool
+	stop                        chan struct{}
+	done                        chan struct{}
 
 	// Two frames total. A render holds framesMu while writing the non-displayed
 	// buffer; Draw uses TryLock and keeps the previous bitmap if rendering waits.
@@ -79,6 +81,21 @@ type engine struct {
 	pending          bool
 	bitmap           *gui.Bitmap // UI thread only
 	picturePresented bool        // UI thread only; true only after the bitmap's image paints.
+}
+
+type queuedCommand struct {
+	args          []string
+	pauseRevision uint64
+}
+
+func PauseSettled(plain playback.Engine) bool {
+	e, ok := plain.(*engine)
+	if !ok || e == nil {
+		return false
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return !e.closed && e.failure == playback.NoError && e.pauseConfirmed && e.pauseWitness == e.pauseRevision
 }
 
 func (e *engine) Snapshot() playback.Snapshot {
@@ -110,14 +127,21 @@ func (e *engine) Command(c playback.Command) error {
 	// Adjacent unsent absolute targets supersede one another. Other controls
 	// are ordering barriers; already-sent commands retain their reply ownership.
 	n := len(e.commands)
-	if c.Kind == playback.Seek && n > 0 && e.commands[n-1][0] == "seek" {
-		e.commands[n-1] = args
+	if c.Kind == playback.Seek && n > 0 && e.commands[n-1].args[0] == "seek" {
+		e.commands[n-1].args = args
 		return nil
 	}
 	if n == 32 {
 		return playback.Media
 	}
-	e.commands = append(e.commands, args)
+	command := queuedCommand{args: args}
+	if c.Kind == playback.Play || c.Kind == playback.Pause {
+		e.pauseRevision++
+		e.pauseConfirmed = false
+		e.wantPaused = c.Kind == playback.Pause
+		command.pauseRevision = e.pauseRevision
+	}
+	e.commands = append(e.commands, command)
 	return nil
 }
 
@@ -257,6 +281,7 @@ func (e *engine) run(ctx context.Context, in playback.Input, path string, loader
 		return
 	}
 	pending, loaded, paused, commanded := id, false, true, false
+	var pendingPause, acknowledgedPause uint64
 	ticker := time.NewTicker(playback.PollInterval)
 	defer ticker.Stop()
 	for {
@@ -292,6 +317,9 @@ func (e *engine) run(ctx context.Context, in playback.Input, path string, loader
 					if ev.Error < 0 {
 						e.fail(playback.Media)
 						return
+					}
+					if pendingPause != 0 {
+						acknowledgedPause, pendingPause = pendingPause, 0
 					}
 					pending = 0
 				}
@@ -351,28 +379,47 @@ func (e *engine) run(ctx context.Context, in playback.Input, path string, loader
 			}
 		}
 		e.mu.Unlock()
+		if loaded && pending != 1 && pendingPause == 0 {
+			e.witnessPause(a, core, acknowledgedPause)
+		}
 		if pending == 0 {
 			e.mu.Lock()
-			var args []string
+			var command queuedCommand
 			if len(e.commands) > 0 {
-				args = e.commands[0]
+				command = e.commands[0]
 				copy(e.commands, e.commands[1:])
-				e.commands[len(e.commands)-1] = nil
+				e.commands[len(e.commands)-1] = queuedCommand{}
 				e.commands = e.commands[:len(e.commands)-1]
 			}
 			e.mu.Unlock()
-			if args != nil {
-				if len(args) == 3 && args[0] == "set" && args[1] == "pause" {
+			if command.args != nil {
+				if command.pauseRevision != 0 {
 					commanded = true
 				}
 				id++
-				if a.send(core, id, args) < 0 {
+				if a.send(core, id, command.args) < 0 {
 					e.fail(playback.Media)
 					return
 				}
-				pending = id
+				pending, pendingPause = id, command.pauseRevision
 			}
 		}
+	}
+}
+
+func (e *engine) witnessPause(a *nativeAPI, core uintptr, acknowledged uint64) {
+	e.mu.RLock()
+	check := !e.closed && e.pauseRevision == acknowledged && !e.pauseConfirmed && (acknowledged == 0 || e.wantPaused)
+	e.mu.RUnlock()
+	if !check {
+		return
+	}
+	if paused := a.paused(core); paused {
+		e.mu.Lock()
+		if !e.closed && e.pauseRevision == acknowledged {
+			e.pauseConfirmed, e.pauseWitness = true, acknowledged
+		}
+		e.mu.Unlock()
 	}
 }
 
@@ -381,6 +428,9 @@ func (e *engine) update(id uint64, p property, paused *bool) {
 	defer e.mu.Unlock()
 	if id == 3 && p.Format == 3 {
 		*paused = *(*int32)(p.Data) != 0
+		if !*paused {
+			e.pauseConfirmed = false
+		}
 	} else if id == 6 && p.Format == 3 && *(*int32)(p.Data) != 0 {
 		e.s.State = playback.Ended
 	} else if p.Format == 5 {

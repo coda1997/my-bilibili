@@ -213,7 +213,11 @@ type window struct {
 }
 
 type windowResult struct{ Windows []window }
-type treeResult struct{ Nodes []node }
+type treeResult struct {
+	Window int
+	Focus  string
+	Nodes  []node
+}
 
 func (c *client) identify(ctx context.Context) (window, error) {
 	var windows windowResult
@@ -231,14 +235,19 @@ func (c *client) identify(ctx context.Context) (window, error) {
 	return windows.Windows[0], nil
 }
 func (c *client) tree(ctx context.Context) ([]node, error) {
+	tree, err := c.renderedTree(ctx)
+	return tree.Nodes, err
+}
+
+func (c *client) renderedTree(ctx context.Context) (treeResult, error) {
 	var tree treeResult
 	if err := c.call(ctx, "tree", map[string]any{"window": c.window}, &tree); err != nil {
-		return nil, err
+		return treeResult{}, err
 	}
 	if len(tree.Nodes) == 0 || len(tree.Nodes) > 4096 {
-		return nil, errors.New("invalid preview tree")
+		return treeResult{}, errors.New("invalid preview tree")
 	}
-	return tree.Nodes, nil
+	return tree, nil
 }
 func uniqueNode(nodes []node, key string) (node, error) {
 	var found node

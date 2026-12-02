@@ -147,6 +147,10 @@ func TestMissingAudioFailsAndDisposesBeforeTerminalState(t *testing.T) {
 			tracks := trackNode(tc.video, tc.audio, tc.external)
 			freed := false
 			f.a.getProperty = func(_ uintptr, name string, format int32, p unsafe.Pointer) int32 {
+				if name == "pause" && format == 3 {
+					*(*int32)(p) = 1
+					return 0
+				}
 				if name != "track-list" || format != 6 {
 					t.Error("unexpected property")
 				}
@@ -204,7 +208,11 @@ func TestExplicitExternalAudioSelectionKeepsDiscoveryDisabled(t *testing.T) {
 			selected := trackNode(true, true, separate)
 			unselected := trackNode(true, true, true)
 			unselected.nodes[1][1].Value = 0
-			f.a.getProperty = func(_ uintptr, _ string, _ int32, p unsafe.Pointer) int32 {
+			f.a.getProperty = func(_ uintptr, name string, _ int32, p unsafe.Pointer) int32 {
+				if name == "pause" {
+					*(*int32)(p) = 1
+					return 0
+				}
 				tracks := selected
 				// Pinned mpv select_default_track skips every external track
 				// when autoload-files is off, including explicit audio-files.
@@ -289,7 +297,14 @@ func TestLaterExternalAudioLossFailsWithoutRetainingNativePayload(t *testing.T) 
 	f := fake()
 	initial := trackNode(true, true, true)
 	later := trackNode(true, false, false)
-	f.a.getProperty = func(_ uintptr, _ string, _ int32, p unsafe.Pointer) int32 { *(*nodeValue)(p) = initial.root; return 0 }
+	f.a.getProperty = func(_ uintptr, name string, _ int32, p unsafe.Pointer) int32 {
+		if name == "pause" {
+			*(*int32)(p) = 1
+			return 0
+		}
+		*(*nodeValue)(p) = initial.root
+		return 0
+	}
 	e0, err := (Opener{loader: func(string) (*nativeAPI, error) { return f.a, nil }}).Open(context.Background(), playback.Input{URL: "http://127.0.0.1/video", AudioURL: "http://127.0.0.1/audio"})
 	if err != nil {
 		t.Fatal(err)

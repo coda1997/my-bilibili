@@ -20,11 +20,23 @@ type queuedNativeCommand struct {
 // property observations are controlled, so a held reply models a slow consumer.
 func seekController(t *testing.T) (*playback.Controller, *engine, *fakeNative, <-chan queuedNativeCommand) {
 	t.Helper()
+	return seekControllerWithNative(t, nil)
+}
+
+func seekControllerWithNative(t *testing.T, configure func(*fakeNative)) (*playback.Controller, *engine, *fakeNative, <-chan queuedNativeCommand) {
+	t.Helper()
 	f := fake()
 	tracks := trackNode(true, false, false)
-	f.a.getProperty = func(_ uintptr, _ string, _ int32, p unsafe.Pointer) int32 {
+	f.a.getProperty = func(_ uintptr, name string, _ int32, p unsafe.Pointer) int32 {
+		if name == "pause" {
+			*(*int32)(p) = 1
+			return 0
+		}
 		*(*nodeValue)(p) = tracks.root
 		return 0
+	}
+	if configure != nil {
+		configure(f)
 	}
 	sent := make(chan queuedNativeCommand, 40)
 	command := f.a.command

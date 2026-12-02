@@ -47,6 +47,11 @@ type nativeAPI struct {
 	unload       func()
 }
 
+func (a *nativeAPI) paused(core uintptr) bool {
+	var pause int32
+	return a.getProperty != nil && a.getProperty(core, "pause", 3, unsafe.Pointer(&pause)) >= 0 && pause != 0
+}
+
 func (a *nativeAPI) send(core uintptr, id uint64, args []string) int32 {
 	storage := make([][]byte, len(args))
 	argv := make([]*byte, len(args)+1)

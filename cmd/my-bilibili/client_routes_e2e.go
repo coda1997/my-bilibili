@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -25,6 +26,13 @@ type syntheticClientRoutes struct {
 	cover      []byte
 	mu         sync.Mutex
 	failedPage bool
+}
+
+func (s *syntheticClientRoutes) limit() int {
+	if s.scene == "browse" {
+		return browseCards
+	}
+	return 3
 }
 
 func newSyntheticClientRoutes(scene string, gate <-chan struct{}) (*syntheticClientRoutes, error) {
@@ -65,9 +73,10 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		if req.Header.Get("Cookie") != "" || req.Header.Get("Authorization") != "" {
 			return nil, catalog.Invalid
 		}
-		switch req.URL.Path {
-		case "/1.png", "/2.png", "/3.png":
-			return syntheticResponse(s.cover), nil
+		for number := 1; number <= s.limit(); number++ {
+			if req.URL.Path == fmt.Sprintf("/%d.png", number) {
+				return syntheticResponse(s.cover), nil
+			}
 		}
 		return nil, catalog.Invalid
 	}
@@ -95,7 +104,7 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		if query == "空结果" && page == "1" {
 			return syntheticEnvelope(map[string]any{"page": 1, "numPages": 0, "numResults": 0, "result": []any{}})
 		}
-		if query != "测试视频" || page != "1" && page != "2" {
+		if query != "测试视频" && (s.scene != "browse" || query != syntheticBV(1)) || page != "1" && page != "2" {
 			return nil, catalog.Invalid
 		}
 		if s.scene == "search" && page == "2" {
@@ -120,7 +129,7 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		return syntheticEnvelope(map[string]any{"page": first, "numPages": 2, "numResults": 3, "result": rows})
 	case "/x/web-interface/view":
 		n := 0
-		for i := 1; i <= 3; i++ {
+		for i := 1; i <= s.limit(); i++ {
 			if q.Get("bvid") == syntheticBV(i) || q.Get("aid") == strconv.Itoa(i) {
 				n = i
 			}
@@ -132,17 +141,17 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		if s.scene == "segments" {
 			duration = 720
 		}
+		pages := []any{map[string]any{"cid": n*100 + 1, "page": 1, "part": "第一部分", "duration": duration}}
+		if n != browseCards {
+			pages = append(pages, map[string]any{"cid": n*100 + 2, "page": 2, "part": "第二部分", "duration": duration})
+		}
 		return syntheticEnvelope(map[string]any{"bvid": syntheticBV(n), "aid": n, "cid": n*100 + 1, "title": "原创测试视频" + strconv.Itoa(n), "owner": map[string]any{"name": "测试作者"}, "desc": "中文弹幕与续播验证", "pic": "https://cover.example.test/" + strconv.Itoa(n) + ".png",
 			"rights": map[string]any{"movie": 0, "pay": 0, "ugc_pay": 0, "is_stein_gate": 0, "ugc_pay_preview": 0, "arc_pay": 0}, "is_chargeable_season": false, "is_upower_exclusive": false, "is_upower_preview": false,
-			"pages": []any{map[string]any{"cid": n*100 + 1, "page": 1, "part": "第一部分", "duration": duration}, map[string]any{"cid": n*100 + 2, "page": 2, "part": "第二部分", "duration": duration}}})
+			"pages": pages})
 	case "/x/player/wbi/playurl":
-		valid := false
-		for i := 1; i <= 3; i++ {
-			if q.Get("bvid") == syntheticBV(i) && (q.Get("cid") == strconv.Itoa(i*100+1) || q.Get("cid") == strconv.Itoa(i*100+2)) {
-				valid = true
-			}
-		}
-		if !valid || q.Get("qn") != "64" && q.Get("qn") != "80" || q.Get("fnval") != "16" || q.Get("fnver") != "0" {
+		cid, _ := strconv.Atoi(q.Get("cid"))
+		if _, ok := syntheticPart(q.Get("cid"), s.limit()); !ok || q.Get("bvid") != syntheticBV(cid/100) ||
+			q.Get("qn") != "64" && q.Get("qn") != "80" || q.Get("fnval") != "16" || q.Get("fnver") != "0" {
 			return nil, catalog.Invalid
 		}
 		video := func(id, w, h, bandwidth int) map[string]any {
@@ -150,12 +159,12 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		}
 		return syntheticEnvelope(map[string]any{"quality": 80, "accept_quality": []int{80, 64}, "dash": map[string]any{"video": []any{video(80, 1920, 1080, 5000000), video(64, 1280, 720, 2000000)}, "audio": []any{map[string]any{"id": 30280, "bandwidth": 192000, "codecs": "mp4a.40.2", "mimeType": "audio/mp4", "baseUrl": "https://audio.example.test/original.m4s"}}}})
 	case "/x/v2/dm/web/view":
-		if !syntheticCID(q.Get("oid")) {
+		if _, ok := syntheticPart(q.Get("oid"), s.limit()); !ok {
 			return nil, catalog.Invalid
 		}
 		return syntheticResponse([]byte{8, 0}), nil
 	case "/x/v2/dm/web/seg.so":
-		if !syntheticCID(q.Get("oid")) {
+		if _, ok := syntheticPart(q.Get("oid"), s.limit()); !ok {
 			return nil, catalog.Invalid
 		}
 		index := q.Get("segment_index")
@@ -166,14 +175,7 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 	}
 	return nil, catalog.Unsupported
 }
-func syntheticBV(n int) string { return "BV000000000" + strconv.Itoa(n) }
-func syntheticCID(value string) bool {
-	switch value {
-	case "101", "102", "201", "202", "301", "302":
-		return true
-	}
-	return false
-}
+func syntheticBV(n int) string { return fmt.Sprintf("BV%010d", n) }
 func syntheticSegment(second bool) []byte {
 	times := []uint64{0, 1000, 4000, 5000, 18000}
 	if second {

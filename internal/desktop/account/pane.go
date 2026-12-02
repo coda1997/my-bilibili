@@ -20,8 +20,9 @@ func NewPane(controller PaneController, dismiss func()) *View {
 
 // Show, Hide and Visible belong to the UI thread, as does Render. Composition
 // invalidates its window after external Show/Hide calls, including when minimized.
-func (v *View) Show()         { v.visible = true }
-func (v *View) Visible() bool { return v.visible }
+func (v *View) Show()               { v.visible = true }
+func (v *View) Visible() bool       { return v.visible }
+func (v *View) DismissFailed() bool { return !v.visible && v.actionError != domain.None }
 
 // Hide immediately drops QR/bitmap references and cancels only a displayed QR
 // generation/wait/scan attempt. Save, verify and delete may finish in background.

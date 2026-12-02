@@ -34,7 +34,7 @@ func (v *View) RenderSized(c *gui.Context, width, height float32) {
 
 func (v *View) render(c *gui.Context, w, h float32, shortcuts bool) {
 	s := v.Player.State()
-	if !partsReady(s) {
+	if !partsReady(s) || v.RealContent && len(s.Video.Parts) < 2 {
 		v.partsOpen = false
 	}
 	if !usable(s) {
@@ -73,7 +73,7 @@ func (v *View) render(c *gui.Context, w, h float32, shortcuts bool) {
 	}
 	fullscreen := v.Fullscreen()
 	if fullscreen {
-		v.player(c, s, w, h, true)
+		v.player(c, s, w, h, true, true)
 	} else if v.RealContent {
 		v.realPage(c, s, w, h)
 	} else {
@@ -98,11 +98,11 @@ func (v *View) render(c *gui.Context, w, h float32, shortcuts bool) {
 			})
 			if wide {
 				gui.Row(c.Key("wide-layout")).Gap(20).AlignItems(gui.Start).Children(func() {
-					v.player(c, s, playerWidth, playerWidth*9/16, false)
+					v.player(c, s, playerWidth, playerWidth*9/16, false, true)
 					v.parts(c, s, 260)
 				})
 			} else {
-				v.player(c, s, playerWidth, playerWidth*9/16, false)
+				v.player(c, s, playerWidth, playerWidth*9/16, false, true)
 				v.parts(c, s, content)
 			}
 			gui.Text(c.Key("video-description"), s.Video.Description).Width(content).FontSize(14).TextColor(muted)
@@ -131,14 +131,23 @@ func (v *View) realPage(c *gui.Context, s app.State, w, h float32) {
 		})
 		// Keep transport visible at the compact window minimum. The surface is
 		// fitted inside this box, so limiting height never stretches the picture.
-		height := min(content*9/16, max(float32(200), h-100))
-		v.player(c, s, content, height, false)
-		v.parts(c, s, content)
+		if content >= 900 && len(s.Video.Parts) > 1 {
+			const trailingWidth = 240
+			playerWidth := content - trailingWidth - 12
+			height := min(playerWidth*9/16, max(float32(200), h-100))
+			gui.Row(c).Width(content).Gap(12).AlignItems(gui.Start).Children(func() {
+				v.player(c, s, playerWidth, height, false, false)
+				v.parts(c, s, trailingWidth)
+			})
+		} else {
+			height := min(content*9/16, max(float32(200), h-100))
+			v.player(c, s, content, height, false, true)
+		}
 		gui.Text(c.Key("video-description"), s.Video.Description).Width(content).FontSize(14).TextColor(theme.TextMuted)
 	})
 }
 
-func (v *View) player(c *gui.Context, s app.State, w, h float32, fullscreen bool) {
+func (v *View) player(c *gui.Context, s app.State, w, h float32, fullscreen, partsMenu bool) {
 	video := gui.Box(c.Key("preview-video")).Size(w, h).Background(gui.RGB(0, 0, 0)).Role(gui.RoleGroup).Label(v.words("Video surface", "视频画面"))
 	popupWasOpen := v.partsOpen || v.speedOpen || v.danmakuOpen || v.qualityOpen
 	video.Children(func() {
@@ -159,7 +168,7 @@ func (v *View) player(c *gui.Context, s app.State, w, h float32, fullscreen bool
 			// A new playback generation retires native slider capture as well as
 			// our sampled drag values. Child automation keys remain unchanged.
 			controls := gui.Column(c.Key(fmt.Sprintf("player-controls-%d", s.Playback.Generation))).Absolute().Left(0).Bottom(0).Width(w).Padding(12).Gap(7).Background(gui.RGBA(15, 18, 24, .92))
-			controls.Children(func() { v.transport(c, s, max(float32(1), w-24)) })
+			controls.Children(func() { v.transport(c, s, max(float32(1), w-24), partsMenu) })
 			v.controlsHeld = controls.Hovered() || controls.FocusWithin()
 		} else {
 			v.controlsHeld = false
@@ -276,7 +285,7 @@ func (v *View) danmakuStatus(c *gui.Context, s app.State, w float32) {
 	})
 }
 
-func (v *View) transport(c *gui.Context, s app.State, w float32) {
+func (v *View) transport(c *gui.Context, s app.State, w float32, partsMenu bool) {
 	white := gui.RGB(242, 245, 249)
 	if v.seekEpoch == 0 {
 		v.seekControl(c, s, w)
@@ -297,21 +306,26 @@ func (v *View) transport(c *gui.Context, s app.State, w float32) {
 		if gui.Button(c.Key("play-toggle"), toggle).Height(32).MinWidth(48).Tooltip(v.words("Play or pause (Space)", "播放或暂停（空格）")).Disabled(!usable(s)).Clicked() {
 			v.action(c, v.Player.Toggle)
 		}
-		last := len(s.Video.Parts) == 0 || s.SelectedPart == s.Video.Parts[len(s.Video.Parts)-1].ID
-		if gui.Button(c.Key("next-part"), v.words("Next", "下一集")).Height(32).MinWidth(44).Tooltip(v.words("Next part", "播放下一集")).Disabled(last || !partsReady(s)).Clicked() {
-			v.action(c, v.Player.NextPart)
+		multiPart := !v.RealContent || len(s.Video.Parts) > 1
+		if multiPart {
+			last := len(s.Video.Parts) == 0 || s.SelectedPart == s.Video.Parts[len(s.Video.Parts)-1].ID
+			if gui.Button(c.Key("next-part"), v.words("Next", "下一集")).Height(32).MinWidth(44).Tooltip(v.words("Next part", "播放下一集")).Disabled(last || !partsReady(s)).Clicked() {
+				v.action(c, v.Player.NextPart)
+			}
 		}
 		gui.Text(c, clockText(s.Playback.Position)+" / "+clockText(s.Playback.Duration)).FontSize(12).TextColor(white)
 		gui.Box(c).Grow(1)
-		parts := gui.Button(c.Key("parts-menu"), v.words("Parts", "分集")).Height(32).Tooltip(v.words("Choose a part", "选择分集")).HasPopup(gui.PopupMenu).Disabled(!partsReady(s))
-		if parts.Clicked() {
-			v.partsOpen = !v.partsOpen
-			v.speedOpen, v.danmakuOpen, v.qualityOpen = false, false, false
-			v.pendingClick = time.Time{}
-			v.active()
-			c.Invalidate()
+		if multiPart && partsMenu {
+			parts := gui.Button(c.Key("parts-menu"), v.words("Parts", "分集")).Height(32).Tooltip(v.words("Choose a part", "选择分集")).HasPopup(gui.PopupMenu).Disabled(!partsReady(s))
+			if parts.Clicked() {
+				v.partsOpen = !v.partsOpen
+				v.speedOpen, v.danmakuOpen, v.qualityOpen = false, false, false
+				v.pendingClick = time.Time{}
+				v.active()
+				c.Invalidate()
+			}
+			gui.Popover(c.Key("parts-popup"), parts, &v.partsOpen, func() { v.partButtons(c, s, true, 240) })
 		}
-		gui.Popover(c.Key("parts-popup"), parts, &v.partsOpen, func() { v.partButtons(c, s, true, 240) })
 		speed := gui.Button(c.Key("speed-menu"), strconv.FormatFloat(s.Rate, 'f', -1, 64)+"×").Height(32).MinWidth(48).Label(v.words("Playback speed", "播放速度")).Tooltip(v.words("Playback speed", "播放速度")).HasPopup(gui.PopupMenu).Disabled(!usable(s))
 		if speed.Clicked() {
 			v.speedOpen = !v.speedOpen

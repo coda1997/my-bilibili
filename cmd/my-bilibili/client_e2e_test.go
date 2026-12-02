@@ -20,10 +20,10 @@ import (
 
 func syntheticCore(t *testing.T, scene, directory string) (*clientCore, clientBackend, *coreOpener) {
 	t.Helper()
-	if directory == "" {
+	if directory == "" && scene != "browse" {
 		directory = t.TempDir()
 	}
-	if os.Chmod(directory, 0700) != nil {
+	if directory != "" && os.Chmod(directory, 0700) != nil {
 		t.Fatal("private synthetic directory unavailable")
 	}
 	t.Setenv("MY_BILIBILI_E2E_HISTORY_DIR", directory)

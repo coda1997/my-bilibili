@@ -161,6 +161,11 @@ func safeError(code domain.Code) string {
 	}
 }
 func (v *View) Render(c *gui.Context) {
+	width, _ := c.Size()
+	v.RenderSized(c, width)
+}
+
+func (v *View) RenderSized(c *gui.Context, width float32) {
 	if !v.visible {
 		return
 	}
@@ -171,8 +176,7 @@ func (v *View) Render(c *gui.Context) {
 		v.phase = s.Phase
 		v.stateGeneration = s.Generation
 	}
-	w, _ := c.Size()
-	width := max(float32(1), w-48)
+	width = max(float32(1), width-48)
 	expired := v.syncQR(s, c.Now(), int(min(float32(320), width)))
 	heading, body := status(s)
 	if v.embedded {
@@ -212,7 +216,7 @@ func (v *View) Render(c *gui.Context) {
 		if text := safeError(v.actionError); text != "" {
 			gui.Text(c.Key("login-action-error"), text).Width(width).FontSize(13).TextColor(theme.Danger)
 		}
-		gui.Column(c.Key("login-actions")).Width(width).Gap(10).Children(func() { v.actions(c, s) })
+		gui.Column(c.Key("login-actions")).Width(width).Gap(10).Children(func() { v.actions(c, s, width) })
 		gui.Text(c, "登录仅保存在这台 Mac 的钥匙串中。会话失效时需要重新登录。").Width(width).FontSize(13).TextColor(theme.TextMuted)
 	})
 	if s.Phase != domain.Done {
@@ -224,10 +228,10 @@ func (v *View) button(c *gui.Context, key, label string, disabled bool, fn func(
 		fn()
 	}
 }
-func (v *View) actions(c *gui.Context, s domain.State) {
+func (v *View) actions(c *gui.Context, s domain.State, width float32) {
 	act := func(key, label string, fn func() error) { v.button(c, key, label, s.Busy, func() { v.action(c, fn) }) }
 	if v.confirmLogout {
-		gui.Text(c, "退出会移除已保存的登录，下次需要重新扫码。是否继续？").Width(max(float32(1), cWidth(c)-48)).FontSize(13).TextColor(c.Theme().Text)
+		gui.Text(c, "退出会移除已保存的登录，下次需要重新扫码。是否继续？").Width(width).FontSize(13).TextColor(c.Theme().Text)
 		v.button(c, "cancel-logout", "取消退出", false, func() { v.confirmLogout = false; c.Invalidate() })
 		v.button(c, "confirm-logout", "确认退出登录", s.Busy, func() { v.confirmLogout = false; v.action(c, v.controller.Logout) })
 		return
@@ -290,4 +294,3 @@ func (v *View) actions(c *gui.Context, s domain.State) {
 		})
 	}
 }
-func cWidth(c *gui.Context) float32 { w, _ := c.Size(); return w }

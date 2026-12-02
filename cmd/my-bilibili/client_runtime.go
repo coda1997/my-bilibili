@@ -38,7 +38,8 @@ type clientApplication struct {
 	pump                           *clientPump
 	interval                       time.Duration
 	mounted                        *clientVideo
-	navigation                     uint64
+	scope                          *clientScope
+	suspension                     *clientSuspension
 	finalJoin                      <-chan struct{}
 	closeQueued, closed, minimized bool
 	closeError                     error
@@ -70,12 +71,12 @@ func runClient(resources string, options clientOptions) error {
 			mygo.App.Quit()
 			return
 		}
-		a.shell = &desktop.Client{KeepAccountAndClose: core.KeepAccountAndClose, RetryNavigation: core.RetryNavigation}
+		a.wireShell()
 		var accountController accountview.PaneController = clientAccountController{core}
 		if backend.verify != nil {
 			accountController = backend.verify.AccountController(accountController)
 		}
-		a.shell.Account = accountview.NewPane(accountController, a.shell.ShowCatalog)
+		a.shell.Account = accountview.NewPane(accountController, a.shell.DismissAccount)
 		a.shell.History, err = historyview.New(core.history, historyview.Actions{
 			Continue: core.Continue, Replay: core.Replay, RequestClose: a.requestClose,
 		})
@@ -86,6 +87,8 @@ func runClient(resources string, options clientOptions) error {
 			return
 		}
 		a.window = mygo.NewWindow(mygo.WindowOptions{Title: "My Bilibili", Width: 1120, Height: 760, MinWidth: 800, MinHeight: 600, Content: gui.View(a.render)})
+		a.window.OnEnterFullScreen(a.window.Invalidate)
+		a.window.OnLeaveFullScreen(a.window.Invalidate)
 		a.window.OnClose(func(e *mygo.CloseEvent) {
 			if !a.closeQueued {
 				e.PreventDefault()
@@ -186,6 +189,7 @@ func (a *clientApplication) requestClose(discard bool) {
 		return
 	}
 	a.core.RequestClose(discard)
+	a.syncViews()
 	if a.window != nil {
 		a.window.Invalidate()
 	}
@@ -201,6 +205,7 @@ func (a *clientApplication) tick() {
 	}
 	a.core.Tick()
 	a.syncViews()
+	a.advanceSuspension(now)
 	if a.verifier != nil {
 		a.verifier.Tick(now)
 	}
@@ -241,20 +246,46 @@ func (a *clientApplication) finishClose() {
 }
 
 func (a *clientApplication) syncViews() {
-	a.shell.Catalog, a.shell.Player = nil, nil
 	g := a.core.group
-	if g == nil || g.retiring {
+	if a.core.closing || g == nil || g.retiring || g.scope.State().Closed {
+		if a.scope != nil || a.core.closing {
+			a.shell.SetScope(0)
+			a.shell.SetRecommendations(nil, nil, nil)
+		}
+		a.shell.Catalog, a.scope, a.suspension = nil, nil, nil
 		a.mounted = nil
 		return
 	}
-	a.shell.Catalog = g.view
+	if a.scope != g {
+		a.scope, a.suspension = g, nil
+		a.shell.Catalog = g.view
+		a.shell.SetRecommendations(a.core.config.feed, scopeCoverView{g}, a.core.OpenEntry)
+		a.shell.SetScope(g.scope.State().Revision)
+	}
+	if request := a.core.lastRequest; request != nil && a.core.openError != catalog.None {
+		a.shell.OpenFailed(request.id, a.core.openError, true)
+		a.mounted = nil
+		return
+	}
 	v := g.video
-	if v == nil || v.retiring {
+	if v == nil || v.retiring || !a.core.accepts(v.navigation) {
+		a.mounted = nil
+		return
+	}
+	state := v.session.State()
+	if state.DetailPhase == app.DetailFailed {
+		a.core.openError = state.DetailError
+		a.shell.OpenFailed(v.navigation, state.DetailError, true)
 		a.mounted = nil
 		return
 	}
 	if a.mounted != v {
 		a.mounted = v
+		v.player.Player = navigationPlayer{Player: v.session, before: func() {
+			if a.suspension != nil && a.suspension.id == v.navigation {
+				a.suspension = nil
+			}
+		}}
 		v.player.RealContent, v.player.DoubleClickInterval = true, a.interval
 		v.player.Surface = func(c *gui.Context, w, h float32) { mpv.DrawTargetSized(c, v.session.Engine(), w, h) }
 		v.player.Cover = func(c *gui.Context, id string) {
@@ -264,7 +295,12 @@ func (a *clientApplication) syncViews() {
 			}
 		}
 		v.player.Fullscreen = func() bool { return a.window != nil && a.window.IsFullScreen() }
-		v.player.SetFullscreen = func(enabled bool) { a.window.SetFullScreen(enabled) }
+		v.player.SetFullscreen = func(enabled bool) {
+			a.suspension = nil
+			if a.window != nil {
+				a.window.SetFullScreen(enabled)
+			}
+		}
 		v.player.RetryDanmaku = a.core.RetryDanmaku
 	}
 	v.player.DanmakuError = v.loaderError
@@ -272,22 +308,15 @@ func (a *clientApplication) syncViews() {
 	if v.loader != nil {
 		v.player.DanmakuPrefetchError = v.loader.State().PrefetchError
 	}
-	a.shell.Player = v.player
-	if a.navigation != v.navigation {
-		a.navigation = v.navigation
-		a.shell.ShowPlayer()
-	}
+	a.shell.Mount(v.navigation, v.player)
 }
 
 func (a *clientApplication) render(c *gui.Context) {
 	a.detailCover = ""
-	if a.core.group != nil {
-		a.core.group.catalogPainted = false
-	}
 	accountState, historyState := a.core.account.Snapshot(), a.core.history.State()
 	a.shell.Render(c, desktop.ClientStatus{AccountPhase: accountState.Phase, AccountError: accountState.Error, AccountBusy: accountState.Busy, Stored: accountState.Stored,
 		HistoryPhase: historyState.Phase, HistoryError: historyState.Error, HistoryDirty: historyState.Dirty, Switching: a.core.pending != nil, Closing: a.core.closing,
-		Error: a.core.navigationError, CanRetry: a.core.lastRequest != nil && a.core.navigationError != catalog.None})
+		Error: a.core.shellError()})
 	a.coverDemand()
 	if a.backend.render != nil {
 		a.backend.render(c, a)
@@ -306,11 +335,9 @@ func (a *clientApplication) coverDemand() {
 	if a.detailCover != "" {
 		ids = append(ids, a.detailCover)
 	}
-	if g.catalogPainted {
-		for _, id := range g.view.VisibleCoverIDs() {
-			if !slices.Contains(ids, id) && len(ids) < 20 {
-				ids = append(ids, id)
-			}
+	for _, id := range a.shell.VisibleCoverIDs() {
+		if !slices.Contains(ids, id) && len(ids) < 20 {
+			ids = append(ids, id)
 		}
 	}
 	if a.backend.verify != nil {
@@ -356,13 +383,9 @@ func (a *clientApplication) verificationActions() verificationActions {
 		return a.core.group.video.session, nil
 	}
 	return verificationActions{Snapshot: a.verificationSnapshot, Open: a.core.Open,
-		Search: func(query string) error {
-			if a.core.closing || a.core.group == nil || a.core.group.retiring {
-				return catalog.Closed
-			}
-			return a.core.group.browser.Search(query)
-		},
+		Search: a.search,
 		SelectPart: func(id catalog.PartID) error {
+			a.suspension = nil
 			p, err := player()
 			if err != nil {
 				return err
@@ -370,6 +393,7 @@ func (a *clientApplication) verificationActions() verificationActions {
 			return p.SelectPart(id)
 		},
 		SelectQuality: func(id app.QualityID) error {
+			a.suspension = nil
 			p, err := player()
 			if err != nil {
 				return err
@@ -377,6 +401,7 @@ func (a *clientApplication) verificationActions() verificationActions {
 			return p.SelectQuality(id)
 		},
 		Play: func() error {
+			a.suspension = nil
 			p, err := player()
 			if err != nil {
 				return err
@@ -384,6 +409,7 @@ func (a *clientApplication) verificationActions() verificationActions {
 			return p.Play()
 		},
 		Pause: func() error {
+			a.suspension = nil
 			p, err := player()
 			if err != nil {
 				return err
@@ -391,6 +417,7 @@ func (a *clientApplication) verificationActions() verificationActions {
 			return p.Pause()
 		},
 		Seek: func(at time.Duration) error {
+			a.suspension = nil
 			p, err := player()
 			if err != nil {
 				return err

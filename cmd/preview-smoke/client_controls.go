@@ -10,7 +10,7 @@ import (
 
 func validClientScenario(scene string) bool {
 	switch scene {
-	case "search", "playback", "segments", "history", "account-expiry", "account-signout", "history-corrupt", "history-in-use", "close-held":
+	case "browse", "search", "playback", "segments", "history", "account-expiry", "account-signout", "history-corrupt", "history-in-use", "close-held":
 		return true
 	}
 	return false
@@ -26,7 +26,7 @@ func clientReady(o clientObserved) bool {
 }
 
 func (c *client) clientText(ctx context.Context, key, value string) error {
-	if key != "client-search-text" && key != "client-open-text" {
+	if key != "client-search-text" {
 		return errors.New("unknown client text input")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -76,7 +76,7 @@ func (c *client) clientControl(ctx context.Context, key string) error {
 
 func (c *client) clientAction(ctx context.Context, key string) error {
 	switch key {
-	case "client-catalog", "client-player", "client-history", "client-account":
+	case "client-catalog", "client-history", "client-account", "client-recommendations":
 		return c.clientTab(ctx, key)
 	}
 	if err := c.clientControl(ctx, key); err != nil {

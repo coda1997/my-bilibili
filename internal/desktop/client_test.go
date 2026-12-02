@@ -2,9 +2,9 @@ package desktop
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -96,7 +96,10 @@ func newClientHarness(t *testing.T, width, height int) *clientHarness {
 		account: &shellAccount{state: account.State{Phase: account.SignedOut}},
 		status:  ClientStatus{AccountPhase: account.SignedOut, HistoryPhase: history.Ready},
 	}
-	h.client = &Client{Player: h.view}
+	h.client = &Client{}
+	h.client.SetScope(1)
+	h.client.Leave = func(id NavigationID) { h.client.Back(id) }
+	h.client.Suspend = func(id NavigationID, pane TemporaryPane) { h.client.CommitSuspend(id, pane) }
 	var err error
 	h.client.Catalog, err = catalogview.New(h.search, func(entry catalog.Entry) error {
 		h.opened = append(h.opened, entry)
@@ -122,19 +125,29 @@ func newClientHarness(t *testing.T, width, height int) *clientHarness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.client.Account = accountview.NewPane(h.account, h.client.ShowCatalog)
+	h.client.Account = accountview.NewPane(h.account, h.client.DismissAccount)
 	h.ui = gui.NewTester(func(c *gui.Context) { h.client.Render(c, h.status) }, width, height)
 	return h
+}
+
+func (h *clientHarness) openPlayer(player *View) NavigationID {
+	id := NavigationID{h.client.scope, h.client.sequence + 1}
+	h.client.AcceptOpen(id)
+	if player != nil {
+		h.client.Mount(id, player)
+	}
+	h.ui.Frame()
+	return id
 }
 
 func TestClientCompactWideAccountAndFullscreenLayout(t *testing.T) {
 	h := newClientHarness(t, 800, 600)
 	before := h.player.State()
-	rect(t, h.harness, "搜索关键词")
+	rect(t, h.harness, toolbarLabel)
 	if h.client.PlayerVisible() || h.ui.HasText("视频画面") {
 		t.Fatal("compact discovery mounted player")
 	}
-	click(t, h.harness, "正在播放")
+	h.openPlayer(h.view)
 	if !h.client.PlayerVisible() {
 		t.Fatal("compact player not mounted")
 	}
@@ -147,31 +160,30 @@ func TestClientCompactWideAccountAndFullscreenLayout(t *testing.T) {
 		t.Fatal("compact history mounted wrong pane")
 	}
 	click(t, h.harness, "账号")
-	if h.client.PlayerVisible() || h.ui.HasText("视频画面") || h.ui.HasText("搜索关键词") {
+	if h.client.PlayerVisible() || h.ui.HasText("视频画面") || !h.ui.HasText(toolbarLabel) {
 		t.Fatal("account did not replace body")
 	}
 	copy := "登录仅保存在这台 Mac 的钥匙串中。会话失效时需要重新登录。"
-	if r := rect(t, h.harness, copy); r.X != 24 || r.W != 752 {
+	if r := rect(t, h.harness, copy); r.X != 192 || r.W != 584 {
 		t.Fatalf("account was squeezed or double padded: %+v", r)
 	}
 	h.ui.SetSize(1320, 800)
-	if r := rect(t, h.harness, copy); r.X != 24 || r.W != 1272 {
+	if r := rect(t, h.harness, copy); r.X != 192 || r.W != 1104 {
 		t.Fatalf("wide account was squeezed: %+v", r)
 	}
-	click(t, h.harness, "发现")
-	search, video := rect(t, h.harness, "搜索关键词"), rect(t, h.harness, "视频画面")
-	if !h.client.PlayerVisible() || search.X+search.W > video.X || video.X+video.W > 1320 {
-		t.Fatalf("wide pane bounds: search=%+v video=%+v", search, video)
+	click(t, h.harness, "关闭面板")
+	if !h.ui.HasText("本地历史记录") {
+		t.Fatal("account dismissal did not restore the covered history route")
 	}
-	click(t, h.harness, "历史")
-	click(t, h.harness, "正在播放")
-	if !h.client.PlayerVisible() || !h.ui.HasText("本地历史记录") {
-		t.Fatal("wide player lost remembered history sidebar")
+	click(t, h.harness, "返回播放器")
+	search, video := rect(t, h.harness, toolbarLabel), rect(t, h.harness, "视频画面")
+	if !h.client.PlayerVisible() || h.ui.HasText("本地历史记录") || search.Y+search.H > video.Y || video.X+video.W > 1320 {
+		t.Fatalf("wide pane bounds: search=%+v video=%+v", search, video)
 	}
 	h.full = true
 	h.ui.Frame()
 	video = rect(t, h.harness, "视频画面")
-	if video != (gui.Rect{W: 1320, H: 800}) || !h.client.PlayerVisible() || h.ui.HasText("本地历史记录") || h.ui.HasText("My Bilibili") || h.ui.HasText("搜索关键词") {
+	if video != (gui.Rect{W: 1320, H: 800}) || !h.client.PlayerVisible() || h.ui.HasText("本地历史记录") || h.ui.HasText(toolbarLabel) {
 		t.Fatalf("fullscreen retained shell: %+v", video)
 	}
 	if !reflect.DeepEqual(before, h.player.State()) || h.player.ticks != 0 || len(h.player.calls) != 0 {
@@ -201,7 +213,7 @@ func TestClientPaneTransitionsAreExplicitAndAccountHideErrorsStayVisible(t *test
 		t.Fatal("account Hide error was dropped or exposed")
 	}
 	reads := h.account.reads
-	h.client.ShowPlayer()
+	h.openPlayer(h.view)
 	for range 3 {
 		h.ui.Frame()
 	}
@@ -228,7 +240,7 @@ func TestClientTabsRetireCoverDemandAndHistoryConfirmation(t *testing.T) {
 	if !h.ui.HasText("确认清空这台设备上的全部历史记录？") {
 		t.Fatal("test did not open history confirmation")
 	}
-	h.client.ShowPlayer()
+	h.openPlayer(h.view)
 	h.client.ShowHistory()
 	h.ui.Frame()
 	if h.ui.HasText("确认清空这台设备上的全部历史记录？") || len(h.recent.calls) != 0 {
@@ -241,7 +253,9 @@ func TestClientPlayerVisibilityTracksMountAndCurrentReference(t *testing.T) {
 	if h.client.PlayerVisible() {
 		t.Fatal("unmounted player visible")
 	}
-	h.client.ShowPlayer()
+	id := NavigationID{1, 1}
+	h.client.AcceptOpen(id)
+	h.client.Mount(id, h.view)
 	if h.client.PlayerVisible() {
 		t.Fatal("tab intent was treated as a completed mount")
 	}
@@ -250,7 +264,7 @@ func TestClientPlayerVisibilityTracksMountAndCurrentReference(t *testing.T) {
 		t.Fatal("mounted player invisible")
 	}
 	replacement := newRealHarness(t)
-	h.client.Player = replacement.view
+	h.client.Mount(id, replacement.view)
 	if h.client.PlayerVisible() {
 		t.Fatal("old mount describes replacement")
 	}
@@ -258,12 +272,12 @@ func TestClientPlayerVisibilityTracksMountAndCurrentReference(t *testing.T) {
 	if !h.client.PlayerVisible() {
 		t.Fatal("replacement mount invisible")
 	}
-	h.client.ShowAccount()
+	h.client.CommitSuspend(id, AccountPane)
 	if h.client.PlayerVisible() {
 		t.Fatal("account transition retained player visibility")
 	}
 	h.ui.Frame()
-	h.client.ShowPlayer()
+	h.client.DismissAccount()
 	h.ui.Frame()
 	replacement.full = true
 	if h.client.PlayerVisible() {
@@ -278,20 +292,19 @@ func TestClientPlayerVisibilityTracksMountAndCurrentReference(t *testing.T) {
 		t.Fatal("old fullscreen mount survived native state change")
 	}
 	h.ui.Frame()
-	h.client.Player = nil
+	h.client.OpenFailed(id, catalog.Timeout, false)
 	if h.client.PlayerVisible() {
 		t.Fatal("nil player visible")
 	}
 	h.ui.Frame()
-	if !h.ui.HasText("选择视频后在这里播放。") {
+	if !h.ui.HasText(contentMessage(catalog.Timeout)) {
 		t.Fatal("no-player placeholder missing")
 	}
 }
 
 func TestClientReplacementAndTabsRetireCapturedAndDeferredInput(t *testing.T) {
 	h := newClientHarness(t, 800, 600)
-	h.client.ShowPlayer()
-	h.ui.Frame()
+	id := h.openPlayer(h.view)
 	r := rect(t, h.harness, "播放进度")
 	x, y := r.X+r.W/2, r.Y+r.H/2
 	h.ui.Press(x, y)
@@ -300,7 +313,7 @@ func TestClientReplacementAndTabsRetireCapturedAndDeferredInput(t *testing.T) {
 	}
 	replacement := newRealHarness(t)
 	replacement.player.state.Playback.Position = 3 * time.Second
-	h.client.Player = replacement.view
+	h.client.Mount(id, replacement.view)
 	h.ui.Frame()
 	h.ui.Move(x+40, y)
 	h.ui.Release(x+40, y)
@@ -310,18 +323,17 @@ func TestClientReplacementAndTabsRetireCapturedAndDeferredInput(t *testing.T) {
 	}
 
 	h = newClientHarness(t, 800, 600)
-	h.client.ShowPlayer()
-	h.ui.Frame()
+	id = h.openPlayer(h.view)
 	realVideoClick(t, h.harness)
-	h.client.ShowCatalog()
+	h.client.CommitSuspend(id, AccountPane)
 	h.ui.Advance(time.Second)
-	h.client.ShowPlayer()
+	h.client.DismissAccount()
 	h.ui.Frame()
 	wantCalls(t, h.harness)
 	click(t, h.harness, "画质")
-	h.client.ShowHistory()
-	h.client.ShowPlayer()
+	h.client.CommitSuspend(id, HistoryPane)
 	h.ui.Frame()
+	click(t, h.harness, "返回播放器")
 	realPopup(t, h.harness, "")
 	if !h.view.pendingClick.IsZero() {
 		t.Fatal("unmounted player retained delayed click")
@@ -330,28 +342,54 @@ func TestClientReplacementAndTabsRetireCapturedAndDeferredInput(t *testing.T) {
 
 func TestClientFeatureInputsOwnKeysBeforePlayerShortcuts(t *testing.T) {
 	h := newClientHarness(t, 1320, 800)
-	click(t, h.harness, "搜索关键词")
-	h.ui.Type("测试")
+	h.ui.Key(gui.Super, gui.KeyF)
+	if !h.ui.Focused(toolbarLabel) {
+		t.Fatal("command-F did not focus the toolbar")
+	}
+	h.ui.Type("BV0123456789")
+	h.ui.Frame()
+	if len(h.search.calls) != 0 || len(h.opened) != 0 {
+		t.Fatal("typing implicitly submitted")
+	}
+	h.ui.Key(0, gui.KeyEnter)
+	if !slices.Equal(h.search.calls, []string{"search:BV0123456789"}) || len(h.opened) != 0 || !h.ui.Focused(toolbarLabel) {
+		t.Fatal("Enter did not search the exact BV keyword")
+	}
+	h.onOpen = func(catalog.Entry) error {
+		h.client.AcceptOpen(NavigationID{1, 1})
+		return nil
+	}
+	h.client.query = "https://www.bilibili.com/video/BV0123456789?p=2"
+	h.ui.Frame()
+	click(t, h.harness, "打开链接或编号")
+	if !slices.Equal(h.opened, []catalog.Entry{{Kind: catalog.BVEntry, ID: "BV0123456789", Page: 2}}) || len(h.search.calls) != 1 {
+		t.Fatal("Open did not use only the parsed entry")
+	}
+	h.client.Mount(NavigationID{1, 1}, h.view)
+	h.client.query = "www.bilibili.com/video/BV0123456789"
+	h.ui.Frame()
+	click(t, h.harness, "打开链接或编号")
+	if len(h.opened) != 1 || len(h.search.calls) != 1 || !h.client.PlayerVisible() || !h.ui.HasText(contentMessage(catalog.Invalid)) {
+		t.Fatal("invalid Open dispatched I/O or retired the player")
+	}
+	h.ui.Key(gui.Super, gui.KeyF)
 	h.ui.TypeKey(0, gui.KeyF, "f")
 	h.ui.TypeKey(0, gui.KeyM, "m")
 	h.ui.TypeKey(0, gui.KeySpace, " ")
-	for _, key := range []gui.Key{gui.KeyLeft, gui.KeyRight, gui.KeyUp, gui.KeyDown, gui.KeyEnter} {
+	for _, key := range []gui.Key{gui.KeyLeft, gui.KeyRight, gui.KeyUp, gui.KeyDown} {
 		h.ui.Key(0, key)
 	}
-	if len(h.search.calls) != 1 || !strings.HasPrefix(h.search.calls[0], "search:") || h.full {
-		t.Fatal("focused search input lost its native keys")
+	if h.full || !h.ui.Focused(toolbarLabel) {
+		t.Fatal("player stole toolbar input")
 	}
-	wantCalls(t, h.harness)
-	click(t, h.harness, "链接或视频编号")
-	h.ui.Type("BV0123456789")
-	h.ui.Key(0, gui.KeyEnter)
-	if len(h.opened) != 1 || h.opened[0] != (catalog.Entry{Kind: catalog.BVEntry, ID: "BV0123456789"}) {
-		t.Fatal("native Enter did not submit exact parsed entry")
+	click(t, h.harness, "返回")
+	if !h.ui.Focused(toolbarLabel) {
+		t.Fatal("direct open did not restore the field")
 	}
 	wantCalls(t, h.harness)
 	h.ui.SetSize(800, 600)
-	h.client.ShowHistory()
-	h.ui.Frame()
+	h.openPlayer(h.view)
+	click(t, h.harness, "历史")
 	h.ui.ClickAt(0, 0)
 	for _, key := range []gui.Key{gui.KeySpace, gui.KeyM, gui.KeyF, gui.KeyLeft, gui.KeyRight} {
 		h.ui.Key(0, key)
@@ -360,8 +398,7 @@ func TestClientFeatureInputsOwnKeysBeforePlayerShortcuts(t *testing.T) {
 		t.Fatal("hidden player consumed fullscreen shortcut")
 	}
 	wantCalls(t, h.harness)
-	h.client.ShowPlayer()
-	h.ui.Frame()
+	click(t, h.harness, "返回播放器")
 	h.ui.ClickAt(0, 0)
 	h.ui.Key(0, gui.KeySpace)
 	h.ui.Key(0, gui.KeyM)
@@ -382,7 +419,7 @@ func TestClientToleratesSynchronousPaneAndPlayerRetirement(t *testing.T) {
 			}
 			retire := func() {
 				retired = true
-				h.client.Player = nil
+				h.client.AcceptOpen(NavigationID{1, 1})
 				if feature == "catalog" {
 					h.client.Catalog.Close()
 					h.client.Catalog = nil
@@ -390,7 +427,6 @@ func TestClientToleratesSynchronousPaneAndPlayerRetirement(t *testing.T) {
 					h.client.History.Close()
 					h.client.History = nil
 				}
-				h.client.ShowPlayer()
 			}
 			if feature == "catalog" {
 				h.onOpen = func(catalog.Entry) error { retire(); return nil }
@@ -404,7 +440,7 @@ func TestClientToleratesSynchronousPaneAndPlayerRetirement(t *testing.T) {
 				label = "继续播放"
 			}
 			click(t, h.harness, label)
-			if !retired || stalePaints != 0 || h.client.PlayerVisible() || !h.ui.HasText("选择视频后在这里播放。") {
+			if !retired || stalePaints != 0 || h.client.PlayerVisible() || !h.ui.HasText("正在准备视频…") {
 				t.Fatalf("retired pane or player was used again: stale=%d", stalePaints)
 			}
 			wantCalls(t, h.harness)
@@ -415,8 +451,15 @@ func TestClientToleratesSynchronousPaneAndPlayerRetirement(t *testing.T) {
 func TestClientNavigationRetryIsExplicitSafeAndRetirementTolerant(t *testing.T) {
 	h := newClientHarness(t, 1320, 800)
 	retries := 0
-	h.status.Error, h.status.CanRetry = catalog.Timeout, true
-	h.client.RetryNavigation = func() error { retries++; return errors.New("private navigation error sentinel") }
+	id := h.openPlayer(nil)
+	h.client.OpenFailed(id, catalog.Timeout, true)
+	h.client.RetryOpen = func(retryID NavigationID) error {
+		if retryID != id {
+			t.Fatalf("retry belongs to %+v, want %+v", retryID, id)
+		}
+		retries++
+		return errors.New("private navigation error sentinel")
+	}
 	h.ui.Frame()
 	for range 3 {
 		h.ui.Frame()
@@ -441,21 +484,178 @@ func TestClientNavigationRetryIsExplicitSafeAndRetirementTolerant(t *testing.T) 
 	if retries != 1 || !h.ui.HasText("当前内容暂不可用，请重试。") || h.ui.HasText("private navigation error sentinel") {
 		t.Fatal("retry error was dropped or exposed")
 	}
-	h.client.RetryNavigation = func() error { retries++; h.client.Player = nil; return nil }
+	h.client.RetryOpen = func(NavigationID) error { retries++; h.client.AcceptOpen(NavigationID{1, 2}); return nil }
 	click(t, h.harness, "重试打开视频")
 	if retries != 2 || h.client.PlayerVisible() {
 		t.Fatal("retry callback retirement was ignored")
 	}
-	h.status.CanRetry = false
 	h.ui.Frame()
 	if _, shown := h.ui.Find("重试打开视频"); shown {
 		t.Fatal("unavailable navigation retry shown")
 	}
-	h.status.CanRetry = true
-	h.client.RetryNavigation = nil
+	h.client.OpenFailed(NavigationID{1, 2}, catalog.Timeout, true)
+	h.client.RetryOpen = nil
 	h.ui.Frame()
 	if _, shown := h.ui.Find("重试打开视频"); shown {
 		t.Fatal("nil navigation callback shown")
+	}
+}
+
+func TestRecommendationWheelReturnAndReflow(t *testing.T) {
+	for _, width := range []int{800, 1120} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			height := 600
+			if width == 1120 {
+				height = 760
+			}
+			h := newClientHarness(t, width, height)
+			var cards []catalog.Summary
+			for index := 1; index <= 18; index++ {
+				cards = append(cards, catalog.Summary{ID: catalog.VideoID(fmt.Sprintf("BV%010d", index)), Title: fmt.Sprintf("合成视频 %02d", index),
+					Creator: "测试 UP 主", Duration: 12 * time.Second, CoverID: fmt.Sprint(index)})
+			}
+			h.client.SetRecommendations(cards, shellCovers{}, func(entry catalog.Entry) error {
+				h.opened = append(h.opened, entry)
+				h.client.AcceptOpen(NavigationID{1, h.client.sequence + 1})
+				return nil
+			})
+			h.ui.Frame()
+			cards[0].Title = "mutation"
+			const first = "合成视频 01 · 测试 UP 主 · 00:12"
+			for _, dark := range []bool{false, true} {
+				h.ui.SetDark(dark)
+				h.ui.Frame()
+				for _, label := range []string{"切换侧栏", toolbarLabel, "发现", "历史", first} {
+					r := rect(t, h.harness, label)
+					if r.W <= 0 || r.H <= 0 || r.X+r.W > float32(width) || r.Y+r.H > float32(height) {
+						t.Fatalf("out of window %s: %+v", label, r)
+					}
+				}
+				if !access(t, h.harness, "推荐").Selected {
+					t.Fatal("recommendation landing route not selected")
+				}
+			}
+			before := h.client.VisibleCoverIDs()
+			grid := rect(t, h.harness, "推荐视频列表")
+			h.ui.Scroll(grid.X+60, grid.Y+100, 0, 459)
+			h.ui.Frame()
+			if got := h.client.VisibleCoverIDs(); len(got) == 0 || slices.Equal(got, before) || slices.Contains(got, "1") || len(got) >= 18 {
+				t.Fatalf("demand did not track the actual viewport: %v", got)
+			}
+			mark := h.client.feed.bookmark()
+			target := h.client.feed.index(mark.anchor)
+			label := fmt.Sprintf("合成视频 %02d · 测试 UP 主 · 00:12", target+1)
+			targetRect := rect(t, h.harness, label)
+			anchor := targetRect.Y + targetRect.H - grid.Y
+			h.ui.ClickAt(targetRect.X+20, targetRect.Y+targetRect.H/2)
+			if len(h.opened) != 1 || h.opened[0].ID != string(cards[target].ID) || !h.ui.HasText("正在准备视频…") || len(h.client.VisibleCoverIDs()) != 0 {
+				t.Fatalf("open did not replace the exact visible card: selected=%s opened=%+v grid=%+v card=%+v route=%v demand=%v", label, h.opened, grid, targetRect, h.client.tab, h.client.VisibleCoverIDs())
+			}
+			id := h.client.navigation
+			if !h.client.Mount(id, h.view) {
+				t.Fatal("matching mount rejected")
+			}
+			h.ui.Frame()
+			click(t, h.harness, "返回")
+			h.ui.Frame()
+			restored := h.client.feed.bookmark()
+			current := rect(t, h.harness, label)
+			gotAnchor := current.Y + current.H - rect(t, h.harness, "推荐视频列表").Y
+			if !h.ui.Focused(label) || restored.anchor != mark.anchor || gotAnchor < anchor-1 || gotAnchor > anchor+1 {
+				t.Fatalf("return did not restore focus and exact anchor: before=%+v after=%+v geometry=%v/%v focus=%v", mark, restored, anchor, gotAnchor, h.ui.Focused(label))
+			}
+			h.ui.Key(0, gui.KeyEnter)
+			if len(h.opened) != 2 || h.opened[1] != h.opened[0] {
+				t.Fatal("keyboard did not activate restored card")
+			}
+			resized := 1120
+			if width == 1120 {
+				resized = 800
+			}
+			h.ui.SetSize(resized, 600)
+			click(t, h.harness, "返回")
+			if !h.ui.Focused(label) || h.client.feed.columns == mark.columns || !slices.Contains(h.client.VisibleCoverIDs(), cards[target].CoverID) {
+				t.Fatal("reflow did not reveal the original card")
+			}
+			click(t, h.harness, "切换侧栏")
+			if _, shown := h.ui.Find("历史"); shown {
+				t.Fatal("sidebar did not collapse")
+			}
+			click(t, h.harness, "切换侧栏")
+			rect(t, h.harness, "历史")
+		})
+	}
+}
+
+func TestNavigationRejectsStaleUpdatesAndRevokedAccountReturn(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	first := h.openPlayer(nil)
+	h.client.OpenFailed(first, catalog.Timeout, true)
+	h.ui.Frame()
+	if !h.ui.HasText(contentMessage(catalog.Timeout)) {
+		t.Fatal("matching error did not paint")
+	}
+	click(t, h.harness, "返回")
+	second := h.openPlayer(nil)
+	if h.client.Mount(first, h.view) || h.client.OpenFailed(first, catalog.Timeout, true) ||
+		h.client.Back(first) || h.client.CommitSuspend(first, AccountPane) || h.client.AcceptOpen(first) {
+		t.Fatal("retired same-scope ID was accepted")
+	}
+	h.client.Mount(second, h.view)
+	h.client.CommitSuspend(second, AccountPane)
+	h.client.SetScope(2)
+	h.ui.Frame()
+	click(t, h.harness, "关闭面板")
+	if h.client.PlayerVisible() || h.client.Mount(second, h.view) || !h.ui.HasText("发现视频") {
+		t.Fatal("account dismissed to a revoked player instead of landing")
+	}
+}
+
+func TestSearchAndHistoryReturnUseStableItem(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	h.onOpen = func(catalog.Entry) error {
+		h.client.AcceptOpen(NavigationID{1, 1})
+		return nil
+	}
+	click(t, h.harness, "播放视频")
+	click(t, h.harness, "返回")
+	if !h.ui.Focused("播放视频") || len(h.search.calls) != 0 || !h.ui.HasText("搜索结果") {
+		t.Fatal("search return did not preserve the accepted results")
+	}
+	click(t, h.harness, "历史")
+	h.onContinue = func(history.Record) error {
+		h.client.AcceptOpen(NavigationID{1, 2})
+		return nil
+	}
+	click(t, h.harness, "继续播放")
+	want := h.recent.state.Records[0]
+	other := want
+	other.Ref.Part = "456"
+	h.recent.state.Records = append([]history.Record{other}, want)
+	click(t, h.harness, "返回")
+	h.ui.Key(0, gui.KeyEnter)
+	if len(h.continued) != 2 || h.continued[1].Ref != want.Ref {
+		t.Fatalf("history focus moved to a different part after reordering: %+v", h.continued)
+	}
+}
+
+func TestClientPartSelectorAdaptsToWidthAndPartCount(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	h.openPlayer(h.view)
+	rect(t, h.harness, "分集")
+	rect(t, h.harness, "下一集")
+	h.ui.SetSize(1120, 760)
+	if part := rect(t, h.harness, "P2 · 第二集"); part.X < rect(t, h.harness, "视频画面").X+rect(t, h.harness, "视频画面").W {
+		t.Fatal("wide part list did not sit alongside the player")
+	}
+	h.player.state.Video.Parts = h.player.state.Video.Parts[:1]
+	for _, width := range []int{800, 1120} {
+		h.ui.SetSize(width, 600)
+		for _, label := range []string{"分集", "下一集", "P1 · 第一集 · 正在播放"} {
+			if _, shown := h.ui.Find(label); shown {
+				t.Fatalf("single part exposed %s at width %d", label, width)
+			}
+		}
 	}
 }
 
@@ -545,7 +745,7 @@ func TestClientStatusCopyIsSafeAndNilViewsRemainUsable(t *testing.T) {
 	}
 	empty := &Client{}
 	ui := gui.NewTester(func(c *gui.Context) { empty.Render(c, ClientStatus{}) }, 800, 600)
-	for _, show := range []func(){empty.ShowCatalog, empty.ShowHistory, empty.ShowPlayer, empty.ShowAccount} {
+	for _, show := range []func(){empty.ShowCatalog, empty.ShowHistory, empty.ShowAccount} {
 		show()
 		ui.Frame()
 		if empty.PlayerVisible() {

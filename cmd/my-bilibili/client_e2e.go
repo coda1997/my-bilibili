@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -27,7 +28,7 @@ import (
 
 func validClientScene(scene string) bool {
 	switch scene {
-	case "search", "playback", "segments", "history", "account-expiry", "account-signout", "history-corrupt", "history-in-use", "close-held":
+	case "browse", "search", "playback", "segments", "history", "account-expiry", "account-signout", "history-corrupt", "history-in-use", "close-held":
 		return true
 	}
 	return false
@@ -62,15 +63,16 @@ type heldHistory struct {
 func (s heldHistory) Load() ([]history.Record, error) { <-s.gate; return s.Store.Load() }
 
 type syntheticClient struct {
-	scene           string
-	routes          *syntheticClientRoutes
-	gate            chan struct{}
-	once            sync.Once
-	holder          history.Store
-	holderDone      chan struct{}
-	holderError     error
-	releaseAt       time.Time
-	closeOnMinimize bool
+	scene                       string
+	routes                      *syntheticClientRoutes
+	gate                        chan struct{}
+	once                        sync.Once
+	holder                      history.Store
+	holderDone                  chan struct{}
+	holderError                 error
+	releaseAt                   time.Time
+	closeOnMinimize             bool
+	browseEntered, browseExited uint64
 }
 
 func (s *syntheticClient) release() { s.once.Do(func() { close(s.gate) }) }
@@ -80,12 +82,19 @@ func composeClient(resources string, options clientOptions) (clientBackend, erro
 		return clientBackend{}, catalog.Invalid
 	}
 	directory := os.Getenv("MY_BILIBILI_E2E_HISTORY_DIR")
-	if directory == "" || !filepath.IsAbs(directory) || filepath.Clean(directory) != directory {
-		return clientBackend{}, catalog.Invalid
-	}
-	info, err := os.Lstat(directory)
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 {
-		return clientBackend{}, catalog.Invalid
+	browse := options.scenario == "browse"
+	if browse {
+		if directory != "" {
+			return clientBackend{}, catalog.Invalid
+		}
+	} else {
+		if directory == "" || !filepath.IsAbs(directory) || filepath.Clean(directory) != directory {
+			return clientBackend{}, catalog.Invalid
+		}
+		info, err := os.Lstat(directory)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 {
+			return clientBackend{}, catalog.Invalid
+		}
 	}
 	known, err := fixture.New(resources)
 	if err != nil {
@@ -95,9 +104,12 @@ func composeClient(resources string, options clientOptions) (clientBackend, erro
 	if err != nil {
 		return clientBackend{}, err
 	}
-	local, err := localhistory.New(directory)
-	if err != nil {
-		return clientBackend{}, err
+	var store history.Store = &browseHistory{}
+	if !browse {
+		store, err = localhistory.New(directory)
+		if err != nil {
+			return clientBackend{}, err
+		}
 	}
 	s := &syntheticClient{scene: options.scenario, gate: make(chan struct{})}
 	s.routes, err = newSyntheticClientRoutes(options.scenario, s.gate)
@@ -124,9 +136,8 @@ func composeClient(resources string, options clientOptions) (clientBackend, erro
 			return clientBackend{}, err
 		}
 	}
-	var store history.Store = local
 	if s.scene == "close-held" {
-		store = heldHistory{Store: local, gate: s.gate}
+		store = heldHistory{Store: store, gate: s.gate}
 	} else {
 		s.release()
 	}
@@ -135,18 +146,29 @@ func composeClient(resources string, options clientOptions) (clientBackend, erro
 	cover := countedTransport{delegate: s.routes, activity: &metrics.cover}
 	gateway := accountapi.New(api)
 	service := transport.New(api)
-	return clientBackend{config: clientConfig{gateway: gateway, store: &syntheticAccountStore{material: material}, closeGateway: gateway.Close, service: service,
+	result := clientBackend{config: clientConfig{gateway: gateway, store: &syntheticAccountStore{material: material}, closeGateway: gateway.Close, service: service,
 		coverTransport: cover, historyStore: store, opener: mpv.Opener{Library: previewbundle.Library}, fixtureAudio: true, metrics: metrics,
 		newSource: func(scope *transport.Scope, details *catalogapi.Client, entry catalog.Entry) (app.Source, error) {
 			source, err := mediaapi.NewSource(scope, details, entry)
 			if err != nil {
 				return nil, err
 			}
-			return &syntheticNativeSource{Source: source, fixture: known}, nil
-		}}, setup: s.setup, render: s.render, tick: s.tick, closed: s.closed, pending: s.pending, cleanup: s.cleanup}, nil
+			return &syntheticNativeSource{Source: source, fixture: known, limit: s.routes.limit()}, nil
+		}}, setup: s.setup, render: s.render, tick: s.tick, closed: s.closed, pending: s.pending, cleanup: s.cleanup}
+	if browse {
+		result.config.feed = browseFeed()
+		result.config.newCoverSource = func(scope *transport.Scope, next catalog.CoverSource) catalog.CoverSource {
+			return browseCoverSource{scope: scope, next: next}
+		}
+	}
+	return result, nil
 }
 
 func (s *syntheticClient) setup(a *clientApplication) {
+	if s.scene == "browse" {
+		a.window.OnEnterFullScreen(func() { s.browseEntered++ })
+		a.window.OnLeaveFullScreen(func() { s.browseExited++ })
+	}
 	a.window.OnMinimize(func() {
 		a.minimized = true
 		if s.closeOnMinimize {
@@ -191,6 +213,25 @@ func (s *syntheticClient) render(c *gui.Context, a *clientApplication) {
 		return
 	}
 	gui.Text(c.Key("e2e-client-observation"), string(data)).Absolute().Left(-20000).Top(-20000).Size(1, 1)
+	if s.scene == "history-in-use" && s.holderDone != nil && channelDone(s.holderDone) && s.holderError == nil {
+		gui.Text(c.Key("e2e-history-holder-released"), "released").Absolute().Left(-20000).Top(-20000).Size(1, 1)
+	}
+	if s.scene == "browse" {
+		s.renderBrowseIdentity(c, a)
+		mode := strconv.FormatUint(s.browseEntered, 10) + "/" + strconv.FormatUint(s.browseExited, 10)
+		gui.Text(c.Key("e2e-browse-fullscreen"), mode).Absolute().Left(-20000).Top(-20000).Size(1, 1)
+	}
+}
+
+func (s *syntheticClient) renderBrowseIdentity(c *gui.Context, a *clientApplication) {
+	if v := a.mounted; v != nil && a.core.accepts(v.navigation) {
+		state := v.session.State()
+		if state.Video.ID != "" && state.PlaybackPart != "" {
+			identity := string(state.Video.ID) + "/" + string(state.PlaybackPart) + "/" +
+				strconv.FormatUint(v.navigation.Sequence, 10) + "/" + strconv.FormatUint(state.Playback.Generation, 10)
+			gui.Text(c.Key("e2e-browse-media"), identity).Absolute().Left(-20000).Top(-20000).Size(1, 1)
+		}
+	}
 }
 func (s *syntheticClient) tick(a *clientApplication, now time.Time) {
 	if !s.releaseAt.IsZero() && !now.Before(s.releaseAt) {

@@ -29,7 +29,11 @@ func fake() *fakeNative {
 	f.a = &nativeAPI{
 		create: func() uintptr { return 1 }, option: func(uintptr, string, string) int32 { return 0 },
 		optionNode: func(uintptr, string, int32, unsafe.Pointer) int32 { return 0 },
-		getProperty: func(_ uintptr, _ string, _ int32, p unsafe.Pointer) int32 {
+		getProperty: func(_ uintptr, name string, _ int32, p unsafe.Pointer) int32 {
+			if name == "pause" {
+				*(*int32)(p) = 1
+				return 0
+			}
 			*(*nodeValue)(p) = nodeValue{Format: 7}
 			return -1
 		},

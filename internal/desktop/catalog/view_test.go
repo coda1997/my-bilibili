@@ -59,7 +59,6 @@ type harness struct {
 	covers        *fakeCovers
 	ui            *gui.Tester
 	opened        []catalog.Entry
-	shortcuts     int
 	width, height float32
 }
 
@@ -74,11 +73,6 @@ func newHarness(t *testing.T, state catalog.SearchState) *harness {
 	h.ui = gui.NewTester(func(c *gui.Context) {
 		h.view.Render(c, h.width, h.height)
 		h.view.VisibleCoverIDs()
-		for _, key := range []gui.Key{gui.KeySpace, gui.KeyF, gui.KeyM, gui.KeyRight} {
-			if c.Shortcut(0, key) {
-				h.shortcuts++
-			}
-		}
 	}, 800, 600)
 	return h
 }
@@ -92,81 +86,28 @@ func summary(n int) catalog.Summary {
 	return catalog.Summary{ID: catalog.VideoID(fmt.Sprintf("BV%010d", n)), Title: fmt.Sprintf("原创测试视频 %d", n), Creator: "测试作者", CoverID: fmt.Sprintf("cover-%d", n)}
 }
 
-func TestExplicitSearchOpenAndNativeInputFocus(t *testing.T) {
-	h := newHarness(t, catalog.SearchState{Phase: catalog.SearchInitial})
-	if len(h.controller.calls) != 0 || len(h.opened) != 0 {
-		t.Fatal("construction/render dispatched action")
-	}
-	click(t, h, "搜索关键词")
-	h.ui.Type("中文测试")
-	for range 5 {
-		h.ui.Frame()
-	}
-	if len(h.controller.calls) != 0 {
-		t.Fatal("typing searched")
-	}
-	h.ui.Key(0, gui.KeyEnter)
-	if !slices.Equal(h.controller.calls, []string{"search:中文测试"}) || len(h.opened) != 0 {
-		t.Fatalf("search action %+v %+v", h.controller.calls, h.opened)
-	}
-	if !h.ui.Focused("搜索关键词") {
-		t.Fatal("search completion stole input focus")
-	}
-	h.ui.TypeKey(0, gui.KeyF, "f")
-	h.ui.TypeKey(0, gui.KeySpace, " ")
-	h.ui.Key(0, gui.KeyRight)
-	if h.shortcuts != 0 {
-		t.Fatal("player shortcuts stole input")
-	}
-	entry := newHarness(t, catalog.SearchState{Phase: catalog.SearchInitial})
-	click(t, entry, "链接或视频编号")
-	entry.ui.Type("https://www.bilibili.com/video/BV0123456789?p=2")
-	entry.ui.Key(0, gui.KeyEnter)
-	if len(entry.opened) != 1 || entry.opened[0] != (catalog.Entry{Kind: catalog.BVEntry, ID: "BV0123456789", Page: 2}) || len(entry.controller.calls) != 0 {
-		t.Fatalf("entry action %+v", entry.opened)
-	}
-	if !entry.ui.Focused("链接或视频编号") {
-		t.Fatal("entry submit stole focus")
-	}
-}
-
-func TestInvalidEntrySafeErrorsAndRetiredActions(t *testing.T) {
-	h := newHarness(t, catalog.SearchState{Phase: catalog.SearchInitial})
-	h.view.entry = "https://private.invalid/unsupported"
-	h.ui.Frame()
-	click(t, h, "打开链接或编号")
-	if len(h.opened) != 0 || !h.ui.HasText("暂不支持此类内容或链接。") {
-		t.Fatal("invalid entry reached callback")
-	}
-	h.view.query = ""
-	click(t, h, "搜索")
-	if len(h.controller.calls) != 0 {
-		t.Fatal("invalid query reached service action")
-	}
-	h.view.query = "original"
+func TestSafeErrorsAndRetiredActions(t *testing.T) {
+	h := newHarness(t, catalog.SearchState{Phase: catalog.SearchReady, Results: []catalog.Summary{summary(1)}})
 	h.controller.err = errors.New("https://secret.invalid/SERVER_SENTINEL")
-	h.ui.Frame()
-	click(t, h, "搜索")
+	click(t, h, "播放视频")
 	if !h.ui.HasText("当前内容暂不可用，请重试。") || strings.Contains(h.view.actionError, "SERVER_SENTINEL") || strings.Contains(fmt.Sprint(h.ui.Texts(), h.ui.AccessAll()), "SERVER_SENTINEL") {
 		t.Fatal("unsafe source error")
 	}
 	h.controller.err = catalog.Code("PRIVATE_CODE_SENTINEL")
-	click(t, h, "搜索")
+	click(t, h, "播放视频")
 	if strings.Contains(h.view.actionError, "PRIVATE_CODE_SENTINEL") {
 		t.Fatal("unsafe code retained")
 	}
 	before := len(h.controller.calls)
 	h.view.Close()
 	h.ui.Frame()
-	if len(h.controller.calls) != before || h.view.controller != nil || h.view.covers != nil || h.view.open != nil || len(h.view.VisibleCoverIDs()) != 0 {
+	if len(h.controller.calls) != before || h.view.controller != nil || h.view.covers != nil || h.view.open != nil || len(h.view.VisibleCoverIDs()) != 0 ||
+		h.view.Search("new") != catalog.Closed || h.view.Open(catalog.Entry{}) != catalog.Closed {
 		t.Fatal("retirement retained actions or references")
 	}
 	closed := newHarness(t, catalog.SearchState{Phase: catalog.SearchClosed})
-	closed.view.query = "new"
-	closed.ui.Frame()
-	click(t, closed, "搜索")
-	if len(closed.controller.calls) != 0 {
-		t.Fatal("closed state submitted")
+	if closed.view.AcceptsInput() {
+		t.Fatal("closed state accepted input")
 	}
 }
 
@@ -247,7 +188,7 @@ func TestViewportDemandPaneSizeAndStableResults(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		h.ui.SetDark(dark)
 		h.ui.Frame()
-		for _, label := range []string{"搜索关键词", "链接或视频编号", "搜索", "打开链接或编号"} {
+		for _, label := range []string{"播放视频", "加载下一页"} {
 			info, ok := h.ui.Access(label)
 			if !ok || info.Bounds.W < 28 || info.Bounds.H < 28 || info.Bounds.X < 0 || info.Bounds.X+info.Bounds.W > h.width+1 {
 				t.Fatalf("pane bounds %s %+v", label, info)
@@ -297,17 +238,12 @@ func TestResultCallbackUsesCopiedCanonicalEntry(t *testing.T) {
 }
 
 func TestNavigationCallbackCanRetireItsView(t *testing.T) {
-	for _, label := range []string{"打开链接或编号", "播放视频"} {
-		t.Run(label, func(t *testing.T) {
-			h := newHarness(t, catalog.SearchState{Phase: catalog.SearchReady, Results: []catalog.Summary{summary(1), summary(2)}})
-			h.view.entry = "BV0123456789"
-			h.view.open = func(catalog.Entry) error { h.view.Close(); return nil }
-			h.ui.Frame()
-			click(t, h, label)
-			h.ui.Frame()
-			if !h.view.closed || h.view.covers != nil || h.view.controller != nil {
-				t.Fatal("navigation did not retire view")
-			}
-		})
+	h := newHarness(t, catalog.SearchState{Phase: catalog.SearchReady, Results: []catalog.Summary{summary(1), summary(2)}})
+	h.view.open = func(catalog.Entry) error { h.view.Close(); return nil }
+	h.ui.Frame()
+	click(t, h, "播放视频")
+	h.ui.Frame()
+	if !h.view.closed || h.view.covers != nil || h.view.controller != nil {
+		t.Fatal("navigation did not retire view")
 	}
 }

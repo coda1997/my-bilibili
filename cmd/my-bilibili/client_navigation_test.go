@@ -1,0 +1,249 @@
+package main
+
+import (
+	"sync"
+	"testing"
+	"time"
+
+	gui "github.com/egoist/mygo/ui"
+	"my-bilibili/internal/app"
+	"my-bilibili/internal/catalog"
+	"my-bilibili/internal/desktop"
+	"my-bilibili/internal/history"
+	"my-bilibili/internal/playback"
+)
+
+func shellForCore(h *coreHarness) *clientApplication {
+	a := &clientApplication{core: h.core, interval: time.Second / 2}
+	a.wireShell()
+	a.syncViews()
+	return a
+}
+
+func TestClientBackWhileDetailHeldAndStaleRetryCannotStealNewVisit(t *testing.T) {
+	h := newCoreHarness(t, false)
+	gate := make(chan struct{})
+	var release sync.Once
+	t.Cleanup(func() { release.Do(func() { close(gate) }) })
+	first := &coreSource{id: "BV0000000001", detailGate: gate}
+	h.sources[string(first.id)] = first
+	startCore(t, h)
+	a := shellForCore(h)
+	ui := gui.NewTester(a.render, 800, 600)
+	if err := h.core.OpenEntry(catalog.Entry{Kind: catalog.BVEntry, ID: string(first.id)}); err != nil {
+		t.Fatal(err)
+	}
+	idA := h.core.lastRequest.id
+	ui.Frame()
+	if !ui.HasText("正在准备视频…") || a.mounted != nil {
+		t.Fatal("accepted open did not select unmounted loading view synchronously")
+	}
+	waitCore(t, h.core, func() bool { return first.detailCalls.Load() == 1 })
+	ownerA := h.core.group.video
+	if err := ui.Click("返回"); err != nil {
+		t.Fatal(err)
+	}
+	if h.core.accepts(idA) || !ownerA.retiring || videoDone(ownerA) || !ui.HasText("发现视频") {
+		t.Fatal("Back lost or resurrected the still-draining owner")
+	}
+	if err := h.core.OpenEntry(catalog.Entry{Kind: catalog.BVEntry, ID: "BV0000000002"}); err != nil {
+		t.Fatal(err)
+	}
+	idB := h.core.lastRequest.id
+	a.syncViews()
+	if a.mounted != nil || h.core.group.video != ownerA || h.core.pending.navigation != idB {
+		t.Fatal("B mounted before A joined")
+	}
+	h.core.pending.deadline = time.Now().Add(-time.Second)
+	release.Do(func() { close(gate) })
+	waitCore(t, h.core, func() bool { return h.core.openError == catalog.Timeout })
+	a.syncViews()
+	ui.Frame()
+	if h.core.retryOpen(idA) != catalog.Invalid || h.core.leave(idA) || h.core.lastRequest.id != idB || !ui.HasText("重试打开视频") {
+		t.Fatal("stale A action modified B's failed visit")
+	}
+	if err := ui.Click("重试打开视频"); err != nil {
+		t.Fatal(err)
+	}
+	waitCore(t, h.core, func() bool {
+		a.syncViews()
+		return a.mounted != nil && a.mounted.session.State().PlaybackPart != ""
+	})
+	ui.Frame()
+	if !a.shell.PlayerVisible() || h.core.lastRequest.id.Sequence <= idB.Sequence ||
+		a.mounted.session.State().Video.ID != "BV0000000002" || len(h.opener.engines) != 1 {
+		t.Fatal("retry mounted the wrong owner")
+	}
+}
+
+func TestClientUnavailableInitialPageKeepsPartPickerInSameVisit(t *testing.T) {
+	h := newCoreHarness(t, false)
+	startCore(t, h)
+	a := shellForCore(h)
+	entry, err := catalog.ParseEntry("https://www.bilibili.com/video/BV0000000001?p=3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.core.OpenEntry(entry); err != nil {
+		t.Fatal(err)
+	}
+	id := h.core.lastRequest.id
+	waitCore(t, h.core, func() bool {
+		a.syncViews()
+		return h.core.group.video != nil && h.core.group.video.session.State().SelectionError == catalog.Unavailable
+	})
+	ui := gui.NewTester(a.render, 800, 600)
+	ui.Frame()
+	if !a.shell.PlayerVisible() || !ui.HasText("分集") || len(h.opener.engines) != 0 {
+		t.Fatal("unavailable initial page hid the part picker or started media")
+	}
+	if err = ui.Click("分集"); err != nil {
+		t.Fatal(err)
+	}
+	if err = ui.Click("P2 · Second"); err != nil {
+		t.Fatal(err)
+	}
+	waitCore(t, h.core, func() bool {
+		a.syncViews()
+		return a.mounted != nil && a.mounted.session.State().PlaybackPart == "102"
+	})
+	if !h.core.accepts(id) || !a.shell.PlayerVisible() || len(h.opener.engines) != 1 {
+		t.Fatal("part recovery replaced the accepted navigation")
+	}
+}
+
+func TestTemporaryPaneCancelsContinueBeforeResolveOrResumeSettles(t *testing.T) {
+	for _, step := range []string{"detail", "resolve", "resume"} {
+		t.Run(step, func(t *testing.T) {
+			h := newCoreHarness(t, false)
+			gate := make(chan struct{})
+			t.Cleanup(func() { close(gate) })
+			source := &coreSource{id: "BV0000000001"}
+			switch step {
+			case "detail":
+				source.detailGate = gate
+			case "resolve":
+				source.resolveGate = gate
+			default:
+				h.opener.holdNext = true
+			}
+			h.sources[string(source.id)] = source
+			startCore(t, h)
+			a := shellForCore(h)
+			if err := h.core.Continue(history.Record{Ref: catalog.PartRef{Video: source.id, Part: "101"}, Position: 5 * time.Second}); err != nil {
+				t.Fatal(err)
+			}
+			waitCore(t, h.core, func() bool {
+				a.syncViews()
+				if a.mounted == nil {
+					return false
+				}
+				s := a.mounted.session.State()
+				return step == "detail" && s.DetailPhase == app.DetailLoading && source.detailCalls.Load() != 0 ||
+					step == "resolve" && s.DetailPhase == app.DetailReady && s.ResolvingPart != "" && source.resolveCalls.Load() != 0 ||
+					step == "resume" && s.Resuming
+			})
+			id, owner := h.core.lastRequest.id, h.core.group.video
+			a.suspend(id, desktop.HistoryPane, time.Now())
+			if h.core.accepts(id) || !owner.retiring || a.suspension != nil || a.mounted != nil {
+				t.Fatal("a latent Continue suspended instead of leaving")
+			}
+			if step == "resume" && (!h.opener.engines[0].closed || h.opener.engines[0].state.State == playback.Playing) {
+				t.Fatal("cancelled resume retained a native engine")
+			}
+		})
+	}
+}
+
+func TestTemporaryPaneWaitsForCurrentPauseAndRejectsLateWitness(t *testing.T) {
+	h := newCoreHarness(t, true)
+	startCore(t, h)
+	a := shellForCore(h)
+	openCore(t, h, "BV0000000001")
+	a.syncViews()
+	id := h.core.lastRequest.id
+	visible := gui.NewTester(a.render, 800, 600)
+	witness := false
+	h.core.config.pauseSettled = func(engine playback.Engine) bool {
+		return engine == h.opener.engines[0] && witness
+	}
+	now := time.Now()
+	a.suspend(id, desktop.AccountPane, now)
+	visible.Frame()
+	if a.suspension == nil || !a.shell.PlayerVisible() {
+		t.Fatal("cached Ready snapshot hid the player")
+	}
+	a.advanceSuspension(now.Add(suspendTimeout))
+	witness = true
+	a.advanceSuspension(now.Add(suspendTimeout + time.Millisecond))
+	visible.Frame()
+	if !a.shell.PlayerVisible() || !visible.HasText("暂停尚未确认，播放器保持可见。") {
+		t.Fatal("late witness committed an expired attempt")
+	}
+	witness = false
+	a.suspend(id, desktop.AccountPane, now)
+	h.core.account.SessionExpired(h.core.account.Snapshot().SessionEpoch)
+	h.core.Tick()
+	a.syncViews()
+	witness = true
+	a.advanceSuspension(now)
+	visible.Frame()
+	if a.suspension != nil || a.shell.PlayerVisible() || h.core.accepts(id) || !h.opener.engines[0].closed {
+		t.Fatal("revocation retained a player or a pause attempt")
+	}
+}
+
+func TestTemporaryPaneStaysVisibleUntilQueuedPlayAndPauseBothSettle(t *testing.T) {
+	h := newCoreHarness(t, false)
+	startCore(t, h)
+	a := shellForCore(h)
+	openCore(t, h, "BV0000000001")
+	a.syncViews()
+	visible := gui.NewTester(a.render, 800, 600)
+	owner, engine := h.core.group.video, h.opener.engines[0]
+	engine.state.State, engine.holdTransport = playback.Paused, true
+	h.core.Tick()
+	h.core.config.pauseSettled = func(actual playback.Engine) bool {
+		return actual == engine && engine.state.State == playback.Paused && len(engine.transport) == 0
+	}
+	if err := owner.session.Play(); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	a.suspend(owner.navigation, desktop.HistoryPane, now)
+	visible.Frame()
+	if !a.shell.PlayerVisible() || len(engine.transport) != 2 || engine.transport[0].Kind != playback.Play ||
+		engine.transport[1].Kind != playback.Pause || owner.session.State().DesiredPlaying {
+		t.Fatal("parked Pause or cached snapshot committed early")
+	}
+	engine.transport, engine.state.State = engine.transport[1:], playback.Playing
+	h.core.Tick()
+	a.advanceSuspension(now)
+	visible.Frame()
+	if !a.shell.PlayerVisible() || a.suspension == nil {
+		t.Fatal("releasing just Play released the pane")
+	}
+	engine.transport, engine.state.State = nil, playback.Paused
+	h.core.Tick()
+	a.advanceSuspension(now)
+	visible.Frame()
+	if a.shell.PlayerVisible() || a.suspension != nil || h.core.group.video != owner || engine.closed || !h.core.accepts(owner.navigation) {
+		t.Fatal("same visit was not suspended after current pause settlement")
+	}
+}
+
+func TestClientCloseBeforeFirstPaintDisposesAcceptedEngine(t *testing.T) {
+	h := newCoreHarness(t, false)
+	startCore(t, h)
+	a := shellForCore(h)
+	openCore(t, h, "BV0000000001")
+	a.syncViews()
+	if a.shell.PlayerVisible() {
+		t.Fatal("expected an accepted engine with no paint")
+	}
+	a.requestClose(false)
+	waitCore(t, h.core, func() bool { return h.core.closed })
+	if len(h.opener.engines) != 1 || !h.opener.engines[0].closed || h.core.PendingOwners() != 0 || a.shell.PlayerVisible() {
+		t.Fatal("pre-paint close leaked a native owner or mount")
+	}
+}
