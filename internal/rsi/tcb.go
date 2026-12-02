@@ -57,14 +57,17 @@ func isTCBPath(path string) bool {
 		"internal/check", "internal/spec", "internal/runlog", "internal/orchestrator",
 		"internal/rsi", "internal/architecture", "cmd/dev", "evals", ".github",
 		".agents/skills/independent-review", ".claude/skills/independent-review",
+		".agents/skills/verify-my-bilibili", ".claude/skills/verify-my-bilibili",
+		".agents/skills/my-bilibili-architecture", ".claude/skills/my-bilibili-architecture",
 	} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return true
 		}
 	}
 	switch path {
-	case "agents.md", "docs/workflow.md", "docs/agent-convergence.md",
-		"docs/pull-requests.md", "docs/testing.md", "go.mod", "go.sum":
+	case "agents.md", ".claude/settings.json", ".claude/settings.local.json",
+		"docs/workflow.md", "docs/agent-convergence.md", "docs/pull-requests.md",
+		"docs/testing.md", "go.mod", "go.sum":
 		return true
 	default:
 		return false

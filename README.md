@@ -17,9 +17,7 @@ the offline checks and native fixture results for the corrected build.
 - [STATUS](STATUS.md): current state, next actions, blockers and the owner
   action queue. Read this first.
 - [Architecture](docs/architecture.md) and [decisions](docs/adr/)
-- [Development protocol](docs/workflow.md), including risk lanes and evidence
-- [Start a feature](docs/development.md), [tests and prerequisites](docs/testing.md),
-  [PRs and handoffs](docs/pull-requests.md)
+- [Tests and prerequisites](docs/testing.md)
 - [Milestone exit criteria](docs/stage-zero.md)
 - [Native playback commands](experiments/playback/cmd/README.md#default-libmpv-playback)
 - `reports/`: dated handoffs and reviews. They are history and describe their
@@ -72,6 +70,9 @@ go run ./cmd/dev check --race
 The second command needs a supported race-detector platform and C toolchain;
 this is a testing requirement, not a production cgo dependency.
 
+General agent workflows use the `pstack` plugin enabled in `.claude/settings.json`.
+In a fresh environment, install `pstack` and run `/pstack:setup-pstack` once.
+
 The initial macOS bootstrap also preserves a checksum-verified local toolchain
 under the ignored `.agent/toolchains/go1.27.3/` directory. It is not included in
 fresh clones and is not portable to other OSes. If it exists on this checkout,
@@ -110,7 +111,7 @@ stage zero complete.
 | `docs/`, `specs/` | Decisions, protocol, acceptance criteria, task definitions | Yes |
 | `.agent/runs/<run-id>/` | Frozen inputs, immutable event records, local evidence | No |
 | `reports/` | Sanitized durable handoffs, conclusions, links to evidence | Yes |
-| `.agents/skills/` | Planning, implementation, review, and handoff procedures | Yes |
+| `.agents/skills/` | Project-specific architecture and verification skills (mirrored in `.claude/skills/`) | Yes |
 | GitHub Actions artifacts | Copies of CI run evidence, not app packages; retained for 14 days | Public remote, not Git history |
 
 Chat history is context, not the source of truth. Local runs are persistent

@@ -98,7 +98,7 @@ check is not a Python runtime requirement for the Go project.
 ## Orchestrator offline checks
 
 The [Phase 2 controller contract](../specs/0032-go-dag-orchestrator/spec.md)
-and [workflow](workflow.md#task-dag-orchestration) define these CLI surfaces:
+defines these CLI surfaces:
 
 ```sh
 go run ./cmd/dev orchestrate plan --spec specs/<id>
@@ -128,15 +128,12 @@ behavior, not live model quality or a particular provider installation.
 Race tests establish behavior on the actual test host. macOS/Ubuntu tests and
 Windows cross-compilation leave real Windows runtime `git worktree`
 orchestration **not-tested**; they do not prove Windows process, locking, or
-cleanup behavior. Independent review, exact-candidate PR CI, and separate human
-policy approval for TCB changes remain additional requirements under
-[Scheme B](workflow.md#tiered-remote-and-tcb-policy), effective only upon its
-separate human approval and Phase 3 merge.
+cleanup behavior.
 
 ## RSI offline checks
 
 The [Phase 3 contract](../specs/0033-rsi-metrics-reflect-evals/spec.md#verification-matrix)
-and [workflow](workflow.md#run-metrics-r8-reflection-and-offline-evals) define:
+defines:
 
 ```sh
 go run ./cmd/dev metrics
@@ -184,11 +181,7 @@ even when both paths are identical.
 Race results establish behavior only on the actual test host. Default tests
 are offline; no live provider/model quality, account, media or packaging result
 is established. Windows cross-compilation proves source compatibility, while
-**Windows runtime remains not-tested**. Independent
-code review, exact-candidate PR CI and separate human policy/merge approval
-for this TCB-changing Phase 3 PR remain additional gates. Scheme B is pending
-until that separate human approval and merge; see the
-[canonical TCB policy](workflow.md#tiered-remote-and-tcb-policy).
+**Windows runtime remains not-tested**.
 
 ## Native macOS client checks
 
@@ -231,10 +224,9 @@ stopped R4 budget requires explicit human direction recorded via
 observability only and never grants review, policy, or merge approval.
 
 For an explicitly allowed dirty development baseline, add `--allow-dirty` to
-`run new`. The run freezes spec/task inputs, not the entire source tree. Freeze
-a separately identified candidate for review as described in
-[development](development.md#execute-and-finish). Do not commit just to bypass
-the dirty-tree safeguard when the user has not authorized a commit.
+`run new`. The run freezes spec/task inputs, not the entire source tree. Do not
+commit just to bypass the dirty-tree safeguard when the user has not authorized
+a commit.
 
 Preserve failing evidence too. A display/terminal failure must not discard a
 completed check's durable outcome, but still makes the CLI return an error.
@@ -267,5 +259,4 @@ an actual Mac.
   by this YAML. Check remote policy separately; never infer enforced gates.
 
 GitHub Actions does not package, sign or publish the app. A release needs a
-separately approved revision and credentials outside the PR workflow; see
-[release policy](workflow.md#ci-storage-and-release).
+separately approved revision and credentials outside the PR workflow.

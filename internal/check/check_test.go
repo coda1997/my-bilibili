@@ -322,7 +322,7 @@ func TestWorkflowRejectsDamagedInputs(t *testing.T) {
 		{
 			name: "missing heading fragment",
 			mutate: func(t *testing.T, root string) {
-				writeTestFile(t, root, "README.md", "# Root\n[missing](docs/workflow.md#missing-heading)\n")
+				writeTestFile(t, root, "README.md", "# Root\n[missing](docs/testing.md#missing-heading)\n")
 			},
 		},
 		{
@@ -361,7 +361,7 @@ func TestWorkflowRejectsDamagedInputs(t *testing.T) {
 		{
 			name: "unknown skill route with existing target",
 			mutate: func(t *testing.T, root string) {
-				writeTestFile(t, root, "AGENTS.md", "# Agents\n## Task routing\n\n- Sample: [`sample`](.agents/skills/sample/SKILL.md).\n- Planning: [`missing-skill`](docs/workflow.md).\n")
+				writeTestFile(t, root, "AGENTS.md", "# Agents\n## Task routing\n\n- Sample: [`sample`](.agents/skills/sample/SKILL.md).\n- Planning: [`missing-skill`](docs/testing.md).\n")
 			},
 		},
 		{
@@ -487,7 +487,7 @@ func TestWorkflowAcceptsInRootSymlinks(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(root, "dot-absolute")); err != nil {
 		t.Fatal(err)
 	}
-	writeTestFile(t, root, "README.md", "# Root\n[relative](relative/workflow.md#workflow)\n[absolute](absolute/workflow.md#workflow)\n[dot absolute](dot-absolute/workflow.md#workflow)\n")
+	writeTestFile(t, root, "README.md", "# Root\n[relative](relative/testing.md#doc)\n[absolute](absolute/testing.md#doc)\n[dot absolute](dot-absolute/testing.md#doc)\n")
 	if _, err := Workflow(root); err != nil {
 		t.Fatal(err)
 	}
@@ -559,16 +559,11 @@ func writeWorkflowFixture(t *testing.T) string {
 	writeTestFile(t, root, ".github/pull_request_template.md", "# Pull request\n")
 	writeTestFile(t, root, ".agents/skills/sample/SKILL.md", "---\nname: sample\ndescription: Sample skill\n---\n# Sample\n")
 	writeClaudeSkillMirror(t, root, "sample")
-	writeTestFile(t, root, "docs/templates/spec.md", "# Spec template\n")
 	for _, relative := range []string{
-		"agent-convergence.md",
 		"architecture.md",
-		"development.md",
-		"pull-requests.md",
 		"testing.md",
-		"workflow.md",
 	} {
-		writeTestFile(t, root, filepath.Join("docs", relative), "# Workflow\n")
+		writeTestFile(t, root, filepath.Join("docs", relative), "# Doc\n")
 	}
 	return root
 }

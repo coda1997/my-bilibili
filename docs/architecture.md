@@ -121,14 +121,20 @@ under the [Phase 3 contract](../specs/0033-rsi-metrics-reflect-evals/spec.md).
 with zero product-package coupling. Eval harnesses call existing checks and
 isolated Go/Git fixtures without live LLM/network calls or recursive test runs.
 
-The fail-closed TCB guard classifies the exact canonical paths in
-[Scheme B](workflow.md#tiered-remote-and-tcb-policy). The comparator validates
+The fail-closed TCB guard classifies the canonical trusted paths in
+`internal/rsi/tcb.go`. The comparator validates
 reports, rejects suite drift, regressions and dirty sources, and treats empty
 or unknown scope as requiring human policy approval. The CLI binds `--base` to
 the validated baseline's source commit and always evaluates the live checkout.
 Eval eligibility never permits autonomous promotion. Scheme B takes effect
 only upon separate human policy approval and merge of the Phase 3 PR; all TCB
 PRs always retain explicit separate human policy approval and merge decision.
+
+`cmd/dev check` is the mandatory repository validation gate, and CI uses
+`cmd/dev run` to record execution evidence rather than as a validation gate.
+`dev orchestrate`, `dev metrics`, `dev reflect`, and `dev eval` are optional
+control-plane tools; ordinary `pstack` sessions do not automatically emit
+`specs/<id>/tasks.json`, `runlog` events, or R4 convergence budgets.
 
 ## Decisions
 
