@@ -184,7 +184,7 @@ even when both paths are identical.
 Race results establish behavior only on the actual test host. Default tests
 are offline; no live provider/model quality, account, media or packaging result
 is established. Windows cross-compilation proves source compatibility, while
-**Windows runtime remains not-tested**. Controller integration, independent
+**Windows runtime remains not-tested**. Independent
 code review, exact-candidate PR CI and separate human policy/merge approval
 for this TCB-changing Phase 3 PR remain additional gates. Scheme B is pending
 until that separate human approval and merge; see the

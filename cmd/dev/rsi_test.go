@@ -389,6 +389,34 @@ func TestEvalCLI(t *testing.T) {
 			t.Fatalf("unknown scope bypassed policy: %+v", cmp)
 		}
 	})
+	for _, tc := range []struct {
+		name, decision string
+		mutablePaths   []string
+	}{
+		{"unchanged", rsi.DecisionNeedsHumanPolicy, []string{}},
+		{"mutable-commit", rsi.DecisionEligibleForReview, []string{"internal/catalog/change.txt"}},
+	} {
+		t.Run("comparison-output-excluded-from-scope/"+tc.name, func(t *testing.T) {
+			root := rsiCLIEvalRepo(t, "tcb_promotion_guard")
+			path, baseline := rsiCLIEvalBaseline(t, root)
+			if len(tc.mutablePaths) != 0 {
+				changedPath := tc.mutablePaths[0]
+				rsiCLIWrite(t, filepath.Join(root, filepath.FromSlash(changedPath)), "candidate")
+				gitCommand(t, root, "add", changedPath)
+				gitCommand(t, root, "commit", "--quiet", "-m", "Offline mutable candidate")
+			}
+			output := filepath.Join(root, "candidate-report.json")
+			data, err := rsiCLI(t, root, "eval", "--compare", path, "--base", baseline.SourceCommit, "--out", output)
+			cmp := rsiCLICheckDecision(t, data, err, tc.decision)
+			if len(cmp.Classification.TCBPaths) != 0 || !reflect.DeepEqual(cmp.Classification.MutablePaths, tc.mutablePaths) {
+				t.Fatalf("output contaminated source classification: %+v", cmp.Classification)
+			}
+			written, err := rsi.LoadEvalReport(output)
+			if err != nil || written.SourceDirty || written.SourceCommit != cmp.CandidateCommit || !written.AllRequiredPassed {
+				t.Fatalf("candidate report not persisted from clean source: %+v, %v", written, err)
+			}
+		})
+	}
 	for _, tc := range []struct{ name, path, decision string }{
 		{"mutable-only", "internal/catalog/change.txt", rsi.DecisionEligibleForReview},
 		{"tcb", "internal/check/change.txt", rsi.DecisionNeedsHumanPolicy},
@@ -433,8 +461,12 @@ func TestEvalCLI(t *testing.T) {
 			} else {
 				rsiCLIWrite(t, filepath.Join(root, "dirty.txt"), "dirty candidate")
 			}
-			data, err := rsiCLI(t, root, "eval", "--compare", path)
-			rsiCLICheckDecision(t, data, err, rsi.DecisionRejectDirty)
+			output := filepath.Join(t.TempDir(), "dirty-report.json")
+			data, err := rsiCLI(t, root, "eval", "--compare", path, "--base", baseline.SourceCommit, "--out", output)
+			cmp := rsiCLICheckDecision(t, data, err, rsi.DecisionRejectDirty)
+			if written, err := rsi.LoadEvalReport(output); err != nil || written.SourceCommit != cmp.CandidateCommit || written.SourceDirty != (dirty == "candidate") {
+				t.Fatalf("dirty comparison report not persisted: %+v, %v", written, err)
+			}
 		})
 	}
 	t.Run("required-failure-and-regression", func(t *testing.T) {
@@ -455,10 +487,16 @@ func TestEvalCLI(t *testing.T) {
 		if written, err := rsi.LoadEvalReport(output); err != nil || written.AllRequiredPassed {
 			t.Fatalf("failure report not persisted: %+v, %v", written, err)
 		}
-		data, err = rsiCLI(t, root, "eval", "--compare", path, "--base", baseline.SourceCommit)
+		if err := os.Remove(output); err != nil {
+			t.Fatal(err)
+		}
+		data, err = rsiCLI(t, root, "eval", "--compare", path, "--base", baseline.SourceCommit, "--out", output)
 		cmp := rsiCLICheckDecision(t, data, err, rsi.DecisionRejectRegression)
 		if !reflect.DeepEqual(cmp.RegressedCases, []string{"C1"}) || cmp.ScoreDelta != -1 || cmp.PassRateDelta != -1 || cmp.Promotable {
 			t.Fatalf("regression details=%+v", cmp)
+		}
+		if written, err := rsi.LoadEvalReport(output); err != nil || written.SourceCommit != cmp.CandidateCommit || written.AllRequiredPassed {
+			t.Fatalf("regression comparison report not persisted: %+v, %v", written, err)
 		}
 	})
 }

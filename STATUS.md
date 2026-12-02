@@ -17,12 +17,14 @@ Phase 2 Go DAG controller and CLI integration
 ([PR #23](https://github.com/coda1997/my-bilibili/pull/23), `99d2dc1`) have landed
 on `master`; [PR #23 CI](https://github.com/coda1997/my-bilibili/actions/runs/46687059742)
 passed. Phase 3 metrics, R8 reflection, frozen offline evals, TCB promotion guard
-and CLI/policy docs are implemented locally under
-[spec 0033](specs/0033-rsi-metrics-reflect-evals/spec.md), pending controller
-integration of RSI-004, exact-candidate independent code review, candidate PR CI
-and separate human policy/merge approval. Scheme B takes effect only upon that
-separate approval and merge of the Phase 3 PR; this candidate grants no new
-remote or merge authority. See [verification](#verification-and-availability).
+and CLI/policy docs are integrated cleanly on `codex/phase3-rsi-loop` under
+[spec 0033](specs/0033-rsi-metrics-reflect-evals/spec.md). Host `dev check --race`
+passed 7/7 and all four `CGO_ENABLED=0` cross-compilation targets passed.
+Round 2 independent code review closure, candidate PR CI
+(`Check (ubuntu-24.04)`) and separate human policy/merge approval remain pending.
+Scheme B takes effect only upon that separate approval and merge of the Phase 3
+PR; this candidate grants no new remote or merge authority.
+See [verification](#verification-and-availability).
 
 This is the only file that carries current state. Update it in the same change
 that moves the state. History lives in `reports/` and `git log`; agents do not
@@ -59,20 +61,20 @@ Exit criteria are in [stage zero](docs/stage-zero.md).
 
 ## Next actions
 
-- Integrate RSI-004 into the Phase 3 candidate ([spec 0033](specs/0033-rsi-metrics-reflect-evals/spec.md)),
-  freeze its exact source identity, rerun canonical `dev check --race` in an
-  environment permitting local loopback listeners and resolve the observed
-  out-of-scope target-smoke failures through the controller, then run all four
-  cross-compilation targets and obtain independent code review. Open a
-  Draft PR on `codex/phase3-rsi-loop` only with existing explicit remote
-  authorization; record candidate PR CI and obtain separate human policy
-  approval and merge decision. Technical review/eval eligibility is not policy
-  adoption or merge approval.
+- Freeze the repaired Phase 3 candidate's exact source identity
+  ([spec 0033](specs/0033-rsi-metrics-reflect-evals/spec.md)) and obtain Round 2
+  independent code review closure. The clean integration passed host
+  `dev check --race` (7/7) and all four `CGO_ENABLED=0` cross-compilation targets.
+  Open a Draft PR on `codex/phase3-rsi-loop` only with existing explicit remote
+  authorization; record candidate PR CI (`Check (ubuntu-24.04)`) and obtain
+  separate human policy approval and merge decision. Technical review/eval
+  eligibility is not policy adoption or merge approval.
 - Continue post-P0 desktop client slices (`0028` manual walkthrough / `0029`
   bounded guest probe) within their existing approval boundaries.
-- After independent code review, the controller writes the sanitized Phase 3
-  handoff and records the reviewed candidate and PR CI evidence. Do not treat
-  local worker checks or a dirty working tree as clean-candidate acceptance.
+- After Round 2 independent code review approval, the controller writes the
+  sanitized Phase 3 handoff and records the reviewed candidate and PR CI
+  evidence. Do not treat local worker checks or a dirty working tree as
+  clean-candidate acceptance.
 
 ## Owner action queue
 
@@ -111,7 +113,7 @@ report cannot supply either.
 | --- | --- | --- |
 | Phase 1 `master` at `2456de0` (PR #22) | Landed: structured telemetry, R4 guardrails, and cross-OS import boundaries; PR CI passed. | [PR #22](https://github.com/coda1997/my-bilibili/pull/22) · [PR #22 CI](https://github.com/coda1997/my-bilibili/actions/runs/45623522978) |
 | Phase 2 `master` at `99d2dc1` (PR #23, spec 0032) | Landed: Go DAG controller and CLI integration; candidate PR CI passed. Windows worktree runtime remains `not-tested`. | [PR #23](https://github.com/coda1997/my-bilibili/pull/23) · [PR #23 CI](https://github.com/coda1997/my-bilibili/actions/runs/46687059742) · [Contract](specs/0032-go-dag-orchestrator/spec.md#verification-matrix) |
-| Phase 3 RSI-004 local uncommitted worker changes (spec 0033) | CLI/policy docs implemented; targeted race tests across all five assigned packages, the real offline eval (6/6 required), Windows amd64 cross-build and write scope passed on macOS arm64. Canonical spec/workflow validation (20 files), formatting, tidy and vet passed; the full race step failed outside RSI-004 on denied loopback listeners and three target-smoke media-failure assertions, so the final canonical build step was not reached. Clean integrated candidate, independent code review, candidate PR CI and separate human policy/merge approval remain pending; Scheme B is not yet effective. | [Contract](specs/0033-rsi-metrics-reflect-evals/spec.md#verification-matrix) · [Offline checks](docs/testing.md#rsi-offline-checks) |
+| Phase 3 integrated candidate on `codex/phase3-rsi-loop` (spec 0033) | Integrated cleanly; host canonical `dev check --race` passed 7/7 and all four `CGO_ENABLED=0` cross-compilation targets passed. Round 2 independent code review closure, candidate PR CI (`Check (ubuntu-24.04)`) and separate human policy/merge approval remain pending; Scheme B is not yet effective. | [Contract](specs/0033-rsi-metrics-reflect-evals/spec.md#verification-matrix) · [Offline checks](docs/testing.md#rsi-offline-checks) |
 | `master` push at `f5a7fd3` (PR #21) | Ubuntu race checks and `darwin`/`windows` cross-compilation (`go vet` + `go build`, default and `-tags e2e`) passed. | [Master CI (`f5a7fd3`)](https://github.com/coda1997/my-bilibili/actions/runs/45433019721) |
 | `master` push at `a3e8fe0` | macOS and Ubuntu race checks and the Windows check all passed (including stabilized fullscreen fixtures from `c6a9152`). | [Master CI (`a3e8fe0`)](https://github.com/coda1997/my-bilibili/actions/runs/44429566237) · [Master CI (`c6a9152`)](https://github.com/coda1997/my-bilibili/actions/runs/44427348642) |
 | PR #16 head `2d3fcd5` (CI tested merge `8e24962`) | macOS and Ubuntu race checks passed; the standard Windows check passed. | [PR CI](https://github.com/coda1997/my-bilibili/actions/runs/44318195874) |

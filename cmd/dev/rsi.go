@@ -104,6 +104,14 @@ func evalCommand(ctx context.Context, root string, args []string, out, errOut io
 	if err != nil {
 		return err
 	}
+	// Capture source changes before report output can add or modify repository files.
+	var changedPaths []string
+	if *comparePath != "" && *baseRev != "" {
+		_, _, changedPaths, err = collectChangedPaths(ctx, root, resolvedBase, "")
+		if err != nil {
+			return err
+		}
+	}
 	if *outPath != "" {
 		if err := writeRSIJSON(*outPath, report); err != nil {
 			return err
@@ -117,13 +125,6 @@ func evalCommand(ctx context.Context, root string, args []string, out, errOut io
 			return errors.New("eval failed required cases")
 		}
 		return nil
-	}
-	var changedPaths []string
-	if *baseRev != "" {
-		_, _, changedPaths, err = collectChangedPaths(ctx, root, resolvedBase, "")
-		if err != nil {
-			return err
-		}
 	}
 	cmp, err := rsi.CompareEvalReports(baseline, report, changedPaths)
 	if err != nil {
