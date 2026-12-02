@@ -11,12 +11,17 @@ func TestClassifyChangePathsCanonicalBoundary(t *testing.T) {
 		"internal/check", "internal/spec", "internal/runlog", "internal/orchestrator",
 		"internal/rsi", "internal/architecture", "cmd/dev", "evals", ".github",
 		".agents/skills/independent-review", ".claude/skills/independent-review",
+		".agents/skills/verify-my-bilibili", ".claude/skills/verify-my-bilibili",
+		".agents/skills/my-bilibili-architecture", ".claude/skills/my-bilibili-architecture",
 	}
 	files := []string{
-		"AGENTS.md", "docs/workflow.md", "docs/agent-convergence.md",
-		"docs/pull-requests.md", "docs/testing.md", "go.mod", "go.sum",
+		"AGENTS.md", ".claude/settings.json", ".claude/settings.local.json",
+		"docs/workflow.md", "docs/agent-convergence.md", "docs/pull-requests.md",
+		"docs/testing.md", "go.mod", "go.sum",
 		".github/copilot-instructions.md", ".agents/skills/independent-review/SKILL.md",
-		".claude/skills/independent-review/SKILL.md", "evals/suite.json",
+		".claude/skills/independent-review/SKILL.md", ".agents/skills/verify-my-bilibili/SKILL.md",
+		".claude/skills/verify-my-bilibili/SKILL.md", ".agents/skills/my-bilibili-architecture/SKILL.md",
+		".claude/skills/my-bilibili-architecture/SKILL.md", "evals/suite.json",
 	}
 	for _, subtree := range subtrees {
 		files = append(files, subtree, subtree+"/nested/x.go")
@@ -40,7 +45,13 @@ func TestClassifyChangePathsCanonicalBoundary(t *testing.T) {
 		"internal/catalog/x.go", ".agents/skills/fix/SKILL.md", "docs/templates/spec.md",
 		"specs/0033/spec.md", "internal/checker/x.go", "cmd/developer/x.go", "evalsuite.json",
 		".github-extra/x", ".agents/skills/independent-review-extra/SKILL.md",
-		".claude/skills/independent-review-extra/SKILL.md", "docs/testing.md/x", "go.mod.backup",
+		".claude/skills/independent-review-extra/SKILL.md",
+		".agents/skills/verify-my-bilibili-extra/SKILL.md",
+		".claude/skills/verify-my-bilibili-extra/SKILL.md",
+		".agents/skills/my-bilibili-architecture-extra/SKILL.md",
+		".claude/skills/my-bilibili-architecture-extra/SKILL.md",
+		".claude/settings.json/x", ".claude/settings.local.json/x",
+		"docs/testing.md/x", "go.mod.backup",
 	}
 	for _, subtree := range subtrees {
 		mutable = append(mutable, subtree+"-extra/x.go")

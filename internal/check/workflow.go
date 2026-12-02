@@ -33,12 +33,8 @@ var workflowFixedFiles = []string{
 	"STATUS.md",
 	".github/copilot-instructions.md",
 	".github/pull_request_template.md",
-	"docs/agent-convergence.md",
 	"docs/architecture.md",
-	"docs/development.md",
-	"docs/pull-requests.md",
 	"docs/testing.md",
-	"docs/workflow.md",
 }
 
 var (
@@ -184,23 +180,6 @@ func workflowInventory(paths workflowPaths) ([]string, map[string]string, error)
 		return nil, nil, errors.New(".agents/skills: no skill directories found")
 	}
 
-	templates, err := paths.readDir("docs/templates")
-	if err != nil {
-		return nil, nil, err
-	}
-	templateCount := 0
-	for _, entry := range templates {
-		if entry.Type()&os.ModeSymlink != 0 {
-			return nil, nil, fmt.Errorf("docs/templates/%s: symlink is not allowed", entry.Name())
-		}
-		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".md") {
-			add(filepath.Join("docs/templates", entry.Name()))
-			templateCount++
-		}
-	}
-	if templateCount == 0 {
-		return nil, nil, errors.New("docs/templates: no Markdown templates found")
-	}
 	sort.Strings(files)
 	return files, skills, nil
 }
