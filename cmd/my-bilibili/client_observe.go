@@ -95,5 +95,26 @@ func (a *clientApplication) clientObservation() previewbundle.ClientObservation 
 	if g := c.group; g != nil && g.covers != nil {
 		o.CoverRetained = g.covers.State().Cached
 	}
+	if c.config.newFeed != nil {
+		o.FeedPhase = "ineligible"
+		o.FeedCalls, o.FeedPeak = int(c.retiredFeedMetrics.Calls), int(c.retiredFeedMetrics.Peak)
+		if g := c.group; g != nil && g.feed != nil {
+			state, metrics := g.feed.State(), g.feed.Metrics()
+			o.FeedCalls += int(metrics.Calls)
+			o.FeedActive, o.FeedPeak = int(metrics.Active), max(o.FeedPeak, int(metrics.Peak))
+			if c.feedEligible() || c.closing {
+				o.FeedPhase, o.FeedError, o.FeedCount = string(state.Phase), state.Error, len(state.Videos)
+				if g.feedReset && !c.closing {
+					o.FeedPhase, o.FeedError, o.FeedCount = "initial", catalog.None, 0
+					if g.feedBlocked != catalog.None {
+						o.FeedPhase, o.FeedError = "failed", g.feedBlocked
+					}
+				}
+			}
+		}
+		if c.closed {
+			o.FeedPhase = "closed"
+		}
+	}
 	return o
 }

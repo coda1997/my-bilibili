@@ -28,7 +28,7 @@ import (
 
 func validClientScene(scene string) bool {
 	switch scene {
-	case "browse", "search", "playback", "segments", "history", "account-expiry", "account-signout", "history-corrupt", "history-in-use", "close-held":
+	case "recommendations", "browse", "search", "playback", "segments", "history", "account-expiry", "account-signout", "history-corrupt", "history-in-use", "close-held":
 		return true
 	}
 	return false
@@ -73,6 +73,7 @@ type syntheticClient struct {
 	releaseAt                   time.Time
 	closeOnMinimize             bool
 	browseEntered, browseExited uint64
+	recommendations             *recordingRecommendations
 }
 
 func (s *syntheticClient) release() { s.once.Do(func() { close(s.gate) }) }
@@ -83,7 +84,8 @@ func composeClient(resources string, options clientOptions) (clientBackend, erro
 	}
 	directory := os.Getenv("MY_BILIBILI_E2E_HISTORY_DIR")
 	browse := options.scenario == "browse"
-	if browse {
+	recommendations := options.scenario == "recommendations"
+	if browse || recommendations {
 		if directory != "" {
 			return clientBackend{}, catalog.Invalid
 		}
@@ -105,7 +107,7 @@ func composeClient(resources string, options clientOptions) (clientBackend, erro
 		return clientBackend{}, err
 	}
 	var store history.Store = &browseHistory{}
-	if !browse {
+	if !browse && !recommendations {
 		store, err = localhistory.New(directory)
 		if err != nil {
 			return clientBackend{}, err
@@ -159,6 +161,13 @@ func composeClient(resources string, options clientOptions) (clientBackend, erro
 		result.config.feed = browseFeed()
 		result.config.newCoverSource = func(scope *transport.Scope, next catalog.CoverSource) catalog.CoverSource {
 			return browseCoverSource{scope: scope, next: next}
+		}
+	}
+	if recommendations {
+		result.config.store = &syntheticAccountStore{}
+		s.recommendations = &recordingRecommendations{}
+		result.config.newFeed = func(_ *transport.Scope, details *catalogapi.Client) catalog.RecommendationSource {
+			return recordedRecommendationSource{recording: s.recommendations, source: details}
 		}
 	}
 	return result, nil
@@ -216,7 +225,7 @@ func (s *syntheticClient) render(c *gui.Context, a *clientApplication) {
 	if s.scene == "history-in-use" && s.holderDone != nil && channelDone(s.holderDone) && s.holderError == nil {
 		gui.Text(c.Key("e2e-history-holder-released"), "released").Absolute().Left(-20000).Top(-20000).Size(1, 1)
 	}
-	if s.scene == "browse" {
+	if s.scene == "browse" || s.scene == "recommendations" {
 		s.renderBrowseIdentity(c, a)
 		mode := strconv.FormatUint(s.browseEntered, 10) + "/" + strconv.FormatUint(s.browseExited, 10)
 		gui.Text(c.Key("e2e-browse-fullscreen"), mode).Absolute().Left(-20000).Top(-20000).Size(1, 1)

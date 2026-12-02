@@ -249,8 +249,12 @@ func (a *clientApplication) syncViews() {
 	g := a.core.group
 	if a.core.closing || g == nil || g.retiring || g.scope.State().Closed {
 		if a.scope != nil || a.core.closing {
+			if a.core.config.newFeed != nil {
+				a.shell.SetRecommendationFeed(0, catalog.RecommendationState{}, false, a.core.feedNotice(), nil, nil, nil, nil)
+			} else {
+				a.shell.SetRecommendations(nil, nil, nil)
+			}
 			a.shell.SetScope(0)
-			a.shell.SetRecommendations(nil, nil, nil)
 		}
 		a.shell.Catalog, a.scope, a.suspension = nil, nil, nil
 		a.mounted = nil
@@ -259,8 +263,13 @@ func (a *clientApplication) syncViews() {
 	if a.scope != g {
 		a.scope, a.suspension = g, nil
 		a.shell.Catalog = g.view
-		a.shell.SetRecommendations(a.core.config.feed, scopeCoverView{g}, a.core.OpenEntry)
+		if g.feed == nil {
+			a.shell.SetRecommendations(a.core.config.feed, scopeCoverView{g}, a.core.OpenEntry)
+		}
 		a.shell.SetScope(g.scope.State().Revision)
+	}
+	if g.feed != nil {
+		a.syncFeed()
 	}
 	if request := a.core.lastRequest; request != nil && a.core.openError != catalog.None {
 		a.shell.OpenFailed(request.id, a.core.openError, true)
@@ -313,6 +322,9 @@ func (a *clientApplication) syncViews() {
 
 func (a *clientApplication) render(c *gui.Context) {
 	a.detailCover = ""
+	if g := a.core.group; !a.core.closing && g != nil && !g.retiring && g.feed != nil {
+		a.syncFeed()
+	}
 	accountState, historyState := a.core.account.Snapshot(), a.core.history.State()
 	a.shell.Render(c, desktop.ClientStatus{AccountPhase: accountState.Phase, AccountError: accountState.Error, AccountBusy: accountState.Busy, Stored: accountState.Stored,
 		HistoryPhase: historyState.Phase, HistoryError: historyState.Error, HistoryDirty: historyState.Dirty, Switching: a.core.pending != nil, Closing: a.core.closing,
@@ -326,6 +338,13 @@ func (a *clientApplication) render(c *gui.Context) {
 func (a *clientApplication) coverDemand() {
 	g := a.core.group
 	if a.core.closing || g == nil || g.retiring {
+		return
+	}
+	if g.feed != nil && a.shell.RecommendationsVisible() && !a.core.feedEligible() {
+		a.core.coverDemand = nil
+		if g.covers != nil && !g.coverRetiring {
+			_ = g.covers.SetVisible(nil)
+		}
 		return
 	}
 	if a.backend.verify != nil && (g.video == nil || g.video.session.State().DetailPhase != app.DetailReady) {

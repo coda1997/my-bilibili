@@ -87,11 +87,12 @@ func TestClientObservationAcceptsExactBoundsWithoutTruncation(t *testing.T) {
 	o.Qualities, o.SelectedQuality, o.PlaybackQuality = 16, 16, 16
 	o.Playback.Position, o.Playback.Duration, o.Playback.Rate, o.Playback.Volume = 7*24*time.Hour, 7*24*time.Hour, 3, 1
 	o.SourceCalls, o.SearchCalls, o.APIRequests, o.CoverRequests = math.MaxInt32, math.MaxInt32, math.MaxInt32, math.MaxInt32
+	o.FeedCalls, o.FeedActive, o.FeedPeak, o.FeedCount, o.FeedPhase = math.MaxInt32, 1, 1, 18, "ready"
 	o.SourceActive, o.SourcePeak, o.SearchActive, o.SearchPeak, o.APIActive, o.APIPeak, o.CoverActive, o.CoverRetained = 1, 1, 1, 1, 4, 4, 1, 12
 	o.Segment, o.CachedSegments, o.CachedEntries, o.CachedTextBytes = 1680, 2, 40000, 8<<20
 	o.DanmakuActiveRequests, o.VisibleComments, o.TextLayouts, o.HistoryCount = 1, 16, 16, 500
 	o.HistoryRevision, o.HistorySavedRevision = ^uint64(0), ^uint64(0)
-	o.Closing, o.PendingOwners = true, 9
+	o.Closing, o.PendingOwners = true, 10
 	requireClientParse(t, o, true)
 }
 
@@ -162,6 +163,14 @@ func TestClientObservationRequiresAllExactFields(t *testing.T) {
 
 func TestClientObservationRejectsBoundsAndUnacceptedIndexes(t *testing.T) {
 	changes := map[string]func(*ClientObservation){
+		"feed-negative":             func(o *ClientObservation) { o.FeedCalls = -1 },
+		"feed-call-cap":             func(o *ClientObservation) { o.FeedCalls = math.MaxInt32 + 1 },
+		"feed-active":               func(o *ClientObservation) { o.FeedCalls, o.FeedActive, o.FeedPeak = 2, 2, 2 },
+		"feed-peak-cap":             func(o *ClientObservation) { o.FeedCalls, o.FeedPeak = 2, 2 },
+		"feed-peak-calls":           func(o *ClientObservation) { o.FeedPeak = 1 },
+		"feed-active-peak":          func(o *ClientObservation) { o.FeedCalls, o.FeedActive = 1, 1 },
+		"feed-card-cap":             func(o *ClientObservation) { o.FeedCount = 19 },
+		"feed-card-negative":        func(o *ClientObservation) { o.FeedCount = -1 },
 		"result-cap":                func(o *ClientObservation) { o.Results = 1001 },
 		"page-cap":                  func(o *ClientObservation) { o.Page = 51 },
 		"negative-page":             func(o *ClientObservation) { o.Page = -1 },
@@ -203,7 +212,7 @@ func TestClientObservationRejectsBoundsAndUnacceptedIndexes(t *testing.T) {
 		"stale-comment-generation":  func(o *ClientObservation) { o.DanmakuGeneration-- },
 		"history-cap":               func(o *ClientObservation) { o.HistoryCount = 501 },
 		"history-revision":          func(o *ClientObservation) { o.HistorySavedRevision++ },
-		"owner-cap":                 func(o *ClientObservation) { o.Closing, o.PendingOwners = true, 10 },
+		"owner-cap":                 func(o *ClientObservation) { o.Closing, o.PendingOwners = true, 11 },
 		"owners-before-close":       func(o *ClientObservation) { o.PendingOwners = 1 },
 		"native-core-cap":           func(o *ClientObservation) { o.Resources.Cores = 2 },
 		"native-renderer-cap":       func(o *ClientObservation) { o.Resources.Renderers = 2 },
@@ -222,6 +231,8 @@ func TestClientObservationRejectsBoundsAndUnacceptedIndexes(t *testing.T) {
 
 func TestClientObservationRejectsWrongEnumDomainsAndNonfiniteSettings(t *testing.T) {
 	for name, change := range map[string]func(*ClientObservation){
+		"feed-phase":      func(o *ClientObservation) { o.FeedPhase = "private" },
+		"feed-error":      func(o *ClientObservation) { o.FeedError = "private" },
 		"account-phase":   func(o *ClientObservation) { o.AccountPhase = "private" },
 		"account-error":   func(o *ClientObservation) { o.AccountError = account.Code(catalog.Restricted) },
 		"search-phase":    func(o *ClientObservation) { o.SearchPhase = "private" },
@@ -256,6 +267,8 @@ func TestClientObservationRejectsWrongEnumDomainsAndNonfiniteSettings(t *testing
 
 func TestClosedClientRequiresEveryActualOwnerAndReferenceToEnd(t *testing.T) {
 	for name, change := range map[string]func(*ClientObservation){
+		"feed-active":   func(o *ClientObservation) { o.FeedCalls, o.FeedActive, o.FeedPeak = 1, 1, 1 },
+		"feed-phase":    func(o *ClientObservation) { o.FeedPhase = "ready" },
 		"pending":       func(o *ClientObservation) { o.PendingOwners = 1 },
 		"core":          func(o *ClientObservation) { o.Resources.Cores = 1 },
 		"renderer":      func(o *ClientObservation) { o.Resources.Renderers = 1 },
@@ -285,4 +298,16 @@ func TestClosedClientRequiresEveryActualOwnerAndReferenceToEnd(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) { o := closedClientObservationForTest(); change(&o); requireClientParse(t, o, false) })
 	}
+}
+
+func TestClientRecommendationPhasesAndClosedFeed(t *testing.T) {
+	for _, phase := range []string{"", "initial", "loading", "ready", "empty", "failed", "closed", "ineligible"} {
+		o := clientObservationForTest()
+		o.FeedPhase = phase
+		requireClientParse(t, o, true)
+	}
+	o := closedClientObservationForTest()
+	o.FeedPhase = "closed"
+	o.FeedCalls, o.FeedPeak = 2, 1
+	requireClientParse(t, o, true)
 }

@@ -17,15 +17,23 @@ func (a clientAccountController) Begin() error {
 	if a.core.closing {
 		return account.Closed
 	}
-	return a.core.account.Begin()
+	err := a.core.account.Begin()
+	a.core.tickFeed()
+	return err
 }
 func (a clientAccountController) Logout() error {
 	if a.core.closing {
 		return account.Closed
 	}
-	return a.core.account.Logout()
+	err := a.core.account.Logout()
+	a.core.tickFeed()
+	return err
 }
-func (a clientAccountController) Cancel() error      { return a.core.account.Cancel() }
+func (a clientAccountController) Cancel() error {
+	err := a.core.account.Cancel()
+	a.core.tickFeed()
+	return err
+}
 func (a clientAccountController) RetrySave() error   { return a.core.account.RetrySave() }
 func (a clientAccountController) RetryVerify() error { return a.core.account.RetryVerify() }
 func (a clientAccountController) DiscardUnsaved() error {

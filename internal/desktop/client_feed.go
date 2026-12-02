@@ -22,23 +22,32 @@ type gridBookmark struct {
 }
 
 type recommendationGrid struct {
-	cards         []catalog.Summary
-	covers        catalogview.CoverRenderer
-	open          func(catalog.Entry) error
-	scroll        gui.ScrollState
-	pitch, height float32
-	columns       int
-	visible       bool
-	opening       catalog.VideoID
-	restore       *gridBookmark
-	correctOffset *float32
-	correctReady  bool
-	focusFallback bool
-	error         catalog.Code
+	available, live, eligible bool
+	state                     catalog.RecommendationState
+	notice                    string
+	scope                     uint64
+	refresh, retry            func(uint64, uint64) error
+	focusRefresh              bool
+	restoreRefresh            bool
+	controlPending            bool
+	cards                     []catalog.Summary
+	covers                    catalogview.CoverRenderer
+	open                      func(catalog.Entry) error
+	scroll                    gui.ScrollState
+	pitch, height             float32
+	columns                   int
+	visible                   bool
+	opening                   catalog.VideoID
+	restore                   *gridBookmark
+	correctOffset             *float32
+	correctReady              bool
+	focusFallback             bool
+	error                     catalog.Code
 }
 
 func (v *Client) SetRecommendations(cards []catalog.Summary, covers catalogview.CoverRenderer, open func(catalog.Entry) error) {
 	first := v.landing() == catalogTab
+	v.feed.available, v.feed.live = len(cards) > 0, false
 	v.feed.cards = slices.Clone(cards[:min(maxFeedCards, len(cards))])
 	v.feed.covers, v.feed.open = covers, open
 	if v.tab == catalogTab && first && len(v.feed.cards) > 0 {
@@ -49,6 +58,53 @@ func (v *Client) SetRecommendations(cards []catalog.Summary, covers catalogview.
 	}
 	if v.accountOrigin == feedTab && len(v.feed.cards) == 0 {
 		v.accountOrigin = catalogTab
+	}
+}
+
+// SetRecommendationFeed accepts only presentation state. Controls capture both
+// revisions; composition rechecks them and route eligibility before admission.
+func (v *Client) SetRecommendationFeed(scope uint64, state catalog.RecommendationState, eligible bool, notice string,
+	covers catalogview.CoverRenderer, open func(catalog.Entry) error, refresh, retry func(uint64, uint64) error) {
+	first := !v.feed.available
+	g := &v.feed
+	// Successful acceptance keeps the submitted generation. Cancellation advances
+	// it again while restoring the previous batch; that must not reset its view.
+	accepted := state.Generation == g.state.Generation && (g.state.Refreshing || g.state.Phase == catalog.RecommendationLoading) ||
+		state.Generation == g.state.Generation+1 && (g.controlPending && !g.state.Refreshing || g.state.Phase == catalog.RecommendationInitial)
+	committed := state.LifecycleRevision != g.state.LifecycleRevision &&
+		(state.Phase == catalog.RecommendationReady || state.Phase == catalog.RecommendationEmpty) && !state.Refreshing &&
+		(accepted || !slices.Equal(state.Videos, g.cards))
+	if scope != g.scope || state.LifecycleRevision != g.state.LifecycleRevision || !eligible {
+		g.controlPending = false
+	}
+	if scope != g.scope || !eligible || committed {
+		g.scroll.Y, g.restore, g.correctOffset, g.correctReady = 0, nil, nil, false
+		g.error = catalog.None
+		g.focusFallback = committed && !g.focusRefresh
+		g.restoreRefresh = committed && (g.focusRefresh || len(state.Videos) == 0)
+		if committed {
+			g.focusRefresh = false
+		}
+	}
+	if scope != g.scope || !eligible {
+		g.focusRefresh, g.restoreRefresh = false, false
+	}
+	g.available, g.live, g.eligible, g.scope = true, true, eligible, scope
+	g.state, g.notice, g.covers, g.open, g.refresh, g.retry = state, notice, covers, open, refresh, retry
+	g.cards = slices.Clone(state.Videos[:min(maxFeedCards, len(state.Videos))])
+	if !eligible {
+		g.cards, g.visible, g.error = nil, false, catalog.None
+	}
+	if first && v.tab == catalogTab {
+		v.show(feedTab)
+	}
+}
+
+func (v *Client) RecommendationsVisible() bool { return v.tab == feedTab && v.feed.available }
+
+func (v *Client) ShowRecommendations() {
+	if v.feed.available {
+		v.browse(feedTab)
 	}
 }
 
@@ -66,6 +122,7 @@ func (v *Client) VisibleCoverIDs() []string {
 
 func (g *recommendationGrid) hide() {
 	g.visible, g.focusFallback = false, false
+	g.focusRefresh, g.restoreRefresh = false, false
 	g.correctOffset = nil
 	g.correctReady = false
 	g.restore = nil
@@ -110,10 +167,56 @@ func (g *recommendationGrid) render(c *gui.Context, width, height float32, closi
 		const headingHeight = 46
 		gui.Row(c).Width(width).Height(headingHeight).PaddingX(feedPadding).AlignItems(gui.Center).Gap(12).Children(func() {
 			gui.Text(c, "推荐视频").FontSize(20).TextColor(theme.Text)
+			if g.live && g.eligible {
+				scope, revision := g.scope, g.state.LifecycleRevision
+				if g.state.Phase == catalog.RecommendationReady || g.state.Phase == catalog.RecommendationEmpty {
+					button := gui.Button(c.Key(fmt.Sprintf("client-feed-refresh-%d-%d", scope, revision)), "换一换").Height(32).
+						Disabled(closing || g.controlPending || g.state.Refreshing || g.state.Blocked || g.refresh == nil)
+					if g.restoreRefresh && !g.state.Refreshing {
+						button.Focus()
+						g.restoreRefresh = false
+					}
+					if button.Clicked() && g.refresh != nil {
+						if g.refresh(scope, revision) == nil {
+							g.focusRefresh, g.controlPending = true, true
+						}
+						c.Invalidate()
+					}
+				}
+				if g.state.Phase == catalog.RecommendationFailed && g.state.Retryable && !g.state.Blocked && g.retry != nil {
+					if gui.Button(c.Key(fmt.Sprintf("client-feed-retry-%d-%d", scope, revision)), "重试").Height(32).Disabled(closing || g.controlPending || g.state.Refreshing).Clicked() {
+						if g.retry(scope, revision) == nil {
+							g.controlPending = true
+						}
+						c.Invalidate()
+					}
+				}
+			}
 			if g.error != catalog.None {
 				gui.Text(c, contentMessage(g.error)).FontSize(12).TextColor(theme.Danger)
 			}
 		})
+		if g.live {
+			text := ""
+			switch {
+			case !g.eligible:
+				text = g.notice
+			case g.state.Phase == catalog.RecommendationInitial || g.state.Phase == catalog.RecommendationLoading:
+				text = "正在加载推荐视频…"
+			case g.state.Refreshing:
+				text = "正在更换推荐视频…"
+			case g.state.Phase == catalog.RecommendationEmpty:
+				text = "暂无推荐视频"
+			case g.state.Error != catalog.None:
+				text = contentMessage(g.state.Error)
+			}
+			gui.Text(c.Key("client-feed-status"), text).Width(max(1, width-36)).PaddingX(feedPadding).Height(40).MaxLines(2).FontSize(13).TextColor(theme.TextMuted)
+			height -= 40
+			if !g.eligible || len(g.cards) == 0 {
+				g.visible = false
+				return
+			}
+		}
 		g.grid(c, width, max(1, height-headingHeight), closing)
 	})
 }

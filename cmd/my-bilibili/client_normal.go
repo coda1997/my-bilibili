@@ -7,6 +7,7 @@ import (
 
 	"my-bilibili/internal/account"
 	accountapi "my-bilibili/internal/adapters/bilibili/account"
+	catalogapi "my-bilibili/internal/adapters/bilibili/catalog"
 	"my-bilibili/internal/adapters/bilibili/transport"
 	"my-bilibili/internal/adapters/credentials"
 	"my-bilibili/internal/adapters/localhistory"
@@ -25,12 +26,18 @@ func composeClient(_ string, options clientOptions) (clientBackend, error) {
 	}
 	var verifier *verificationRun
 	var err error
-	directory := ""
 	if options.verifyPath != "" {
 		verifier, err = prepareVerification(options.verifyPath, "", "")
 		if err != nil {
 			return clientBackend{}, err
 		}
+	}
+	return composeNormalClient(verifier)
+}
+
+func composeNormalClient(verifier *verificationRun) (clientBackend, error) {
+	directory := ""
+	if verifier != nil {
 		directory = verifier.HistoryDirectory()
 	}
 	local, err := localhistory.New(directory)
@@ -60,6 +67,14 @@ func composeClient(_ string, options clientOptions) (clientBackend, error) {
 	cover = countedTransport{delegate: cover, activity: &metrics.cover}
 	gateway := accountapi.New(api)
 	service := transport.New(api)
-	return clientBackend{config: clientConfig{gateway: gateway, store: accountStore, closeGateway: gateway.Close, service: service,
-		coverTransport: cover, historyStore: historyStore, opener: opener, policy: playback.HTTPSPolicy{}, metrics: metrics}, verify: verifier}, nil
+	config := clientConfig{gateway: gateway, store: accountStore, closeGateway: gateway.Close, service: service,
+		coverTransport: cover, historyStore: historyStore, opener: opener, policy: playback.HTTPSPolicy{}, metrics: metrics}
+	if verifier == nil {
+		config.newFeed = guestRecommendationSource
+	}
+	return clientBackend{config: config, verify: verifier}, nil
+}
+
+func guestRecommendationSource(_ *transport.Scope, details *catalogapi.Client) catalog.RecommendationSource {
+	return details
 }

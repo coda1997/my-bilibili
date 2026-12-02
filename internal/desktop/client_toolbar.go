@@ -112,7 +112,7 @@ func (v *Client) sidebar(c *gui.Context, s ClientStatus, height float32) (float3
 			}
 		}
 		section("client-browse-group", "浏览")
-		if len(v.feed.cards) > 0 {
+		if v.feed.available {
 			item("client-recommendations", "推荐", feedTab, func() { v.browse(feedTab) })
 		}
 		item("client-catalog", "发现", catalogTab, v.ShowCatalog)
