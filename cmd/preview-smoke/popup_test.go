@@ -15,7 +15,10 @@ import (
 type popupRequest struct {
 	ID     int
 	Method string
-	Params struct{ Key string }
+	Params struct {
+		Key, ID, Action string
+		Events          []struct{ Type, Key string }
+	}
 }
 
 type popupTrace struct {
