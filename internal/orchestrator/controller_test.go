@@ -924,6 +924,29 @@ func TestControllerCancellationAndTimeout(t *testing.T) {
 	})
 }
 
+func TestControllerAgentLogPrioritizesOutputAndError(t *testing.T) {
+	result := AgentResult{
+		OutputMessage: "Primary agent response\nComplete findings and next action.",
+		Stdout:        []byte(strings.Repeat("stdout noise\n", MaxCapturedBytes/len("stdout noise\n")+1)),
+		Stderr:        []byte(strings.Repeat("stderr noise\n", MaxCapturedBytes/len("stderr noise\n")+1)),
+	}
+	err := errors.New("agent failed after writing the primary response")
+	log := controllerAgentLog(result, err)
+	if len(log) > MaxCapturedBytes {
+		t.Fatalf("agent log has %d bytes, cap is %d", len(log), MaxCapturedBytes)
+	}
+	text := string(log)
+	errorLine := "Agent error: " + err.Error()
+	for _, want := range []string{errorLine, result.OutputMessage} {
+		if !strings.Contains(text, want) {
+			t.Errorf("agent log lost %q to noisy output", want)
+		}
+	}
+	if !strings.HasPrefix(text, errorLine+"\n\n"+result.OutputMessage+"\n\nstdout noise\n") {
+		t.Error("agent log does not begin with the error and primary response before stdout")
+	}
+}
+
 func TestControllerEvidenceBoundAndReviewOverride(t *testing.T) {
 	f := controllerTestNew(t, map[string][]string{"T1": nil})
 	f.opts.WorktreeRoot = ".agent/custom-worktrees"

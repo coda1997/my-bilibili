@@ -745,14 +745,15 @@ func (c *Controller) controllerEvidence(id, pattern string, data []byte) (string
 
 func controllerAgentLog(result AgentResult, err error) []byte {
 	var log runnerCapture
-	_, _ = log.Write(result.Stdout)
-	_, _ = log.Write([]byte("\n"))
-	_, _ = log.Write(result.Stderr)
-	_, _ = log.Write([]byte("\n"))
-	_, _ = log.Write([]byte(result.OutputMessage))
 	if err != nil {
-		_, _ = fmt.Fprintln(&log, "\nAgent error:", err)
+		_, _ = fmt.Fprintln(&log, "Agent error:", err)
+		_, _ = log.Write([]byte("\n"))
 	}
+	_, _ = log.Write([]byte(result.OutputMessage))
+	_, _ = log.Write([]byte("\n\n"))
+	_, _ = log.Write(result.Stdout)
+	_, _ = log.Write([]byte("\n\n"))
+	_, _ = log.Write(result.Stderr)
 	return log.data
 }
 

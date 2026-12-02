@@ -34,6 +34,12 @@ func ValidateWorktreeRoot(root, worktreeRoot string) (string, error) {
 			return "", errors.New("worktree root must use ASCII")
 		}
 	}
+	normalized := strings.ToLower(worktreeRoot)
+	for _, reserved := range []string{".agent/runs", ".agent/orchestrator"} {
+		if normalized == reserved || strings.HasPrefix(normalized, reserved+"/") {
+			return "", errors.New("worktree root must not use controller run or state directories")
+		}
+	}
 	return gitCheckedPath(root, worktreeRoot, true)
 }
 
@@ -129,7 +135,8 @@ func RemoveWorktree(ctx context.Context, root, worktreeRoot, name string) error 
 		return err
 	}
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
-		return nil
+		_, err = gitOutput(ctx, root, "worktree", "prune")
+		return err
 	} else if err != nil {
 		return err
 	}
