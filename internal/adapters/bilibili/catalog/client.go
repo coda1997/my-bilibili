@@ -119,6 +119,42 @@ func (c *Client) Search(parent context.Context, query string, page int) (domain.
 	return result, nil
 }
 
+// Recommendations returns one replacement batch in upstream order. The cursor
+// belongs to the calling feed lifecycle and is never retained by this adapter.
+func (c *Client) Recommendations(parent context.Context, freshIdx uint64) ([]domain.Summary, error) {
+	if freshIdx == 0 {
+		return nil, domain.Invalid
+	}
+	if err := c.check(parent); err != nil {
+		return nil, err
+	}
+	ctx, finish := c.operation(parent)
+	defer finish()
+	index := strconv.FormatUint(freshIdx, 10)
+	body, err := c.scope.JSON(ctx, transport.Recommendations, url.Values{
+		"ps": {"12"}, "fresh_type": {"4"}, "version": {"1"}, "fresh_idx": {index}, "fresh_idx_1h": {index},
+	})
+	if err != nil {
+		return nil, err
+	}
+	videos, locations, err := decodeRecommendations(body)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.check(ctx); err != nil {
+		return nil, err
+	}
+	for i, location := range locations {
+		if normalized, ok := recommendationCoverURL(location); ok {
+			videos[i].CoverID = c.rememberCover(normalized)
+		}
+	}
+	if err := c.check(ctx); err != nil {
+		return nil, err
+	}
+	return videos, nil
+}
+
 func entryParams(entry domain.Entry) (url.Values, error) {
 	text, key := entry.ID, "bvid"
 	if entry.Kind == domain.AVEntry {

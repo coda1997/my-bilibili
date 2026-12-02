@@ -173,6 +173,60 @@ func decodeSearch(body []byte, expected int) (domain.Page, []string, error) {
 	return result, locations, nil
 }
 
+func decodeRecommendations(body []byte) ([]domain.Summary, []string, error) {
+	data, ok := dataObject(body)
+	if !ok {
+		return nil, nil, domain.InvalidResponse
+	}
+	rows, ok := array(data["item"])
+	if !ok {
+		return nil, nil, domain.InvalidResponse
+	}
+	videos := make([]domain.Summary, 0, min(len(rows), 18))
+	locations := make([]string, 0, cap(videos))
+	seen := make(map[string]bool)
+	invalid := false
+	for _, raw := range rows {
+		row, ok := object(raw)
+		if !ok {
+			invalid = true
+			continue
+		}
+		kind, _ := text(row["goto"])
+		switch kind {
+		case "ad", "live", "ogv", "banner", "picture", "article", "game", "vertical_av", "cheese", "special", "bangumi":
+			continue
+		case "av":
+		default:
+			invalid = true
+			continue
+		}
+		id, idOK := text(row["bvid"])
+		title, tOK := plain(row["title"], 1, 512, false, false)
+		owner, oOK := object(row["owner"])
+		creator, cOK := plain(owner["name"], 1, 256, false, false)
+		seconds, dOK := number(row["duration"])
+		if !idOK || !validBV(id) || !tOK || !oOK || !cOK || !dOK || seconds <= 0 || seconds > 7*24*3600 {
+			invalid = true
+			continue
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		location, _ := text(row["pic"])
+		videos = append(videos, domain.Summary{ID: domain.VideoID(id), Title: title, Creator: creator, Duration: time.Duration(seconds) * time.Second})
+		locations = append(locations, location)
+		if len(videos) == 18 {
+			break
+		}
+	}
+	if len(videos) == 0 && invalid {
+		return nil, nil, domain.InvalidResponse
+	}
+	return videos, locations, nil
+}
+
 func supported(data map[string]json.RawMessage) error {
 	if raw, exists := data["redirect_url"]; exists {
 		value, ok := text(raw)

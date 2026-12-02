@@ -107,7 +107,7 @@ func (s *Scope) runPreparation(p *preparation) {
 		s.client.mu.Unlock()
 		if missing&wbiPreparation != 0 {
 			var body []byte
-			body, _, err = s.request(p.ctx, "https://api.bilibili.com/x/web-interface/nav", "", jsonLimit, false, true)
+			body, _, err = s.request(p.ctx, "https://api.bilibili.com/x/web-interface/nav", "", jsonLimit, requestOptions{credentials: true})
 			if err == nil {
 				var value envelope
 				value, err = s.acceptJSON(p.ctx, Nav, body)
@@ -120,7 +120,7 @@ func (s *Scope) runPreparation(p *preparation) {
 			}
 		}
 		if err == nil && missing&browserPreparation != 0 {
-			_, headers, requestErr := s.request(p.ctx, "https://www.bilibili.com/", "", jsonLimit, false, false)
+			_, headers, requestErr := s.request(p.ctx, "https://www.bilibili.com/", "", jsonLimit, requestOptions{})
 			err = requestErr
 			if err == nil {
 				browser, err = browserCookies(headers.Values("Set-Cookie"), s.client.now())

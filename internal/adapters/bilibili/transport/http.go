@@ -1,18 +1,26 @@
 package transport
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"io"
+	"mime"
 	"my-bilibili/internal/account"
 	"my-bilibili/internal/catalog"
 	"net/http"
 	"strings"
 )
 
+type requestOptions struct {
+	browser, credentials bool
+	// These flags are exclusive to the anonymous feed and its inline preparation.
+	verificationHTML, anonymousFeed bool
+}
+
 // request performs exactly one RoundTrip. Using the RoundTripper directly
 // deliberately gives no redirect-following or automatic operation retry path.
-func (s *Scope) request(parent context.Context, endpoint, query string, limit int, browser, credentials bool) ([]byte, http.Header, error) {
+func (s *Scope) request(parent context.Context, endpoint, query string, limit int, options requestOptions) ([]byte, http.Header, error) {
 	ctx, cancel := context.WithTimeout(parent, requestLimit)
 	defer cancel()
 	if err := s.check(ctx); err != nil {
@@ -42,11 +50,21 @@ func (s *Scope) request(parent context.Context, endpoint, query string, limit in
 	s.client.mu.Lock()
 	err = s.live()
 	session, cookies := s.session, s.browser
+	identity := s.recommendationIdentity
 	s.client.mu.Unlock()
 	if err != nil {
 		return nil, nil, err
 	}
-	if credentials && session != nil {
+	if options.anonymousFeed {
+		if session != nil {
+			return nil, nil, catalog.Unsupported
+		}
+		if !identity.usable(now) {
+			return nil, nil, catalog.ServiceUnavailable
+		}
+		req.AddCookie(&http.Cookie{Name: "buvid3", Value: identity.buvid3})
+	}
+	if options.credentials && session != nil {
 		if err := session.Apply(req, now); err != nil {
 			if err == account.ExpiredSession {
 				return nil, nil, catalog.SessionExpired
@@ -54,7 +72,7 @@ func (s *Scope) request(parent context.Context, endpoint, query string, limit in
 			return nil, nil, catalog.Invalid
 		}
 	}
-	if browser {
+	if options.browser {
 		if !cookies.usable(now) {
 			return nil, nil, catalog.ServiceUnavailable
 		}
@@ -85,12 +103,12 @@ func (s *Scope) request(parent context.Context, endpoint, query string, limit in
 		if cause := s.check(ctx); cause != nil {
 			return nil, nil, cause
 		}
-		if closeErr != nil {
+		if closeErr != nil && !options.verificationHTML {
 			return nil, nil, catalog.Network
 		}
 		return nil, nil, statusCode(resp.StatusCode)
 	}
-	body, err := readBody(resp, limit)
+	body, err := readBody(resp, limit, options.verificationHTML)
 	if cause := s.check(ctx); cause != nil {
 		return nil, nil, cause
 	}
@@ -115,12 +133,18 @@ func statusCode(status int) catalog.Code {
 	}
 }
 
-func readBody(resp *http.Response, limit int) (body []byte, err error) {
+func readBody(resp *http.Response, limit int, verificationHTML bool) (body []byte, err error) {
 	defer func() {
 		if closeErr := resp.Body.Close(); closeErr != nil && err == nil {
 			body, err = nil, catalog.Network
 		}
 	}()
+	if verificationHTML {
+		mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+		if strings.EqualFold(mediaType, "text/html") {
+			return nil, catalog.VerificationRequired
+		}
+	}
 	var reader io.Reader = resp.Body
 	switch strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding"))) {
 	case "", "identity":
@@ -135,6 +159,11 @@ func readBody(resp *http.Response, limit int) (body []byte, err error) {
 		return nil, catalog.InvalidResponse
 	}
 	body, readErr := io.ReadAll(io.LimitReader(reader, int64(limit)+1))
+	// An observed verification response remains a scope lock even when its
+	// bounded body is oversized, truncated, or fails cleanup.
+	if verificationHTML && bytes.HasPrefix(bytes.TrimSpace(body), []byte("<")) {
+		return nil, catalog.VerificationRequired
+	}
 	if readErr != nil {
 		return nil, catalog.Network
 	}
