@@ -5,7 +5,13 @@ the read-only inventory. It governs new assignments and this documentation
 change. It replaces the general P0/P1 blocking rule and the former allowance
 of three repair/re-verification rounds. Severity remains useful triage metadata.
 It grants no commit, remote issue/comment, PR, merge, or release authority.
-Keep the existing required checks and explicit human merge decision.
+Scoped Phase 3 amendment: [Scheme B](workflow.md#tiered-remote-and-tcb-policy)
+takes effect only upon separate human policy approval and merge of the Phase 3
+PR. Until then, retain the existing explicit human merge decision. After
+activation, non-TCB mutable PRs may merge with independent approval, passing
+candidate PR CI and no pending owner-only device/account check; every canonical
+TCB PR always requires separate explicit human policy approval and merge
+decision. R1–R9 and all required checks remain intact.
 
 Historical reviews, published assignments, frozen inputs and closed runs retain
 their original meaning. An already frozen task, including M2 spec 0015, keeps
@@ -92,7 +98,13 @@ responses, changed lines and affected behavior; it does not start a new sweep.
   assigned scope or an evidenced prerequisite remains open, and every
   high-severity claim has an independent ruling. Do not use up the budget
   for its own sake. Answered ADVISORY items never hold completion or merge
-  readiness. Actual merge still requires the existing explicit human decision.
+  readiness. Actual merge follows the scoped
+  [Scheme B amendment](workflow.md#tiered-remote-and-tcb-policy), effective only
+  upon separate human policy approval and merge of the Phase 3 PR. Until then,
+  retain the existing explicit human decision; TCB merges always need separate
+  explicit human policy approval and merge decision. Mutable merges after
+  activation require independent approval, candidate PR CI and no pending
+  owner-only device/account check.
 - At the final round, unresolved BLOCKING findings stop automatic work. There
   is no uncounted "final verification" or new reviewer sweep after round 3.
   Do not hide further repair/review in a new run, agent, task or candidate.

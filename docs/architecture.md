@@ -110,8 +110,25 @@ verifies that the candidate stayed unchanged. Worktrees provide isolation,
 not a security sandbox; custom commands must honor their assigned role.
 `awaiting-independent-review` and `reviewed` both leave the run open. Neither
 status grants technical acceptance, human policy approval, or merge authority.
-There is no autonomous push, PR creation, branch merge, or self-approval.
-Controller outputs remain evidence for independent review and human decisions.
+The Go controller implements no push, PR creation, branch merge, or
+self-approval. Controller outputs remain evidence for independent review and
+the applicable merge decision.
+
+`internal/rsi` adds validated Schema v1/v2 metrics, non-authoritative R8
+reflection, and the frozen [evals/suite.json](../evals/suite.json) offline suite
+under the [Phase 3 contract](../specs/0033-rsi-metrics-reflect-evals/spec.md).
+`dev metrics`, `dev reflect` and `dev eval` expose these development capabilities
+with zero product-package coupling. Eval harnesses call existing checks and
+isolated Go/Git fixtures without live LLM/network calls or recursive test runs.
+
+The fail-closed TCB guard classifies the exact canonical paths in
+[Scheme B](workflow.md#tiered-remote-and-tcb-policy). The comparator validates
+reports, rejects suite drift, regressions and dirty sources, and treats empty
+or unknown scope as requiring human policy approval. The CLI binds `--base` to
+the validated baseline's source commit and always evaluates the live checkout.
+Eval eligibility never permits autonomous promotion. Scheme B takes effect
+only upon separate human policy approval and merge of the Phase 3 PR; all TCB
+PRs always retain explicit separate human policy approval and merge decision.
 
 ## Decisions
 

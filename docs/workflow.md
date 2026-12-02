@@ -19,8 +19,9 @@ On 2026-11-12 the owner granted standing authority to use native sub-agents at
 the controller's discretion within the requested task. No per-dispatch approval
 is needed. Keep assignments scoped and reviewers independent. This authority
 does not expand task scope or grant commits, remote actions, managed worktree
-creation or app-managed orchestration. These guides and skills grant no remote
-authority.
+creation or app-managed orchestration. Remote authority comes from explicit
+owner direction or the separately adopted
+[Scheme B policy](#tiered-remote-and-tcb-policy), not skill invocation.
 
 The controller is the sole writer to its run directory. Workers operate in
 separate authorized worktrees and return changes and evidence; they do not
@@ -32,6 +33,48 @@ candidate diff, relevant code, and test evidence. Authors cannot approve their
 own work. The initial findings are preserved in `reports/0001-independent-review.md`;
 follow the current handoff from README for later dispositions. Review completion
 is not acceptance.
+
+## Tiered remote and TCB policy
+
+Scheme B is the owner-selected tiered remote-action policy in the
+[Phase 3 contract](../specs/0033-rsi-metrics-reflect-evals/spec.md#6-cmddev-cli--scheme-b-policy-documentation-contract).
+It takes effect **only upon separate human policy approval and merge of the
+Phase 3 PR**. This candidate cannot adopt its own policy. Until that approval
+and merge, pushes, Draft PR creation and merges retain their existing explicit
+authorization requirements. An assignment's narrower limits still apply.
+
+After adoption:
+
+- Standing authority permits pushing `codex/*` feature branches and opening
+  Draft PRs to trigger PR CI. It grants no release, remote settings, issue or
+  comment authority, and no authority to expand a task or commit against its
+  explicit limits.
+- Non-TCB mutable-layer PRs may be merged once independent review approves,
+  candidate PR CI passes, and no owner-only device/account check is pending.
+  Preserve Draft PR discipline while any required gate is pending; never bypass
+  branch protection or substitute baseline CI for candidate CI.
+- Any PR touching a canonical TCB path **always requires explicit separate
+  human policy approval and merge decision**, in addition to independent review,
+  candidate PR CI and any required owner checks. A passing eval or technical
+  review cannot supply this approval. The Phase 3 PR itself touches the TCB.
+
+The canonical TCB list mirrors `internal/rsi/tcb.go` exactly. Classification is
+case-insensitive on safe repository-relative forward-slash paths; subtrees
+match their exact root or descendants, and files match exactly.
+
+- Subtrees: `internal/check`, `internal/spec`, `internal/runlog`,
+  `internal/orchestrator`, `internal/rsi`, `internal/architecture`, `cmd/dev`,
+  `evals`, `.github`, `.agents/skills/independent-review`,
+  `.claude/skills/independent-review`.
+- Files: `AGENTS.md`, `docs/workflow.md`, `docs/agent-convergence.md`,
+  `docs/pull-requests.md`, `docs/testing.md`, `go.mod`, `go.sum`.
+
+Every other safe path is in the mutable layer, including product packages,
+`specs`, `docs/templates`, and non-reviewer procedural skills. Contract freeze,
+required checks, scope limits and risk-selected independent review still apply
+there. Unsafe paths fail closed; the A/B comparator treats empty or unknown
+scope as requiring human policy approval. `eligible-for-review` is evidence for
+the gates above, and always keeps `autonomous_promotion_allowed: false`.
 
 ## Read-only requests
 
@@ -214,9 +257,54 @@ is printed even for `needs-human` or `failed`, with a nonzero exit status.
 
 The controller never pushes, creates a PR, merges branches, files issues,
 approves its own work, or adopts workflow policy. Independent technical review,
-candidate PR CI, and separate human policy/merge approval remain required.
+candidate PR CI, and the [tiered remote and TCB policy](#tiered-remote-and-tcb-policy)
+apply; TCB changes always require separate human policy approval and merge decision.
 Windows compilation does not establish Windows `git worktree` runtime behavior;
 see [test boundaries](testing.md#orchestrator-offline-checks).
+
+## Run metrics, R8 reflection, and offline evals
+
+The [Phase 3 contract](../specs/0033-rsi-metrics-reflect-evals/spec.md) adds:
+
+```sh
+go run ./cmd/dev metrics --spec <spec-id>
+go run ./cmd/dev reflect --min-occurrences 2 --cross-run-only --out <file>
+go run ./cmd/dev eval --suite evals/suite.json --out <candidate-report.json>
+go run ./cmd/dev eval --compare <baseline-report.json> --base <baseline-commit> --out <candidate-report.json>
+```
+
+`metrics` reads validated Schema v1/v2 run history and prints JSON; `--spec`
+optionally filters by spec ID. `reflect` defaults to two occurrences, rejects
+nonpositive thresholds, optionally filters by `--spec`, and emits deterministic
+R8 proposals. `--cross-run-only` requires the threshold across distinct runs.
+Proposals remain non-authoritative and never dispatch implementation, change
+policy or authorize merge. Without `--out`, reflection prints JSON to stdout.
+
+`eval` always evaluates the live checkout; it has no `--head` flag. The frozen
+[evals/suite.json](../evals/suite.json) defines six required offline Go harnesses:
+workflow integrity, write scope, R4 convergence, DAG orchestration, R8 reflection
+and TCB promotion. There are no live LLM/network calls or recursive `go test`
+invocations. Manifest/report validation and suite-hash binding prevent a changed
+benchmark from silently qualifying a candidate.
+
+Before evaluation or output writes, `--base` requires `--compare`, output must
+be a non-symlink regular file if it exists, and the baseline must load and
+validate. `--base` resolves to a commit and must equal `baseline.SourceCommit`;
+an unborn baseline is rejected. This binds path classification to the baseline
+through the live checkout, including staged, unstaged and untracked paths.
+Baseline loading precedes output replacement even when `--compare` and `--out`
+name the same file. Output JSON uses a parent-directory temp file, sync, close
+and rename with a target recheck; symlinks and other non-regular targets fail
+closed.
+
+Without comparison, stdout contains the eval report and required-case failures
+return nonzero. With comparison, stdout contains the A/B decision while `--out`
+still saves the candidate report. `reject-regression` and `reject-dirty` return
+nonzero; `needs-human-policy-approval` and `eligible-for-review` return zero.
+Omitting `--base` leaves scope unknown and requires human policy approval for an
+otherwise clean, non-regressing comparison. Zero exit never means approval or
+authorizes promotion; apply [Scheme B](#tiered-remote-and-tcb-policy).
+See [offline test boundaries](testing.md#rsi-offline-checks).
 
 ## Risk lanes
 
@@ -239,9 +327,11 @@ the full lane; a reviewer may move a change from fast to full.
 Process for a reproduced defect: use the `fix` skill → preserve a failing
 regression → apply the smallest fix → `go run ./cmd/dev check --race` → a PR
 with an [evidence table](#evidence-identity-and-tables) → one independent
-code review of the PR head commit → passing CI on that commit → the owner's
-merge decision. No spec directory, assignment packet, run record or report is
-required; the PR body is the handoff. R1–R9 still apply.
+code review of the PR head commit → passing CI on that commit → the merge
+decision under [Scheme B](#tiered-remote-and-tcb-policy). Until Scheme B takes
+effect, the existing explicit human merge decision remains required. No spec
+directory, assignment packet, run record or report is required; the PR body is
+the handoff. R1–R9 still apply.
 
 **Full lane.** Everything else: spec and task DAG, architecture review before
 freeze, a recorded run, independent code review, a report and an update to
@@ -252,8 +342,9 @@ freeze, a recorded run, independent code review, a report and an update to
 The identity of a candidate is a Git commit SHA. Reviews, checks and CI bind to
 that SHA; a change after review produces a new SHA that needs its own checks.
 An assigned implementation task authorizes local commits on its feature
-branch; pushing, PRs and merging still need their own authority. If a commit is
-not authorized, record the base SHA plus the SHA-256 of `git diff --binary`
+branch unless the assignment prohibits commits; pushing, Draft PRs and
+merging follow [Scheme B](#tiered-remote-and-tcb-policy) and any narrower
+explicit assignment limits. If a commit is not authorized, record the base SHA plus the SHA-256 of `git diff --binary`
 including untracked files, and say that the candidate is uncommitted.
 
 CI evidence is the GitHub Actions run URL for that exact SHA. Local hashes of
@@ -271,10 +362,12 @@ in prose:
 ## Owner actions
 
 Some steps only the owner can do: a physical device or unlocked Mac, account
-sign-in, seeing or hearing output, policy adoption, remote authorization and
-merging. Put each one in the owner action queue in [STATUS](../STATUS.md) with
-what to do, prerequisites already prepared (build, checklist, commands), the
-expected time, what it unblocks and how to report the result.
+sign-in, seeing or hearing output, policy adoption, remote actions outside
+adopted standing authority, and TCB merge decisions. Mutable PR merges follow
+[Scheme B](#tiered-remote-and-tcb-policy) only after its activation. Put each one
+in the owner action queue in [STATUS](../STATUS.md) with what to do, prerequisites
+already prepared (build, checklist, commands), the expected time, what it
+unblocks and how to report the result.
 
 Batch the queue: ask once per milestone, or earlier only when the queue blocks
 all other authorized work. Meanwhile continue unblocked work. Do not retry an
@@ -295,7 +388,8 @@ table is a routing aid, not a requirement to spawn every listed reviewer:
 | Shared exported contract, dependency direction, task DAG, or ownership boundary | Architecture and contract compatibility |
 | Credentials, authenticated transport, personal data, or trust-boundary change | Security and privacy |
 | Goroutine, callback, native lifecycle, media, shutdown, or resource ownership | Native/platform resource and timing |
-| Checks, CI, specs, templates, skills, agent rules, or evidence formats | Gate/workflow integrity plus separate human policy approval |
+| Any canonical TCB path, including checks, CI, reviewer skills, governing rules and evidence validation | Gate/workflow integrity plus explicit separate human policy approval and merge decision under [Scheme B](#tiered-remote-and-tcb-policy) |
+| Mutable-layer specs, templates, non-reviewer skills, or evidence formats | Gate/workflow integrity and any contract review; independent approval and candidate PR CI, with merge under [Scheme B](#tiered-remote-and-tcb-policy) once effective |
 
 One independent reviewer may cover several directly related dimensions. Add
 another separate, authorized context only when expertise or independence

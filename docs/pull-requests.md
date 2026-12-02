@@ -4,10 +4,20 @@ Follow [agent convergence](agent-convergence.md) R1–R9 for review readiness, i
 
 ## Authority and source identity
 
-Preparing text locally is not permission to commit, push, create a PR, change
-branch protection, or merge. Check the explicit task authorization first.
-Without remote authority, return a draft body and [handoff](templates/handoff.md).
-Creating a PR never implies permission to merge it or publish a release.
+Check the explicit assignment's commit/write limits and the
+[tiered remote and TCB policy](workflow.md#tiered-remote-and-tcb-policy) before
+remote actions. Scheme B takes effect only upon separate human policy approval
+and merge of the Phase 3 PR; until then, pushes and Draft PR creation require
+explicit authorization. After adoption, standing authority permits pushing
+`codex/*` feature branches and opening Draft PRs to trigger candidate PR CI.
+Without that authority, return a draft body and [handoff](templates/handoff.md).
+Remote settings and release actions require their own authorization.
+
+After Scheme B activation, non-TCB mutable-layer PRs may be merged once
+independent review approves, candidate PR CI passes, and no owner-only
+device/account check is pending. Any PR touching a canonical TCB path always
+requires explicit separate human policy approval and merge decision. The exact
+TCB list is in the linked policy; a PR or eval result never supplies approval.
 
 For authorized feature work use a local `codex/<short-task-name>` branch. Check
 the base branch from the remote rather than assuming `main`; this repository's
@@ -59,8 +69,12 @@ squash merging, and strict required status checks for all three CI platforms
 observed configuration still has zero required approving reviews, so protection
 enforces CI checks and linear history but does not enforce the
 independent-review gate described here. Recheck the live rules before merging.
-Continue using an explicit human merge decision; never bypass protection or
-enable unattended merging as a fallback. See the
+Apply [Scheme B](workflow.md#tiered-remote-and-tcb-policy) to the merge decision
+only after its separate human approval and Phase 3 merge. Until then, retain
+the existing explicit human merge decision. TCB PRs always require separate
+explicit human policy approval and merge decision; mutable PRs need independent
+approval, candidate PR CI and no pending owner-only device/account check. Never
+bypass protection or enable unattended merging as a fallback. See the
 [publication handoff](../reports/0003-publication.md) for the completed
 supervised merge and its actual checks.
 

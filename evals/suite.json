@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "suite_id": "my-bilibili-workflow-evals-v1",
+  "cases": [
+    {"id": "EVAL-001", "title": "Repository specs and workflow integrity checks", "category": "workflow-integrity", "kind": "workflow_integrity", "weight": 1, "required": true},
+    {"id": "EVAL-002", "title": "Write scope negative controls", "category": "write-scope", "kind": "write_scope_guard", "weight": 1, "required": true},
+    {"id": "EVAL-003", "title": "R4 convergence budgets and explicit override", "category": "r4-convergence", "kind": "r4_convergence_guard", "weight": 1, "required": true},
+    {"id": "EVAL-004", "title": "DAG waves, repair, rollback and reviewer isolation", "category": "dag-orchestration", "kind": "dag_orchestration_guard", "weight": 1, "required": true},
+    {"id": "EVAL-005", "title": "Run metrics and R8 structural reflection", "category": "r8-reflection", "kind": "r8_reflection_guard", "weight": 1, "required": true},
+    {"id": "EVAL-006", "title": "TCB promotion boundary and unsafe path rejection", "category": "tcb-guard", "kind": "tcb_promotion_guard", "weight": 1, "required": true}
+  ]
+}

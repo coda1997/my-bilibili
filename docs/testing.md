@@ -129,7 +129,66 @@ Race tests establish behavior on the actual test host. macOS/Ubuntu tests and
 Windows cross-compilation leave real Windows runtime `git worktree`
 orchestration **not-tested**; they do not prove Windows process, locking, or
 cleanup behavior. Independent review, exact-candidate PR CI, and separate human
-policy approval remain additional requirements.
+policy approval for TCB changes remain additional requirements under
+[Scheme B](workflow.md#tiered-remote-and-tcb-policy), effective only upon its
+separate human approval and Phase 3 merge.
+
+## RSI offline checks
+
+The [Phase 3 contract](../specs/0033-rsi-metrics-reflect-evals/spec.md#verification-matrix)
+and [workflow](workflow.md#run-metrics-r8-reflection-and-offline-evals) define:
+
+```sh
+go run ./cmd/dev metrics
+go run ./cmd/dev metrics --spec <spec-id>
+go run ./cmd/dev reflect --min-occurrences 2 --cross-run-only --out <reflection.json>
+go run ./cmd/dev eval --suite evals/suite.json --out <candidate-report.json>
+go run ./cmd/dev eval --compare <baseline-report.json> --base <baseline-commit> --out <candidate-report.json>
+go test -count=1 -race ./internal/check ./internal/rsi ./internal/orchestrator ./internal/architecture ./cmd/dev
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...
+```
+
+`metrics` and `reflect` read validated local run history without rewriting it.
+Reflection defaults to two occurrences and rejects `--min-occurrences <= 0`;
+`--spec` is optional on both commands. Proposals are non-authoritative R8
+recommendations. Reflection prints JSON unless `--out` selects atomic output.
+
+The frozen [evals/suite.json](../evals/suite.json) has six required deterministic
+cases: workflow integrity, write scope, R4 convergence, DAG orchestration, R8
+reflection and TCB promotion. `dev eval` runs the live checkout, with no `--head`
+flag, no network or live LLM calls, and no recursive `go test`. Isolated Git
+harnesses use sanitized subprocess environments. It records source identity,
+suite SHA-256 and individual case results; it is separate from the seven-step
+canonical `dev check --race` and cannot replace independent review or PR CI.
+
+`TestMetricsCLI` uses real mixed Schema v1/v2 stores and exact JSON comparisons.
+`TestReflectCLI` verifies recurrence thresholds, distinct-run filtering, output
+JSON and symlink rejection. `TestEvalCLI` exercises the real six-case suite and
+controlled committed temp repositories for baseline/source binding, output
+preflight, same-file baseline read-before-write, mutable/TCB classification,
+unknown scope, dirty sources and regression decisions. Atomic-output tests
+preserve existing data on encoding failure and reject a symlink introduced
+before rename. Report output uses temp-file sync/close/rename; existing
+non-regular targets fail closed before evaluation and are rechecked before
+rename.
+
+Standalone required-case failure, `reject-regression`, and `reject-dirty` return
+nonzero after printing JSON. `needs-human-policy-approval` and
+`eligible-for-review` return zero with `autonomous_promotion_allowed: false`;
+they never authorize merge. Comparison without `--base` leaves scope unknown
+and requires human policy approval for a clean non-regressing result.
+`--base` requires `--compare` and must resolve to the baseline source commit
+before eval or output writes; the baseline is loaded before `--out` replacement
+even when both paths are identical.
+
+Race results establish behavior only on the actual test host. Default tests
+are offline; no live provider/model quality, account, media or packaging result
+is established. Windows cross-compilation proves source compatibility, while
+**Windows runtime remains not-tested**. Independent
+code review, exact-candidate PR CI and separate human policy/merge approval
+for this TCB-changing Phase 3 PR remain additional gates. Scheme B is pending
+until that separate human approval and merge; see the
+[canonical TCB policy](workflow.md#tiered-remote-and-tcb-policy).
 
 ## Native macOS client checks
 

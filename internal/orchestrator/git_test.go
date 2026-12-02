@@ -146,6 +146,58 @@ func TestWorktreeCreateRemove(t *testing.T) {
 	}
 }
 
+func TestRemoveWorktreePrunesMissingRegistration(t *testing.T) {
+	root, base := gitTestRepo(t)
+	ctx := context.Background()
+	wt := gitTestWorktree(t, root, base)
+	if err := os.RemoveAll(wt); err != nil {
+		t.Fatal(err)
+	}
+	if list := gitTestRun(t, root, "worktree", "list", "--porcelain"); !strings.Contains(list, filepath.ToSlash(wt)) {
+		t.Fatal("externally deleted worktree is not registered in the fixture")
+	}
+	if err := RemoveWorktree(ctx, root, ".agent/worktrees", "task"); err != nil {
+		t.Fatal(err)
+	}
+	if list := gitTestRun(t, root, "worktree", "list", "--porcelain"); strings.Contains(list, filepath.ToSlash(wt)) {
+		t.Error("missing worktree registration was not pruned")
+	}
+	recreated, err := CreateDetachedWorktree(ctx, root, ".agent/worktrees", "task", base)
+	if err != nil {
+		t.Fatalf("cannot recreate the externally deleted worktree: %v", err)
+	}
+	if recreated != wt || gitTestRun(t, recreated, "rev-parse", "HEAD") != base {
+		t.Fatalf("recreated worktree does not match the original path and commit: %q", recreated)
+	}
+	if err := RemoveWorktree(ctx, root, ".agent/worktrees", "task"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWorktreeRootRejectsReservedDirs(t *testing.T) {
+	root := t.TempDir()
+	for _, reserved := range []string{
+		".agent/runs", ".agent/Runs", ".agent/runs/nested",
+		".agent/orchestrator", ".agent/Orchestrator/nested",
+	} {
+		t.Run(reserved, func(t *testing.T) {
+			if path, err := ValidateWorktreeRoot(root, reserved); err == nil || path != "" {
+				t.Fatalf("reserved root %q resolved to %q with error %v", reserved, path, err)
+			}
+		})
+	}
+	for _, allowed := range []string{
+		".agent", ".agent/worktrees", ".agent/custom-wt",
+		".agent/runs-backup", ".agent/orchestrator-backup",
+	} {
+		t.Run(allowed, func(t *testing.T) {
+			if _, err := ValidateWorktreeRoot(root, allowed); err != nil {
+				t.Fatalf("rejected permitted root %q: %v", allowed, err)
+			}
+		})
+	}
+}
+
 func TestWorktreePathValidation(t *testing.T) {
 	root := t.TempDir()
 	for _, valid := range []string{".agent", ".agent/worktrees", ".agent/work trees/nested"} {
