@@ -43,7 +43,8 @@ Do not treat these as remotely available artifacts.
 
 ## Owner walkthrough
 
-Launch the tested offline app from a terminal on the execution Mac:
+Launch the tested offline app from a terminal on the execution Mac (or rebuild
+it with `go run ./cmd/package-preview -e2e -output <dir>/my-bilibili-e2e.app`):
 
 ```sh
 env -u MY_BILIBILI_E2E_HISTORY_DIR -u MY_BILIBILI_E2E_SCENARIO -u MYGO_AUTOMATION \
@@ -57,12 +58,22 @@ focus to that card; ⌘F focuses the global field without submitting. Report the
 appearance, size and any clipped controls or lost focus. No live sign-in is
 needed.
 
+- **2026-12-02 owner verification:** On the execution Mac (`darwin/arm64`), the
+  offline browse bundle was rebuilt from rebased candidate `a985000` (on
+  `master` `973b930`; binary SHA-256
+  `ba2c57fb92842acf5d01953004bd6051e0eccacb3068e8b6831275928fc540db`) and
+  launched in `MY_BILIBILI_E2E_CLIENT_SCENARIO=browse`. The owner exercised
+  the app and reported `OK，正常`; the process exited cleanly (`code 0`,
+  `Resources: {Cores:0, Renderers:0, Workers:0}`). Candidate `a985000` also
+  passed local `dev check --race` (7/7), `-tags e2e` race tests, 4-target
+  `CGO_ENABLED=0` cross-compilation, and GitHub Actions
+  `Check (ubuntu-24.04)` ([run 46875566652](https://github.com/coda1997/my-bilibili/actions/runs/46875566652)).
+
 ## Remaining
 
-- Owner native light/dark and keyboard walkthrough under BROWSE-AC-01 remains
-  pending. The controller inspected light captures and automated checks
-  exercised theme, Enter, ⌘F and restored focus; they do not supply the
-  manual walkthrough. No candidate CI, live playback or release evidence.
-- The [Ubuntu fullscreen observation](../STATUS.md) remains outside this
-  change; no remote issue was filed.
-- After acceptance, plan a real recommendation source as a separate slice.
+- No live recommendation fetch or real-account walkthrough is part of 0028;
+  normal mode remains on P0 Search/Open/account/history.
+- The [Ubuntu fullscreen observation](../STATUS.md) was stabilized separately
+  in PR #17 (`c6a9152`).
+- Next slice: plan and validate a real recommendation source separately under
+  `0029-home-recommendations`.

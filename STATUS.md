@@ -21,10 +21,11 @@ and Scheme B policy ([PR #24](https://github.com/coda1997/my-bilibili/pull/24),
 [handoff 0046](reports/0046-phase3-rsi-loop.md)) have landed on `master`;
 Scheme B is now active. The macOS browse-and-return slice
 ([spec 0028](specs/0028-macos-browse-player/spec.md),
-[handoff 0042](reports/0042-macos-browse-player.md)) is rebased onto `master`
-(`973b930`) with local race, tagged e2e, and 4-target `CGO_ENABLED=0` checks
-passing; owner manual light/dark and keyboard walkthrough under `BROWSE-AC-01`
-and candidate PR CI remain pending before merge.
+[handoff 0042](reports/0042-macos-browse-player.md),
+[PR #25](https://github.com/coda1997/my-bilibili/pull/25)) passed local race,
+tagged e2e, 4-target `CGO_ENABLED=0` checks, GitHub Actions Ubuntu CI on
+`a985000`, independent code review, and the 2026-12-02 owner offline
+walkthrough on macOS.
 See [verification](#verification-and-availability).
 
 This is the only file that carries current state. Update it in the same change
@@ -45,6 +46,7 @@ review packet, or PR candidate; do not maintain an evergreen base SHA here.
 | Asynchronous detail/media loading | Implemented and independently approved at `371428b`; full race and fresh macOS full/source native suites pass (30 + 25 checks) | [0037](reports/0037-p0-async-source.md) |
 | Native Chinese danmaku | Implemented and independently approved at `cebd417`; full race, native full/source/danmaku stages (30+25+30 checks) and independent Chinese pixel/timebase verification pass | [0038](reports/0038-p0-native-danmaku.md) |
 | Real Bilibili content and local history/resume | Both real parts, native A/V, a quality change, visible danmaku, local history and restart into each saved part verified on macOS at `250c5d7`. Its three review findings were fixed and independently closed at `4443b69` using offline tests and 46 fixture-native checks | [Real-account evidence](reports/0039-p0-real-client.md), [repair and closure](reports/0040-p0-focused-repair.md), [spec 0027](specs/0027-p0-real-client/spec.md) |
+| macOS browse shell, same-window player and return bookmark | Implemented, independently code-reviewed (CR-01–04 closed), Ubuntu CI green (`a985000`), and owner offline walkthrough confirmed (`OK，正常`, 2026-12-02). Normal mode retains P0 flows until `0029` adds a real recommendation source | [spec 0028](specs/0028-macos-browse-player/spec.md), [handoff 0042](reports/0042-macos-browse-player.md), [PR #25](https://github.com/coda1997/my-bilibili/pull/25) |
 | libmpv distribution (bundling, licence, signing) | Not designed; a development library path is hardcoded | — |
 | Windows native playback and packaging | P2; not tested. The Windows Go check passed on the merge. | [ADR 0005](docs/adr/0005-platform-priority.md) |
 
@@ -62,31 +64,24 @@ Exit criteria are in [stage zero](docs/stage-zero.md).
 
 ## Next actions
 
-- **macOS browse slice (`0028`):** [spec 0028](specs/0028-macos-browse-player/spec.md)
-  is ported onto `master` (`973b930`) with local race, tagged e2e, and 4-target
-  `CGO_ENABLED=0` checks passing; independent code review closed CR-01–04
-  ([handoff 0042](reports/0042-macos-browse-player.md)). Complete candidate PR
-  CI (`Check (ubuntu-24.04)`) and the owner manual light/dark and keyboard
-  walkthrough under `BROWSE-AC-01` before merge. Normal mode remains on P0
-  Search/Open/account/history until a real recommendation source is planned and
-  approved separately.
-- **Homepage recommendations (`0029`):** After `0028` merges, obtain separate
-  authorization for the bounded anonymous guest probe, then freeze and execute
-  the `0029-home-recommendations` slice using the Phase 2/3 workflow.
+- **Homepage recommendations (`0029`):** Obtain separate owner authorization
+  for the bounded anonymous guest probe, then freeze and execute
+  `0029-home-recommendations` on top of merged `0028` using the Phase 2/3
+  `dev orchestrate` / `dev metrics` / `dev reflect` / `dev eval` workflow.
+- **Phase 4 desktop maturation:** Plan portable `libmpv` distribution
+  (bundling, licensing, signing), additional desktop browse/player capabilities,
+  or optional Windows P2 native playback.
 
 ## Owner action queue
 
-No owner action or further account verification is pending for P0 or Phase 3
-(PR #24 merged at `973b930`; Scheme B is active). Portable libmpv distribution,
-signing/notarization, Windows playback and a public release are separate work.
+No owner action or further account verification is pending for P0, Phase 3
+(PR #24 merged at `973b930`; Scheme B is active), or `0028-macos-browse-player`
+(owner offline walkthrough reported `OK，正常` on 2026-12-02). Portable libmpv
+distribution, signing/notarization, Windows playback and a public release are
+separate work.
 
-- **0028:** Launch the rebuilt offline synthetic browse bundle built with
-  `go run ./cmd/package-preview -e2e` (see
-  [walkthrough instructions](reports/0042-macos-browse-player.md#owner-walkthrough)).
-  On an unlocked Mac, check light and dark appearance at 1120 × 760 and
-  800 × 600, and verify Tab/Enter, ⌘F, Back and visible focus restored to the
-  opened card. Allow about 5 minutes; report appearance, window size and any
-  clipped controls or lost focus. No live sign-in is needed.
+- **0029 (next):** Authorize a bounded anonymous read-only guest probe when
+  ready to finalize the `0029-home-recommendations` contract.
 
 ## Follow-ups
 
@@ -111,7 +106,7 @@ signing/notarization, Windows playback and a public release are separate work.
 | Phase 1 `master` at `2456de0` (PR #22) | Landed: structured telemetry, R4 guardrails, and cross-OS import boundaries; PR CI passed. | [PR #22](https://github.com/coda1997/my-bilibili/pull/22) · [PR #22 CI](https://github.com/coda1997/my-bilibili/actions/runs/45623522978) |
 | Phase 2 `master` at `99d2dc1` (PR #23, spec 0032) | Landed: Go DAG controller and CLI integration; candidate PR CI passed. Windows worktree runtime remains `not-tested`. | [PR #23](https://github.com/coda1997/my-bilibili/pull/23) · [PR #23 CI](https://github.com/coda1997/my-bilibili/actions/runs/46687059742) · [Contract](specs/0032-go-dag-orchestrator/spec.md#verification-matrix) |
 | Phase 3 `master` at `973b930` (PR #24, spec 0033) | Landed: RSI metrics, R8 reflection, frozen offline evals, TCB promotion guard, and Scheme B policy; candidate PR CI passed and human policy/merge approval recorded. Windows runtime remains `not-tested`. | [PR #24](https://github.com/coda1997/my-bilibili/pull/24) · [PR #24 CI](https://github.com/coda1997/my-bilibili/actions/runs/46787833428) · [Handoff 0046](reports/0046-phase3-rsi-loop.md) |
-| Browse-and-return slice (`0028-macos-browse-player`, rebased on `973b930`) | Local `dev check --race` (7/7), `-tags e2e` race suite, 4-target `CGO_ENABLED=0` cross-compilation, and independent code review Round 2 (CR-01–04 closed) passed. Candidate PR CI and owner manual light/dark + keyboard walkthrough under `BROWSE-AC-01` remain pending. | [Handoff 0042](reports/0042-macos-browse-player.md) · [Spec 0028](specs/0028-macos-browse-player/spec.md) |
+| Browse-and-return slice (`0028-macos-browse-player`, PR #25 on `973b930`) | Local `dev check --race` (7/7), `-tags e2e` race suite, 4-target `CGO_ENABLED=0` cross-compilation, GitHub Actions `Check (ubuntu-24.04)` on `a985000`, independent code review Round 2 (CR-01–04 closed), and 2026-12-02 owner offline walkthrough (`OK，正常`) passed. Windows runtime remains `not-tested`. | [PR #25](https://github.com/coda1997/my-bilibili/pull/25) · [PR #25 CI (`a985000`)](https://github.com/coda1997/my-bilibili/actions/runs/46875566652) · [Handoff 0042](reports/0042-macos-browse-player.md) · [Spec 0028](specs/0028-macos-browse-player/spec.md) |
 | `master` push at `f5a7fd3` (PR #21) | Ubuntu race checks and `darwin`/`windows` cross-compilation (`go vet` + `go build`, default and `-tags e2e`) passed. | [Master CI (`f5a7fd3`)](https://github.com/coda1997/my-bilibili/actions/runs/45433019721) |
 | `master` push at `a3e8fe0` | macOS and Ubuntu race checks and the Windows check all passed (including stabilized fullscreen fixtures from `c6a9152`). | [Master CI (`a3e8fe0`)](https://github.com/coda1997/my-bilibili/actions/runs/44429566237) · [Master CI (`c6a9152`)](https://github.com/coda1997/my-bilibili/actions/runs/44427348642) |
 | PR #16 head `2d3fcd5` (CI tested merge `8e24962`) | macOS and Ubuntu race checks passed; the standard Windows check passed. | [PR CI](https://github.com/coda1997/my-bilibili/actions/runs/44318195874) |
