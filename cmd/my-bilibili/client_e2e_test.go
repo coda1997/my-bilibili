@@ -20,7 +20,7 @@ import (
 
 func syntheticCore(t *testing.T, scene, directory string) (*clientCore, clientBackend, *coreOpener) {
 	t.Helper()
-	if directory == "" && scene != "browse" {
+	if directory == "" && scene != "browse" && scene != "recommendations" {
 		directory = t.TempDir()
 	}
 	if directory != "" && os.Chmod(directory, 0700) != nil {
@@ -58,6 +58,9 @@ func syntheticCore(t *testing.T, scene, directory string) (*clientCore, clientBa
 		}
 	})
 	waitCore(t, core, func() bool {
+		if scene == "recommendations" {
+			return core.account.Snapshot().Phase == account.SignedOut && core.group != nil && !core.group.scope.State().Authenticated && !core.group.retiring
+		}
 		return core.account.Snapshot().Phase == account.SignedIn && core.group != nil && core.group.scope.State().Authenticated && !core.group.retiring
 	})
 	return core, backend, opener

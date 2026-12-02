@@ -29,6 +29,9 @@ type syntheticClientRoutes struct {
 }
 
 func (s *syntheticClientRoutes) limit() int {
+	if s.scene == "recommendations" {
+		return 2 * recommendationBatchCards
+	}
 	if s.scene == "browse" {
 		return browseCards
 	}
@@ -80,6 +83,17 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		}
 		return nil, catalog.Invalid
 	}
+	if s.scene == "recommendations" && req.URL.Host == "i0.hdslb.com" {
+		if req.Header.Get("Cookie") != "" || req.Header.Get("Authorization") != "" || req.URL.RawQuery != "" {
+			return nil, catalog.Invalid
+		}
+		for number := 1; number <= s.limit(); number++ {
+			if req.URL.Path == fmt.Sprintf("/bfs/archive/synthetic_%d.png", number) {
+				return syntheticResponse(s.cover), nil
+			}
+		}
+		return nil, catalog.Invalid
+	}
 	if req.URL.Host == "www.bilibili.com" && req.URL.Path == "/" {
 		if req.Header.Get("Cookie") != "" {
 			return nil, catalog.Invalid
@@ -93,7 +107,32 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 	}
 	q := req.URL.Query()
 	switch req.URL.Path {
+	case "/x/frontend/finger/spi":
+		if s.scene != "recommendations" || req.Header.Get("Cookie") != "" {
+			return nil, catalog.Invalid
+		}
+		return syntheticEnvelope(map[string]any{"b_3": "SYNTHETIC_GUEST_RECOMMENDATIONS", "b_4": "SYNTHETIC_UNUSED"})
+	case "/x/web-interface/wbi/index/top/feed/rcmd":
+		if s.scene != "recommendations" || req.Header.Get("Cookie") != "buvid3=SYNTHETIC_GUEST_RECOMMENDATIONS" || q.Get("ps") != "12" || q.Get("fresh_idx") != q.Get("fresh_idx_1h") {
+			return nil, catalog.Invalid
+		}
+		index, err := strconv.ParseUint(q.Get("fresh_idx"), 10, 64)
+		if err != nil || index == 0 {
+			return nil, catalog.Invalid
+		}
+		first := 1
+		if index > 1 {
+			first += recommendationBatchCards
+		}
+		rows := []any{}
+		for n := first; n < first+recommendationBatchCards; n++ {
+			rows = append(rows, map[string]any{"goto": "av", "bvid": syntheticBV(n), "title": fmt.Sprintf("原创推荐视频 %02d", n), "owner": map[string]any{"name": "测试 UP 主"}, "duration": 30, "pic": fmt.Sprintf("http://i0.hdslb.com/bfs/archive/synthetic_%d.png", n)})
+		}
+		return syntheticEnvelope(map[string]any{"item": rows})
 	case "/x/web-interface/nav":
+		if s.scene == "recommendations" {
+			return syntheticJSON(map[string]any{"code": -101, "data": map[string]any{"isLogin": false, "wbi_img": map[string]any{"img_url": "https://keys.example.test/0123456789abcdef0123456789abcdef.png", "sub_url": "https://keys.example.test/fedcba9876543210fedcba9876543210.png"}}})
+		}
 		return syntheticEnvelope(map[string]any{"isLogin": true, "wbi_img": map[string]any{"img_url": "https://keys.example.test/0123456789abcdef0123456789abcdef.png", "sub_url": "https://keys.example.test/fedcba9876543210fedcba9876543210.png"}})
 	case "/x/web-interface/wbi/search/type":
 		query, page := q.Get("keyword"), q.Get("page")

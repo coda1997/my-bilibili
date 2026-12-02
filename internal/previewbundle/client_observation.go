@@ -40,6 +40,9 @@ type ClientObservation struct {
 	PicturePresented                                             bool
 	SourceCalls, SourceActive, SourcePeak                        int
 	SearchCalls, SearchActive, SearchPeak                        int
+	FeedPhase                                                    string
+	FeedError                                                    catalog.Code
+	FeedCalls, FeedActive, FeedPeak, FeedCount                   int
 	APIRequests, APIActive, APIPeak                              int
 	CoverRequests, CoverActive, CoverRetained                    int
 	DanmakuPhase                                                 danmaku.LoadPhase
@@ -90,7 +93,7 @@ func validClientObservation(o ClientObservation) bool {
 	if !clientPhases(o) || !clientAccountCode(o.AccountError) || !clientHistoryCode(o.HistoryError) {
 		return false
 	}
-	for _, code := range []catalog.Code{o.SearchError, o.DetailError, o.SelectionError, o.PlaybackRetryError, o.ResumeError, o.DanmakuError} {
+	for _, code := range []catalog.Code{o.SearchError, o.FeedError, o.DetailError, o.SelectionError, o.PlaybackRetryError, o.ResumeError, o.DanmakuError} {
 		if !clientContentCode(code) {
 			return false
 		}
@@ -107,6 +110,7 @@ func validClientObservation(o ClientObservation) bool {
 		return false
 	}
 	if !clientCalls(o.SourceCalls, o.SourceActive, o.SourcePeak, 1) ||
+		!clientCalls(o.FeedCalls, o.FeedActive, o.FeedPeak, 1) || !clientCount(o.FeedCount, 18) ||
 		!clientCalls(o.SearchCalls, o.SearchActive, o.SearchPeak, 1) ||
 		!clientCalls(o.APIRequests, o.APIActive, o.APIPeak, 4) ||
 		!clientCount(o.CoverRequests, math.MaxInt32) || !clientCount(o.CoverActive, 1) ||
@@ -125,7 +129,7 @@ func validClientObservation(o ClientObservation) bool {
 		return false
 	}
 	if !clientCount(o.HistoryCount, 500) || o.HistorySavedRevision > o.HistoryRevision ||
-		!clientCount(o.PendingOwners, 9) || !o.Closing && !o.Closed && o.PendingOwners != 0 {
+		!clientCount(o.PendingOwners, 10) || !o.Closing && !o.Closed && o.PendingOwners != 0 {
 		return false
 	}
 	r := o.Resources
@@ -134,6 +138,7 @@ func validClientObservation(o ClientObservation) bool {
 	}
 	if o.Closed {
 		return o.PendingOwners == 0 && r == (mpv.Resources{}) && s.State == playback.Closed &&
+			o.FeedActive == 0 && (o.FeedPhase == "" || o.FeedPhase == "closed") &&
 			!o.VideoTrack && !o.AudioTrack && !o.PicturePresented && !o.Authenticated &&
 			o.SourceActive == 0 && o.SearchActive == 0 && o.APIActive == 0 && o.CoverActive == 0 &&
 			o.DanmakuActiveRequests == 0 && o.VisibleComments == 0 && o.TextLayouts == 0 &&
@@ -162,6 +167,11 @@ func clientPlayback(s playback.Snapshot) bool {
 }
 
 func clientPhases(o ClientObservation) bool {
+	switch o.FeedPhase {
+	case "", "initial", "loading", "ready", "empty", "failed", "closed", "ineligible":
+	default:
+		return false
+	}
 	switch o.AccountPhase {
 	case account.Initial, account.Restoring, account.SignedOut, account.Generating, account.Waiting, account.Scanned,
 		account.Saving, account.SaveFailed, account.Verifying, account.VerifyFailed, account.SignedIn, account.Expired,

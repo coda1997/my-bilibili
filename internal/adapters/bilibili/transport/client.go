@@ -36,6 +36,7 @@ const (
 	PlayURL
 	DanmakuView
 	DanmakuSegment
+	Recommendations
 )
 
 type Client struct {
@@ -62,6 +63,7 @@ type Scope struct {
 	keys                          keyset
 	browser                       browserState
 	preparing                     *preparation
+	recommendationIdentity        anonymousIdentity
 }
 
 func New(roundTripper http.RoundTripper) *Client {
@@ -122,6 +124,7 @@ func (s *Scope) retire() {
 	s.keys = keyset{}
 	s.browser = browserState{}
 	s.preparing = nil
+	s.recommendationIdentity = anonymousIdentity{}
 	s.cancel()
 }
 func (c *Client) State() SessionState {
@@ -225,12 +228,22 @@ func (s *Scope) get(parent context.Context, route Route, params url.Values, json
 	}
 	s.client.mu.Lock()
 	authenticated := s.epoch > 0
+	hasSession := s.session != nil
 	s.client.mu.Unlock()
+	if route == Recommendations && hasSession {
+		return nil, catalog.Unsupported
+	}
 	if route == DanmakuView && !authenticated {
 		return nil, catalog.LoginRequired
 	}
-	if err := s.prepare(ctx, request.needs); err != nil {
-		return nil, err
+	if route == Recommendations {
+		if err := s.prepareRecommendations(ctx); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := s.prepare(ctx, request.needs); err != nil {
+			return nil, err
+		}
 	}
 	query := request.params.Encode()
 	if request.needs&wbiPreparation != 0 {
@@ -247,7 +260,11 @@ func (s *Scope) get(parent context.Context, route Route, params url.Values, json
 		}
 		query = sign(request.params, keys.mixin, now.Unix())
 	}
-	body, _, err := s.request(ctx, "https://api.bilibili.com"+request.path, query, request.limit, request.needs&browserPreparation != 0, true)
+	options := requestOptions{browser: request.needs&browserPreparation != 0, credentials: true}
+	if route == Recommendations {
+		options = requestOptions{verificationHTML: true, anonymousFeed: true}
+	}
+	body, _, err := s.request(ctx, "https://api.bilibili.com"+request.path, query, request.limit, options)
 	if err != nil {
 		return nil, err
 	}

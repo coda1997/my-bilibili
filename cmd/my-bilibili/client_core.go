@@ -38,6 +38,7 @@ type clientConfig struct {
 	newSource      func(*transport.Scope, *catalogapi.Client, catalog.Entry) (app.Source, error)
 	newSegments    func(*transport.Scope, catalog.Video) (danmaku.SegmentSource, error)
 	feed           []catalog.Summary
+	newFeed        func(*transport.Scope, *catalogapi.Client) catalog.RecommendationSource
 	newCoverSource func(*transport.Scope, catalog.CoverSource) catalog.CoverSource
 	pauseSettled   func(playback.Engine) bool
 	metrics        *clientMetrics
@@ -77,6 +78,11 @@ type clientScope struct {
 	video                   *clientVideo
 	retiring, coverRetiring bool
 	coverSource             catalog.CoverSource
+	feed                    *catalog.RecommendationFeed
+	feedEligible            bool
+	feedReset               bool
+	feedBlocked             catalog.Code
+	feedControlBase         uint64
 }
 
 type scopeCoverView struct{ owner *clientScope }
@@ -100,6 +106,8 @@ type clientCore struct {
 	ctx                                                   context.Context
 	cancel                                                context.CancelFunc
 	started, closing, closed                              bool
+	feedRoute                                             bool
+	retiredFeedMetrics                                    catalog.RecommendationMetrics
 	navigation, visit, watchedNavigation, watchedSequence uint64
 	settings                                              danmaku.Settings
 	coverDemand                                           []string
@@ -185,6 +193,12 @@ func (c *clientCore) bindScope() {
 	}
 	if err == nil {
 		err = g.covers.Start(bound.Context())
+	}
+	if err == nil && c.config.newFeed != nil {
+		g.feed, err = catalog.NewRecommendationFeed(c.config.newFeed(bound, g.catalog))
+		if err == nil {
+			err = g.feed.Start(bound.Context())
+		}
 	}
 	if err != nil {
 		c.navigationError = contentCode(err)
@@ -334,6 +348,9 @@ func (c *clientCore) retireScope() {
 	if g.browser != nil {
 		g.browser.Close()
 	}
+	if g.feed != nil {
+		g.feed.Close()
+	}
 	if g.view != nil {
 		g.view.Close()
 	}
@@ -352,7 +369,7 @@ func channelDone(done <-chan struct{}) bool {
 	}
 }
 func scopeDone(g *clientScope) bool {
-	return g == nil || (g.browser == nil || channelDone(g.browser.Done())) && (g.covers == nil || channelDone(g.covers.Done())) && videoDone(g.video)
+	return g == nil || (g.feed == nil || channelDone(g.feed.Done())) && (g.browser == nil || channelDone(g.browser.Done())) && (g.covers == nil || channelDone(g.covers.Done())) && videoDone(g.video)
 }
 
 func (c *clientCore) Tick() {
@@ -362,6 +379,7 @@ func (c *clientCore) Tick() {
 	c.history.Tick()
 	if c.closing {
 		if c.joined != nil && channelDone(c.joined) {
+			c.collectFeedMetrics()
 			c.group, c.pending, c.coverDemand, c.lastRequest = nil, nil, nil, nil
 			c.closed = true
 			close(c.done)
@@ -393,6 +411,7 @@ func (c *clientCore) Tick() {
 		if !scopeDone(c.group) {
 			return
 		}
+		c.collectFeedMetrics()
 		c.group = nil
 	}
 	if c.group == nil && !state.Closed {
@@ -402,6 +421,7 @@ func (c *clientCore) Tick() {
 	if g == nil || g.retiring {
 		return
 	}
+	c.tickFeed()
 	g.browser.Tick()
 	if g.video != nil && g.video.retiring {
 		if !videoDone(g.video) {
@@ -576,6 +596,9 @@ func (c *clientCore) ownerChannels() []<-chan struct{} {
 	if g := c.group; g != nil {
 		if g.browser != nil {
 			owners = append(owners, g.browser.Done())
+		}
+		if g.feed != nil {
+			owners = append(owners, g.feed.Done())
 		}
 		if g.covers != nil {
 			owners = append(owners, g.covers.Done())

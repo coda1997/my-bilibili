@@ -79,15 +79,15 @@ func command(args []string, out, stderr io.Writer) error {
 	appHash := f.String("app-sha256", "", "assigned exact app SHA256")
 	driverHash := f.String("driver-sha256", "", "assigned exact driver SHA256")
 	dir := f.String("output", "", "fresh absolute evidence directory")
-	stage := f.String("stage", "full", "full acceptance, fullscreen diagnostic prefix, synthetic source, danmaku, or client scenarios")
+	stage := f.String("stage", "full", "full acceptance, fullscreen diagnostic prefix, synthetic source, danmaku, client, or standalone recommendations scenarios")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
 	if f.NArg() != 0 || !filepath.IsAbs(*app) || !filepath.IsAbs(*dir) || !validDigest(*appHash) || !validDigest(*driverHash) {
 		return errors.New("require absolute -app/-output and exact -app-sha256/-driver-sha256")
 	}
-	if *stage != "full" && *stage != "fullscreen" && *stage != "source" && *stage != "danmaku" && *stage != "client" {
-		return errors.New("stage must be full, fullscreen, source, danmaku or client")
+	if *stage != "full" && *stage != "fullscreen" && *stage != "source" && *stage != "danmaku" && *stage != "client" && *stage != "recommendations" {
+		return errors.New("stage must be full, fullscreen, source, danmaku, client or recommendations")
 	}
 	if runtime.GOOS != "darwin" {
 		return errors.New("native preview smoke requires macOS")

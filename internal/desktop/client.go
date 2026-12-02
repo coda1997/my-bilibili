@@ -41,13 +41,14 @@ const (
 // their controllers, performs I/O, or owns the native window. Show methods are
 // explicit transitions; their caller invalidates the window when used externally.
 type Client struct {
-	Catalog             *catalogview.View
-	History             *historyview.View
-	Account             *accountview.View
-	KeepAccountAndClose func()
-	Leave               func(NavigationID)
-	RetryOpen           func(NavigationID) error
-	Suspend             func(NavigationID, TemporaryPane)
+	Catalog                    *catalogview.View
+	History                    *historyview.View
+	Account                    *accountview.View
+	KeepAccountAndClose        func()
+	Leave                      func(NavigationID)
+	RetryOpen                  func(NavigationID) error
+	Suspend                    func(NavigationID, TemporaryPane)
+	RecommendationRouteChanged func(bool)
 
 	tab, accountOrigin      clientRoute
 	player                  *View
@@ -112,6 +113,9 @@ func (v *Client) show(tab clientRoute) {
 	}
 	v.focusField, v.focusRoute = false, false
 	v.tab = tab
+	if v.RecommendationRouteChanged != nil {
+		v.RecommendationRouteChanged(tab == feedTab)
+	}
 }
 
 func (v *Client) detachPlayer() {

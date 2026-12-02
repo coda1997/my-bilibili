@@ -18,7 +18,7 @@ type requestSpec struct {
 
 func routeRequest(route Route, input url.Values, json bool) (requestSpec, error) {
 	r := requestSpec{params: make(url.Values), limit: jsonLimit}
-	if json != (route >= Nav && route <= PlayURL) || route < Nav || route > DanmakuSegment {
+	if json != (route >= Nav && route <= PlayURL || route == Recommendations) || route < Nav || route > Recommendations {
 		return r, catalog.Invalid
 	}
 	for key, values := range input {
@@ -60,6 +60,13 @@ func routeRequest(route Route, input url.Values, json bool) (requestSpec, error)
 		allowed = []string{"type", "oid", "segment_index"}
 		constants["type"] = "1"
 		valid = decimal(r.params.Get("oid"), false, 63) && decimal(r.params.Get("segment_index"), false, 31)
+	case Recommendations:
+		r.path, r.needs = "/x/web-interface/wbi/index/top/feed/rcmd", wbiPreparation
+		allowed = []string{"fresh_type", "version", "ps", "fresh_idx", "fresh_idx_1h"}
+		constants["fresh_type"], constants["version"] = "4", "1"
+		ps, err := strconv.ParseUint(r.params.Get("ps"), 10, 8)
+		valid = err == nil && decimal(r.params.Get("ps"), false, 8) && ps <= 18 &&
+			positiveUint64(r.params.Get("fresh_idx")) && r.params.Get("fresh_idx_1h") == r.params.Get("fresh_idx")
 	}
 	if !valid {
 		return r, catalog.Invalid
@@ -83,6 +90,19 @@ func routeRequest(route Route, input url.Values, json bool) (requestSpec, error)
 		r.params.Set(key, fixed)
 	}
 	return r, nil
+}
+
+func positiveUint64(value string) bool {
+	if len(value) == 0 || len(value) > 20 {
+		return false
+	}
+	for _, c := range []byte(value) {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	n, err := strconv.ParseUint(value, 10, 64)
+	return err == nil && n > 0
 }
 
 func validBV(value string) bool {

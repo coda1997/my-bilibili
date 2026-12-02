@@ -10,7 +10,7 @@ import (
 
 func validClientScenario(scene string) bool {
 	switch scene {
-	case "browse", "search", "playback", "segments", "history", "account-expiry", "account-signout", "history-corrupt", "history-in-use", "close-held":
+	case "recommendations", "browse", "search", "playback", "segments", "history", "account-expiry", "account-signout", "history-corrupt", "history-in-use", "close-held":
 		return true
 	}
 	return false

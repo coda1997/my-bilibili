@@ -48,6 +48,36 @@ func validCoverURL(raw string) bool {
 	return !strings.Contains(u.Hostname(), ":")
 }
 
+// Recommendation URLs are public archive objects only. Validate the original
+// shape before normalization so no query, fragment, or escape can be discarded.
+func recommendationCoverURL(raw string) (string, bool) {
+	if strings.ContainsAny(raw, "?#%") || strings.ContainsFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return "", false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Opaque != "" || u.User != nil || u.Scheme != "http" && u.Scheme != "https" {
+		return "", false
+	}
+	host := strings.ToLower(u.Host)
+	if host != "i0.hdslb.com" && host != "i1.hdslb.com" && host != "i2.hdslb.com" {
+		return "", false
+	}
+	name, ok := strings.CutPrefix(u.Path, "/bfs/archive/")
+	if !ok {
+		return "", false
+	}
+	stem, ext, ok := strings.Cut(name, ".")
+	if !ok || len(stem) < 1 || len(stem) > 128 || ext != "jpg" && ext != "jpeg" && ext != "png" && ext != "gif" {
+		return "", false
+	}
+	for _, b := range []byte(stem) {
+		if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '-') {
+			return "", false
+		}
+	}
+	return "https://" + host + u.Path, true
+}
+
 func (c *Client) Cover(parent context.Context, id string) (domain.Cover, error) {
 	if err := c.check(parent); err != nil {
 		return domain.Cover{}, err

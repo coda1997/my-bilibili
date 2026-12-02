@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "spec_id": "0029-home-recommendations",
+  "tasks": [
+    {
+      "id": "REC-001",
+      "title": "Implement the verified guest feed route, cold prep, and catalog lifecycle",
+      "depends_on": [],
+      "write_paths": ["internal/catalog", "internal/adapters/bilibili/catalog", "internal/adapters/bilibili/transport"],
+      "acceptance": ["REC-AC-01", "REC-AC-02", "REC-AC-03", "REC-AC-04"],
+      "checks": [
+        "go test -count=1 -race ./internal/catalog ./internal/adapters/bilibili/catalog ./internal/adapters/bilibili/transport",
+        "Verify /x/web-interface/wbi/index/top/feed/rcmd route allowlist, anonymous-only guard (Unsupported on authenticated scope), and attempt-bound nav+spi cold preparation (validated buvid3 cookie stored in a dedicated 15-minute scope field cleared on retire, without touching www.bilibili.com, s.browser, or detached Search/PlayURL preparation)",
+        "Use sanitized synthetic fixtures to test mixed goto kinds, empty success for recognized non-ordinary cards, invalid-response on malformed JSON or unknown/broken rows, route-scoped verification-required (non-retryable scope lock) on HTTP 200 HTML for Recommendations/cold-prep without altering P0 Detail/Search/PlayURL/DanmakuSegment InvalidResponse mappings, BV dedup/order/cap 18, safe error mapping, and strict i{0,1,2}.hdslb.com /bfs/archive/ cover normalization (http->https for .jpg/.jpeg/.png/.gif only, rejecting .webp/query/fragment/port/userinfo/non-allowlisted URLs with zero cover HTTP requests)",
+        "Hold obsolete work and attempt-bound cold preparation through timeout/route exit; prove stale-result rejection, preservation of independent Search preparation, nonblocking ownership through Done, fresh_idx increment on refresh, and fresh_idx preservation on explicit retry"
+      ]
+    },
+    {
+      "id": "REC-002",
+      "title": "Wire guest recommendations to the native grid, observation schema, and e2e recording scene",
+      "depends_on": ["REC-001"],
+      "write_paths": ["cmd/my-bilibili", "internal/desktop", "internal/previewbundle"],
+      "acceptance": ["REC-AC-01", "REC-AC-02", "REC-AC-03", "REC-AC-04"],
+      "checks": [
+        "go test -count=1 -race ./cmd/my-bilibili ./internal/desktop/... ./internal/previewbundle",
+        "go test -count=1 -race -tags e2e ./cmd/my-bilibili",
+        "Verify default landing on 推荐 independent of list size, guest-only eligibility (SignedOut without stored/unsaved session), SignedIn non-error notice with zero feed/cover requests and no guest downgrade, refresh/retained-batch behavior, revision-bound stale control rejection, hidden-route zero requests, and feed drain on scope swap/close",
+        "Extend previewbundle.ClientObservation with token-free bounded feed fields (FeedPhase, FeedError, FeedCalls, FeedActive, FeedPeak, FeedCount) and raise ClientObservation PendingOwners cap from 9 to 10 while keeping LiveReceipt at 9; exercise real composition with offline transport and visible-only public cover demand; add isolated -tags e2e recording-feed scene (recommendations) with two distinct ordered scrollable synthetic batches and actual admitted feed call counts while preserving static browse scene (including its synthetic SignedIn config.feed) and P0 --verify verifier"
+      ]
+    },
+    {
+      "id": "REC-003",
+      "title": "Extend macOS native preview-smoke verification with standalone recommendations stage",
+      "depends_on": ["REC-002"],
+      "write_paths": ["cmd/preview-smoke"],
+      "acceptance": ["REC-AC-01", "REC-AC-02", "REC-AC-03", "REC-AC-04"],
+      "checks": [
+        "go test -count=1 -race ./cmd/preview-smoke",
+        "go run ./cmd/dev check --race",
+        "Add standalone -stage recommendations in cmd/preview-smoke to scroll the recording-feed scene, trigger explicit 换一换 by keyboard, assert distinct replacement order, scroll reset, coherent focus, open and Play a known card, then Back and verify restored anchor/focus with unchanged admitted feed call count",
+        "Run matched macOS native stages (client, full, source, danmaku, and recommendations) without weakening any existing 0028 browse or P0 predicates or altering -stage client's 240s budget"
+      ]
+    }
+  ]
+}

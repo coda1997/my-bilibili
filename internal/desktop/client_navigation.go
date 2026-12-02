@@ -29,7 +29,7 @@ type returnBookmark struct {
 }
 
 func (v *Client) landing() clientRoute {
-	if len(v.feed.cards) > 0 {
+	if v.feed.available {
 		return feedTab
 	}
 	return catalogTab
@@ -47,7 +47,7 @@ func (v *Client) SetScope(revision uint64) {
 		v.Catalog.Hide()
 	}
 	landing := v.landing()
-	if v.tab == playerTab || v.tab == catalogTab || v.tab == feedTab {
+	if v.tab == playerTab || v.tab == catalogTab && !v.feed.live || v.tab == feedTab {
 		v.show(landing)
 	}
 	if v.accountOrigin != historyTab {

@@ -144,6 +144,11 @@ func serviceCode(code int64) catalog.Code {
 }
 
 func (s *Scope) acceptJSON(ctx context.Context, route Route, body []byte) (envelope, error) {
+	return s.acceptJSONResponse(ctx, route, body, route == Recommendations)
+}
+
+// Feed preparation shares envelope validation but not P0 error classification.
+func (s *Scope) acceptJSONResponse(ctx context.Context, route Route, body []byte, recommendations bool) (envelope, error) {
 	value, err := decodeEnvelope(body)
 	if err != nil {
 		return value, err
@@ -154,8 +159,12 @@ func (s *Scope) acceptJSON(ctx context.Context, route Route, body []byte) (envel
 	if value.voucher {
 		return value, catalog.VerificationRequired
 	}
+	classify := serviceCode
+	if recommendations {
+		classify = recommendationServiceCode
+	}
 	if route != Nav {
-		if code := serviceCode(value.code); code != catalog.None {
+		if code := classify(value.code); code != catalog.None {
 			return value, code
 		}
 		return value, nil
@@ -169,7 +178,7 @@ func (s *Scope) acceptJSON(ctx context.Context, route Route, body []byte) (envel
 		return value, catalog.InvalidResponse
 	}
 	if value.code != 0 && value.code != -101 {
-		return value, serviceCode(value.code)
+		return value, classify(value.code)
 	}
 	if value.code == -101 && isLogin {
 		return value, catalog.InvalidResponse
