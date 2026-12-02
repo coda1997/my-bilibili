@@ -14,6 +14,7 @@ import (
 type syntheticNativeSource struct {
 	app.Source
 	fixture app.Source
+	limit   int
 }
 
 func (s *syntheticNativeSource) Resolve(ctx context.Context, request app.ResolveRequest) (app.Resolution, error) {
@@ -21,13 +22,8 @@ func (s *syntheticNativeSource) Resolve(ctx context.Context, request app.Resolve
 	if err != nil {
 		return app.Resolution{}, err
 	}
-	var fixturePart catalog.PartID
-	switch request.Part {
-	case "101", "201", "301":
-		fixturePart = "part-1"
-	case "102", "202", "302":
-		fixturePart = "part-2"
-	default:
+	fixturePart, ok := syntheticPart(string(request.Part), s.limit)
+	if !ok {
 		return app.Resolution{}, catalog.Invalid
 	}
 	local, err := s.fixture.Resolve(ctx, app.ResolveRequest{Part: fixturePart})

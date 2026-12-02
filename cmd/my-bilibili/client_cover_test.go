@@ -52,14 +52,17 @@ func TestClientCoversFollowActuallyMountedPanesAcrossLayoutChanges(t *testing.T)
 		t.Fatal(err)
 	}
 	a := &clientApplication{core: h.core, shell: &desktop.Client{}, interval: 500 * time.Millisecond}
+	a.wireShell()
+	a.syncViews()
+	a.shell.AcceptOpen(g.video.navigation)
 	a.syncViews()
 	full := false
 	g.video.player.Fullscreen = func() bool { return full }
 	g.video.player.SetFullscreen = func(value bool) { full = value }
 	ui := gui.NewTester(a.render, 1120, 760)
 	ui.Frame()
-	if !slices.Equal(h.core.coverDemand, []string{"synthetic-detail-cover", "synthetic-search-cover"}) {
-		t.Fatal("wide mounted cover demand missing or unordered", h.core.coverDemand)
+	if !slices.Equal(h.core.coverDemand, []string{"synthetic-detail-cover"}) {
+		t.Fatal("wide player demanded covers outside the primary content", h.core.coverDemand)
 	}
 	full = true
 	ui.Frame()

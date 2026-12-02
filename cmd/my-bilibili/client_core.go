@@ -37,13 +37,16 @@ type clientConfig struct {
 	fixtureAudio   bool
 	newSource      func(*transport.Scope, *catalogapi.Client, catalog.Entry) (app.Source, error)
 	newSegments    func(*transport.Scope, catalog.Video) (danmaku.SegmentSource, error)
+	feed           []catalog.Summary
+	newCoverSource func(*transport.Scope, catalog.CoverSource) catalog.CoverSource
+	pauseSettled   func(playback.Engine) bool
 	metrics        *clientMetrics
 }
 
 type navigationRequest struct {
-	entry    catalog.Entry
-	options  app.Options
-	revision uint64
+	entry   catalog.Entry
+	options app.Options
+	id      desktop.NavigationID
 }
 
 type clientVideo struct {
@@ -54,7 +57,7 @@ type clientVideo struct {
 	cancel                                 context.CancelFunc
 	ctx                                    context.Context
 	deadline                               time.Time
-	navigation                             uint64
+	navigation                             desktop.NavigationID
 	retiring                               bool
 	expectedAudio                          bool
 	loaderError                            catalog.Code
@@ -73,13 +76,12 @@ type clientScope struct {
 	view                    *catalogview.View
 	video                   *clientVideo
 	retiring, coverRetiring bool
-	catalogPainted          bool
+	coverSource             catalog.CoverSource
 }
 
 type scopeCoverView struct{ owner *clientScope }
 
 func (v scopeCoverView) Render(c *gui.Context, id string, w, h float32) {
-	v.owner.catalogPainted = true
 	if v.owner.covers != nil {
 		v.owner.covers.Render(c, id, w, h)
 	}
@@ -94,6 +96,7 @@ type clientCore struct {
 	group                                                 *clientScope
 	pending                                               *clientVideo
 	lastRequest                                           *navigationRequest
+	onOpen                                                func(desktop.NavigationID)
 	ctx                                                   context.Context
 	cancel                                                context.CancelFunc
 	started, closing, closed                              bool
@@ -101,6 +104,7 @@ type clientCore struct {
 	settings                                              danmaku.Settings
 	coverDemand                                           []string
 	navigationError                                       catalog.Code
+	openError                                             catalog.Code
 	closeError                                            error
 	lastPlayback                                          playback.Snapshot
 	joined                                                <-chan struct{}
@@ -164,9 +168,13 @@ func (c *clientCore) bindScope() {
 	}
 	g := &clientScope{scope: bound}
 	g.catalog = catalogapi.New(bound, c.config.coverTransport)
+	g.coverSource = g.catalog
+	if c.config.newCoverSource != nil {
+		g.coverSource = c.config.newCoverSource(bound, g.catalog)
+	}
 	g.browser, err = catalog.NewBrowser(&countedSearch{source: g.catalog, metrics: c.config.metrics})
 	if err == nil {
-		g.covers, err = covers.New(g.catalog)
+		g.covers, err = covers.New(g.coverSource)
 	}
 	if err == nil {
 		g.view, err = catalogview.New(g.browser, c.OpenEntry, scopeCoverView{g})
@@ -231,10 +239,13 @@ func (c *clientCore) Open(entry catalog.Entry, options app.Options) error {
 		c.pending = nil
 	}
 	c.navigation++
-	v.navigation = c.navigation
+	v.navigation = desktop.NavigationID{ScopeRevision: g.scope.State().Revision, Sequence: c.navigation}
 	c.pending = v
-	c.lastRequest = &navigationRequest{entry: entry, options: options, revision: g.scope.State().Revision}
-	c.navigationError = catalog.None
+	c.lastRequest = &navigationRequest{entry: entry, options: options, id: v.navigation}
+	c.navigationError, c.openError = catalog.None, catalog.None
+	if c.onOpen != nil {
+		c.onOpen(v.navigation)
+	}
 	if g.video != nil && !g.video.retiring {
 		c.observeHistory(g.video)
 		c.retireVideo(g.video)
@@ -255,12 +266,36 @@ func (c *clientCore) Replay(record history.Record) error {
 	}
 	return c.Open(catalog.Entry{Kind: catalog.BVEntry, ID: string(record.Ref.Video)}, app.Options{InitialPart: record.Ref.Part, Autoplay: true})
 }
-func (c *clientCore) RetryNavigation() error {
-	if c.lastRequest == nil || c.navigationError == catalog.None || c.group == nil || c.lastRequest.revision != c.group.scope.State().Revision {
+func (c *clientCore) retryOpen(id desktop.NavigationID) error {
+	if !c.accepts(id) || c.openError == catalog.None {
 		return catalog.Invalid
 	}
 	request := *c.lastRequest
 	return c.Open(request.entry, request.options)
+}
+
+func (c *clientCore) accepts(id desktop.NavigationID) bool {
+	g := c.group
+	return !c.closing && c.lastRequest != nil && c.lastRequest.id == id && g != nil && !g.retiring &&
+		!g.scope.State().Closed && g.scope.State().Revision == id.ScopeRevision
+}
+
+func (c *clientCore) leave(id desktop.NavigationID) bool {
+	if !c.accepts(id) {
+		return false
+	}
+	c.lastRequest = nil
+	c.openError, c.navigationError = catalog.None, catalog.None
+	if c.pending != nil {
+		c.retireVideo(c.pending)
+		c.pending = nil
+	}
+	if v := c.group.video; v != nil && !v.retiring {
+		c.observeHistory(v)
+		c.retireVideo(v)
+	}
+	c.retireCovers()
+	return true
 }
 
 func (c *clientCore) retireCovers() {
@@ -351,7 +386,7 @@ func (c *clientCore) Tick() {
 			c.pending = nil
 		}
 		c.lastRequest = nil
-		c.navigationError = catalog.None
+		c.navigationError, c.openError = catalog.None, catalog.None
 		c.retireScope()
 	}
 	if c.group != nil && c.group.retiring {
@@ -386,16 +421,16 @@ func (c *clientCore) Tick() {
 		c.pending = nil
 		if !time.Now().Before(v.deadline) || v.ctx.Err() != nil {
 			c.retireVideo(v)
-			c.navigationError = catalog.Timeout
+			c.navigationError, c.openError = catalog.Timeout, catalog.Timeout
 		} else if err := v.session.Start(v.ctx); err != nil {
 			c.retireVideo(v)
-			c.navigationError = contentCode(err)
+			c.navigationError, c.openError = contentCode(err), contentCode(err)
 		} else {
 			g.video = v
 		}
 	}
 	if g.covers == nil {
-		presenter, err := covers.New(g.catalog)
+		presenter, err := covers.New(g.coverSource)
 		if err == nil {
 			err = presenter.Start(g.scope.Context())
 		}
@@ -517,9 +552,9 @@ func (c *clientCore) observeHistory(v *clientVideo) {
 	if s.WatchSequence == 0 || s.Resuming || s.ResumeError != catalog.None || s.PlaybackPart == "" {
 		return
 	}
-	if c.watchedNavigation != v.navigation || c.watchedSequence != s.WatchSequence {
+	if c.watchedNavigation != v.navigation.Sequence || c.watchedSequence != s.WatchSequence {
 		c.visit++
-		c.watchedNavigation, c.watchedSequence = v.navigation, s.WatchSequence
+		c.watchedNavigation, c.watchedSequence = v.navigation.Sequence, s.WatchSequence
 	}
 	if c.history.State().Phase != history.Ready {
 		return
@@ -582,6 +617,7 @@ func (c *clientCore) RequestClose(discardHistory bool) {
 		return
 	}
 	c.closing = true
+	c.lastRequest, c.openError = nil, catalog.None
 	if c.pending != nil {
 		c.retireVideo(c.pending)
 		c.pending = nil

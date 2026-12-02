@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "spec_id": "0028-macos-browse-player",
+  "tasks": [
+    {
+      "id": "BROWSE-001",
+      "title": "Build the Mac shell, fixture-capable grid, same-window player and return bookmark",
+      "depends_on": [],
+      "write_paths": ["internal/desktop"],
+      "acceptance": ["BROWSE-AC-01", "BROWSE-AC-02", "BROWSE-AC-03", "BROWSE-AC-04", "BROWSE-AC-05"],
+      "checks": [
+        "go test -count=1 -race ./internal/desktop/...",
+        "Expose the shared tagged UI-thread navigation contract; test matching and stale mount/failure, both explicit toolbar actions, account dismiss origin, semantic route/focus at two sizes, changed-column restore and visible-only covers",
+        "Keep existing playback controls, scoped error recovery and standalone fixture rendering; presentation tests use synthetic summaries and fake actions only"
+      ]
+    },
+    {
+      "id": "BROWSE-002",
+      "title": "Wire navigation, confirmed pane suspension and an isolated recommendation scene",
+      "depends_on": ["BROWSE-001"],
+      "write_paths": ["cmd/my-bilibili", "internal/adapters/mpv"],
+      "acceptance": ["BROWSE-AC-01", "BROWSE-AC-02", "BROWSE-AC-03", "BROWSE-AC-04", "BROWSE-AC-05"],
+      "checks": [
+        "go test -count=1 -race ./cmd/my-bilibili",
+        "go test -count=1 -race -tags e2e ./cmd/my-bilibili",
+        "go test -count=1 -race ./internal/adapters/mpv/...",
+        "Exercise A/Back/B, stale A Retry during B failure in the same scope, held Continue detail/resolve, revocation and close before paint; assert exact accepted mount/retry and owner drain",
+        "Limit adapter changes to the pause-settlement query and tests; hold queued Play/Pause then release only Play to prove the pane remains blocked until current native pause is witnessed; reject failed and late acknowledgments",
+        "Exercise all 18 tagged mappings, cold bounded covers before any Search, and the browse memory-store lifecycle; reject a directory or symlink alias without mutating synthetic sentinels; keep normal config on real P0 only"
+      ]
+    },
+    {
+      "id": "BROWSE-003",
+      "title": "Verify the browse-return flow and retained client behavior in the Mac fixture app",
+      "depends_on": ["BROWSE-002"],
+      "write_paths": ["cmd/preview-smoke"],
+      "acceptance": ["BROWSE-AC-01", "BROWSE-AC-02", "BROWSE-AC-03", "BROWSE-AC-04", "BROWSE-AC-05"],
+      "checks": [
+        "go test -count=1 -race ./cmd/preview-smoke",
+        "go run ./cmd/dev check --race",
+        "On macOS use the exact e2e fixture bundle and preview-smoke driver for full, source, danmaku and client; preserve existing deadlines and evidence predicates while following the new controls",
+        "Drive real wheel input and assert rendered viewport offset, top-level focus, accepted synthetic BV/CID, Back drain and confirmed temporary History; compare two native fitted-video captures per tested part with correct markers and advancing time in the same generation",
+        "Reject identical correct-marker frames despite advancing time, wrong target/part, top reset, lost focus and retained engine; keep the existing motion checks",
+        "Launch browse without a disk history argument; retain disk-backed scenarios, receipts and revocation predicates; inspect light/dark and keyboard per the spec"
+      ]
+    }
+  ]
+}

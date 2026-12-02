@@ -31,10 +31,7 @@ func (c *client) clientOpen(ctx context.Context, entry string, part int) (client
 	if err != nil {
 		return before, err
 	}
-	if err = c.clientAction(ctx, "client-catalog"); err != nil {
-		return before, err
-	}
-	if err = c.clientText(ctx, "client-open-text", entry); err != nil {
+	if err = c.clientText(ctx, "client-search-text", entry); err != nil {
 		return before, err
 	}
 	if err = c.clientAction(ctx, "client-open-submit"); err != nil {
@@ -131,7 +128,21 @@ func (c *client) clientQuality(ctx context.Context, before clientObserved) (clie
 }
 
 func (c *client) clientPartTwo(ctx context.Context, before clientObserved) (clientObserved, error) {
-	if err := c.clientPopup(ctx, "parts-menu", "part-102"); err != nil {
+	return c.selectClientPartTwo(ctx, before, "102")
+}
+
+func (c *client) selectClientPartTwo(ctx context.Context, before clientObserved, cid string) (clientObserved, error) {
+	listItem := "list-part-" + cid
+	ready, err := c.popupItemReady(ctx, listItem)
+	if err != nil {
+		return before, err
+	}
+	if ready {
+		err = c.act(ctx, listItem)
+	} else {
+		err = c.clientPopup(ctx, "parts-menu", "part-"+cid)
+	}
+	if err != nil {
 		return before, err
 	}
 	return c.clientUntil(ctx, 10*time.Second, func(o clientObserved) bool {
@@ -454,6 +465,12 @@ func (c *client) clientHistoryRecoveryScene(ctx context.Context, _ *ownedProcess
 		if err = c.act(ctx, "e2e-release-history"); err != nil {
 			return err
 		}
+		if _, err = c.clientTreeUntil(ctx, 2*time.Second, func(tree treeResult) bool {
+			released, err := uniqueNode(tree.Nodes, "e2e-history-holder-released")
+			return err == nil && released.Label == "released"
+		}); err != nil {
+			return fmt.Errorf("history holder release: %w", err)
+		}
 		if err = c.clientAction(ctx, "history-retry"); err != nil {
 			return err
 		}
@@ -508,6 +525,11 @@ func (c *client) clientHeldCloseScene(ctx context.Context, p *ownedProcess, r *r
 }
 
 func runClient(ctx context.Context, executable, dir string, r *report) error {
+	if err := scenarioInvocation(ctx, executable, "browse", "", "browse", "", dir, r, func(ctx context.Context, c *client, _ *ownedProcess) error {
+		return c.clientBrowseScene(ctx, dir, r)
+	}); err != nil {
+		return err
+	}
 	scratch, err := os.MkdirTemp("", "p0-client-history-")
 	if err != nil {
 		return errors.New("private client history scratch unavailable")

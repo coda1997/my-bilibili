@@ -52,7 +52,7 @@ func runClientHistory(ctx context.Context, executable, historyDir, dir string, r
 		if err = c.clientAction(ctx, "client-history"); err != nil {
 			return err
 		}
-		if err = c.clientAction(ctx, "history-continue-0"); err != nil {
+		if err = c.clientAction(ctx, "history-continue-BV0000000001-101"); err != nil {
 			return err
 		}
 		o, err := c.clientUntil(ctx, 10*time.Second, func(o clientObserved) bool {
@@ -76,7 +76,7 @@ func runClientHistory(ctx context.Context, executable, historyDir, dir string, r
 		if err = c.clientAction(ctx, "client-history"); err != nil {
 			return err
 		}
-		if err = c.clientConfirm(ctx, "history-delete-0", "history-delete-confirmation", true); err != nil {
+		if err = c.clientConfirm(ctx, "history-delete-BV0000000001-101", "history-delete-confirmation", true); err != nil {
 			return err
 		}
 		o, err = c.clientUntil(ctx, 5*time.Second, func(o clientObserved) bool { return clientHistorySaved(o, 0) })
@@ -84,7 +84,7 @@ func runClientHistory(ctx context.Context, executable, historyDir, dir string, r
 			return err
 		}
 		r.passClient("client-history-delete-confirmed", "scoped visible confirmation deletes the current visit and saves its newer snapshot", o)
-		if err = c.clientAction(ctx, "client-player"); err != nil {
+		if err = c.clientAction(ctx, "client-return-player"); err != nil {
 			return err
 		}
 		before, err := c.clientUntil(ctx, 3*time.Second, clientReady)

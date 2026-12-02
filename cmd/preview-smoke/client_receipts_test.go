@@ -86,7 +86,11 @@ func TestClientEnvironmentKeepsFixedScenariosAndOwnedHistory(t *testing.T) {
 			t.Fatal("client environment not owned", err)
 		}
 	}
-	for _, args := range [][3]string{{"delayed", "search", historyDir}, {"", "arbitrary", historyDir}, {"", "search", "relative"}, {"", "", historyDir}} {
+	browse, err := scenarioEnvironment(in, socket, "", "browse", "")
+	if err != nil || !slices.Contains(browse, "MY_BILIBILI_E2E_CLIENT_SCENARIO=browse") || strings.Contains(strings.Join(browse, "\n"), "MY_BILIBILI_E2E_HISTORY_DIR") {
+		t.Fatal("browse inherited persistent history", err)
+	}
+	for _, args := range [][3]string{{"delayed", "search", historyDir}, {"", "arbitrary", historyDir}, {"", "search", "relative"}, {"", "browse", historyDir}, {"", "", historyDir}} {
 		if _, err := scenarioEnvironment(in, socket, args[0], args[1], args[2]); err == nil {
 			t.Fatal("unassigned/mixed client selection accepted")
 		}

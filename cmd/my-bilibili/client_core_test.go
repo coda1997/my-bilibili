@@ -180,11 +180,17 @@ type coreEngine struct {
 	state            playback.Snapshot
 	closed, holdSeek bool
 	seeks            []time.Duration
+	holdTransport    bool
+	transport        []playback.Command
 }
 
 func (e *coreEngine) Snapshot() playback.Snapshot { return e.state }
 func (e *coreEngine) Close() error                { e.closed = true; e.state.State = playback.Closed; return nil }
 func (e *coreEngine) Command(command playback.Command) error {
+	if e.holdTransport && (command.Kind == playback.Play || command.Kind == playback.Pause) {
+		e.transport = append(e.transport, command)
+		return nil
+	}
 	switch command.Kind {
 	case playback.Play:
 		e.state.State = playback.Playing
@@ -206,13 +212,15 @@ func (e *coreEngine) Command(command playback.Command) error {
 
 type coreOpener struct {
 	engines  []*coreEngine
+	inputs   []playback.Input
 	holdNext bool
 }
 
-func (o *coreOpener) Open(context.Context, playback.Input) (playback.Engine, error) {
+func (o *coreOpener) Open(_ context.Context, input playback.Input) (playback.Engine, error) {
 	e := &coreEngine{state: playback.Snapshot{State: playback.Ready, Duration: 30 * time.Second, Rate: 1, Volume: 1}, holdSeek: o.holdNext}
 	o.holdNext = false
 	o.engines = append(o.engines, e)
+	o.inputs = append(o.inputs, input)
 	return e, nil
 }
 
@@ -406,7 +414,7 @@ func TestClientNavigationDeadlineIncludesWaitingForOldOwner(t *testing.T) {
 	if h.sources["BV0000000002"].detailCalls.Load() != 0 || len(h.opener.engines) != 0 || h.core.pending != nil {
 		t.Fatal("expired queued navigation started work")
 	}
-	if err := h.core.RetryNavigation(); err != nil {
+	if err := h.core.retryOpen(h.core.lastRequest.id); err != nil {
 		t.Fatal(err)
 	}
 	waitCore(t, h.core, func() bool { return h.core.group.video != nil && h.core.group.video.session.State().PlaybackPart != "" })

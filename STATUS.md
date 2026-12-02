@@ -14,16 +14,17 @@ have landed on `master`. Phase 1 structured telemetry, R4 guardrails, and
 cross-OS import boundaries ([PR #22](https://github.com/coda1997/my-bilibili/pull/22),
 `2456de0`) have also landed on `master`.
 Phase 2 Go DAG controller and CLI integration
-([PR #23](https://github.com/coda1997/my-bilibili/pull/23), `99d2dc1`) have landed
-on `master`; [PR #23 CI](https://github.com/coda1997/my-bilibili/actions/runs/46687059742)
-passed. Phase 3 metrics, R8 reflection, frozen offline evals, TCB promotion guard
-and CLI/policy docs are implemented and independently code-reviewed locally at
-`a114a9b` under [spec 0033](specs/0033-rsi-metrics-reflect-evals/spec.md)
-([handoff 0046](reports/0046-phase3-rsi-loop.md)). Host `dev check --race`
-passed 7/7, `dev eval` passed 6/6, and all four `CGO_ENABLED=0`
-cross-compilation targets passed. Candidate PR CI (`Check (ubuntu-24.04)`) and
-separate human policy/merge approval remain pending. Scheme B takes effect only
-upon that separate approval and merge of the Phase 3 PR.
+([PR #23](https://github.com/coda1997/my-bilibili/pull/23), `99d2dc1`) and
+Phase 3 metrics, R8 reflection, frozen offline evals, TCB promotion guard,
+and Scheme B policy ([PR #24](https://github.com/coda1997/my-bilibili/pull/24),
+`973b930`, [spec 0033](specs/0033-rsi-metrics-reflect-evals/spec.md),
+[handoff 0046](reports/0046-phase3-rsi-loop.md)) have landed on `master`;
+Scheme B is now active. The macOS browse-and-return slice
+([spec 0028](specs/0028-macos-browse-player/spec.md),
+[handoff 0042](reports/0042-macos-browse-player.md)) is rebased onto `master`
+(`973b930`) with local race, tagged e2e, and 4-target `CGO_ENABLED=0` checks
+passing; owner manual light/dark and keyboard walkthrough under `BROWSE-AC-01`
+and candidate PR CI remain pending before merge.
 See [verification](#verification-and-availability).
 
 This is the only file that carries current state. Update it in the same change
@@ -61,28 +62,31 @@ Exit criteria are in [stage zero](docs/stage-zero.md).
 
 ## Next actions
 
-- Push `codex/phase3-rsi-loop` and open a Draft PR for Phase 3
-  ([spec 0033](specs/0033-rsi-metrics-reflect-evals/spec.md),
-  [handoff 0046](reports/0046-phase3-rsi-loop.md), reviewed code candidate
-  `a114a9b`) to record candidate PR CI (`Check (ubuntu-24.04)`), then obtain
-  separate human policy approval and merge decision. Technical review/eval
-  eligibility is not policy adoption or merge approval.
-- Continue post-P0 desktop client slices (`0028` manual walkthrough / `0029`
-  bounded guest probe) within their existing approval boundaries.
+- **macOS browse slice (`0028`):** [spec 0028](specs/0028-macos-browse-player/spec.md)
+  is ported onto `master` (`973b930`) with local race, tagged e2e, and 4-target
+  `CGO_ENABLED=0` checks passing; independent code review closed CR-01–04
+  ([handoff 0042](reports/0042-macos-browse-player.md)). Complete candidate PR
+  CI (`Check (ubuntu-24.04)`) and the owner manual light/dark and keyboard
+  walkthrough under `BROWSE-AC-01` before merge. Normal mode remains on P0
+  Search/Open/account/history until a real recommendation source is planned and
+  approved separately.
+- **Homepage recommendations (`0029`):** After `0028` merges, obtain separate
+  authorization for the bounded anonymous guest probe, then freeze and execute
+  the `0029-home-recommendations` slice using the Phase 2/3 workflow.
 
 ## Owner action queue
 
-No owner action or further account verification is pending for P0. Portable
-libmpv distribution, signing/notarization, Windows playback and a public
-release are separate work.
+No owner action or further account verification is pending for P0 or Phase 3
+(PR #24 merged at `973b930`; Scheme B is active). Portable libmpv distribution,
+signing/notarization, Windows playback and a public release are separate work.
 
-For Phase 3 (`codex/phase3-rsi-loop`, reviewed code candidate `a114a9b`,
-[spec 0033](specs/0033-rsi-metrics-reflect-evals/spec.md),
-[handoff 0046](reports/0046-phase3-rsi-loop.md)), decide separate human policy
-adoption and merge once Draft PR CI (`Check (ubuntu-24.04)`) passes. This
-unblocks Scheme B activation only upon approval and merge. Every TCB PR always
-retains a separate explicit human policy approval and merge decision; the Go
-controller/eval report cannot supply either.
+- **0028:** Launch the rebuilt offline synthetic browse bundle built with
+  `go run ./cmd/package-preview -e2e` (see
+  [walkthrough instructions](reports/0042-macos-browse-player.md#owner-walkthrough)).
+  On an unlocked Mac, check light and dark appearance at 1120 × 760 and
+  800 × 600, and verify Tab/Enter, ⌘F, Back and visible focus restored to the
+  opened card. Allow about 5 minutes; report appearance, window size and any
+  clipped controls or lost focus. No live sign-in is needed.
 
 ## Follow-ups
 
@@ -106,7 +110,8 @@ controller/eval report cannot supply either.
 | --- | --- | --- |
 | Phase 1 `master` at `2456de0` (PR #22) | Landed: structured telemetry, R4 guardrails, and cross-OS import boundaries; PR CI passed. | [PR #22](https://github.com/coda1997/my-bilibili/pull/22) · [PR #22 CI](https://github.com/coda1997/my-bilibili/actions/runs/45623522978) |
 | Phase 2 `master` at `99d2dc1` (PR #23, spec 0032) | Landed: Go DAG controller and CLI integration; candidate PR CI passed. Windows worktree runtime remains `not-tested`. | [PR #23](https://github.com/coda1997/my-bilibili/pull/23) · [PR #23 CI](https://github.com/coda1997/my-bilibili/actions/runs/46687059742) · [Contract](specs/0032-go-dag-orchestrator/spec.md#verification-matrix) |
-| Phase 3 local candidate `a114a9b` (spec 0033) | Host `dev check --race` (7/7), offline `dev eval` (6/6), 4-target `CGO_ENABLED=0` cross-compilation, and independent neon code review Round 2 (`approve`, 0 open findings) passed on macOS arm64. Candidate PR CI (`Check (ubuntu-24.04)`) and separate human policy/merge approval remain pending; Windows runtime remains `not-tested`; Scheme B is not yet effective. | [Handoff 0046](reports/0046-phase3-rsi-loop.md) · [Contract](specs/0033-rsi-metrics-reflect-evals/spec.md#verification-matrix) · [Offline checks](docs/testing.md#rsi-offline-checks) |
+| Phase 3 `master` at `973b930` (PR #24, spec 0033) | Landed: RSI metrics, R8 reflection, frozen offline evals, TCB promotion guard, and Scheme B policy; candidate PR CI passed and human policy/merge approval recorded. Windows runtime remains `not-tested`. | [PR #24](https://github.com/coda1997/my-bilibili/pull/24) · [PR #24 CI](https://github.com/coda1997/my-bilibili/actions/runs/46787833428) · [Handoff 0046](reports/0046-phase3-rsi-loop.md) |
+| Browse-and-return slice (`0028-macos-browse-player`, rebased on `973b930`) | Local `dev check --race` (7/7), `-tags e2e` race suite, 4-target `CGO_ENABLED=0` cross-compilation, and independent code review Round 2 (CR-01–04 closed) passed. Candidate PR CI and owner manual light/dark + keyboard walkthrough under `BROWSE-AC-01` remain pending. | [Handoff 0042](reports/0042-macos-browse-player.md) · [Spec 0028](specs/0028-macos-browse-player/spec.md) |
 | `master` push at `f5a7fd3` (PR #21) | Ubuntu race checks and `darwin`/`windows` cross-compilation (`go vet` + `go build`, default and `-tags e2e`) passed. | [Master CI (`f5a7fd3`)](https://github.com/coda1997/my-bilibili/actions/runs/45433019721) |
 | `master` push at `a3e8fe0` | macOS and Ubuntu race checks and the Windows check all passed (including stabilized fullscreen fixtures from `c6a9152`). | [Master CI (`a3e8fe0`)](https://github.com/coda1997/my-bilibili/actions/runs/44429566237) · [Master CI (`c6a9152`)](https://github.com/coda1997/my-bilibili/actions/runs/44427348642) |
 | PR #16 head `2d3fcd5` (CI tested merge `8e24962`) | macOS and Ubuntu race checks passed; the standard Windows check passed. | [PR CI](https://github.com/coda1997/my-bilibili/actions/runs/44318195874) |

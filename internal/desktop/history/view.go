@@ -43,6 +43,11 @@ type View struct {
 	ref         catalog.PartRef
 	actionError string
 	closed      bool
+	epoch       uint64
+	opening     catalog.PartRef
+	replay      bool
+	restore     catalog.PartRef
+	focusReplay bool
 }
 
 func New(controller Controller, actions Actions) (*View, error) {
@@ -143,12 +148,42 @@ func progress(position, duration time.Duration) string {
 	return clock(position) + " / " + clock(duration)
 }
 
+func (v *View) OpeningRecord() (catalog.PartRef, bool) { return v.opening, v.replay }
+
+func (v *View) RestoreRecord(ref catalog.PartRef, replay bool) bool {
+	if v.closed || ref == (catalog.PartRef{}) {
+		return false
+	}
+	v.restore, v.focusReplay = ref, replay
+	return true
+}
+
+func (v *View) open(c *gui.Context, record history.Record, replay bool) {
+	v.opening, v.replay = record.Ref, replay
+	action := v.actions.Continue
+	if replay {
+		action = v.actions.Replay
+	}
+	v.action(c, func() error { return action(record) })
+	v.opening, v.replay = catalog.PartRef{}, false
+}
+
 func (v *View) Render(c *gui.Context, width, height float32, closing bool) {
 	if v.closed {
 		return
 	}
 	s := v.controller.State()
 	rows := slices.Clone(s.Records)
+	epoch := v.epoch
+	restore := v.restore
+	restoreIndex := -1
+	if restore != (catalog.PartRef{}) {
+		restoreIndex = slices.IndexFunc(rows, func(row history.Record) bool { return row.Ref == restore })
+		first, last := v.list.Visible()
+		if restoreIndex >= 0 && (restoreIndex < first || restoreIndex > last) {
+			v.list.ScrollIntoView(restoreIndex)
+		}
+	}
 	mutable := !closing && (s.Phase == history.Ready || s.Phase == history.Failed && s.Dirty)
 	if !mutable && v.confirm != resetRecords || v.confirm == deleteRecord && !slices.ContainsFunc(rows, func(record history.Record) bool { return record.Ref == v.ref }) {
 		v.confirm = noConfirmation
@@ -209,11 +244,13 @@ func (v *View) Render(c *gui.Context, width, height float32, closing bool) {
 		if v.closed {
 			return
 		}
-		gui.List(c.Key("history-records"), v.list, len(rows)).Width(content).Grow(1).Rows(func(row gui.ListRow) {
-			if v.closed {
+		list := gui.List(c.Key("history-records"), v.list, len(rows)).Width(content).Grow(1).Label("本地历史列表")
+		list.Rows(func(row gui.ListRow) {
+			if v.closed || epoch != v.epoch {
 				return
 			}
 			rc, record := row.Context, rows[row.Index]
+			key := "-" + string(record.Ref.Video) + "-" + string(record.Ref.Part)
 			gui.Column(rc).Width(content).PaddingY(8).Gap(5).Children(func() {
 				gui.Text(rc, record.Title).Width(content).MaxLines(2).FontSize(13).TextColor(theme.Text)
 				gui.Text(rc, record.PartTitle).Width(content).SingleLine().FontSize(12).TextColor(theme.TextMuted)
@@ -222,15 +259,32 @@ func (v *View) Render(c *gui.Context, width, height float32, closing bool) {
 					text += " · 已看完"
 				}
 				gui.Text(rc, text).Width(content).FontSize(12).TextColor(theme.TextMuted)
+				restoreRow := record.Ref == v.restore && mutable
 				if !record.Completed {
-					if gui.Button(rc.Key(fmt.Sprintf("history-continue-%d", row.Index)), "继续播放").Width(content).Height(30).Disabled(!mutable).Clicked() {
-						v.action(c, func() error { return v.actions.Continue(record) })
+					resume := gui.Button(rc.Key("history-continue"+key), "继续播放").Width(content).Height(30).Disabled(!mutable)
+					if restoreRow && !v.focusReplay {
+						resume.Focus()
+						v.restore = catalog.PartRef{}
+					}
+					if resume.Clicked() {
+						v.open(c, record, false)
 					}
 				}
-				if gui.Button(rc.Key(fmt.Sprintf("history-replay-%d", row.Index)), "从头播放").Width(content).Height(30).Disabled(!mutable).Clicked() {
-					v.action(c, func() error { return v.actions.Replay(record) })
+				if v.closed || epoch != v.epoch {
+					return
 				}
-				remove := gui.Button(rc.Key(fmt.Sprintf("history-delete-%d", row.Index)), "删除记录…").Width(content).Height(30).Disabled(!mutable)
+				replay := gui.Button(rc.Key("history-replay"+key), "从头播放").Width(content).Height(30).Disabled(!mutable)
+				if restoreRow && (v.focusReplay || record.Completed) {
+					replay.Focus()
+					v.restore = catalog.PartRef{}
+				}
+				if replay.Clicked() {
+					v.open(c, record, true)
+				}
+				if v.closed || epoch != v.epoch {
+					return
+				}
+				remove := gui.Button(rc.Key("history-delete"+key), "删除记录…").Width(content).Height(30).Disabled(!mutable)
 				if remove.Clicked() {
 					v.confirm, v.ref = deleteRecord, record.Ref
 					c.Invalidate()
@@ -240,10 +294,18 @@ func (v *View) Render(c *gui.Context, width, height float32, closing bool) {
 				}
 			})
 		})
+		if restore != (catalog.PartRef{}) && (restoreIndex < 0 || !mutable) && !v.closed && epoch == v.epoch {
+			v.restore = catalog.PartRef{}
+			list.Focus()
+		}
 	})
 }
 
-func (v *View) Hide() { v.confirm, v.ref, v.actionError = noConfirmation, catalog.PartRef{}, "" }
+func (v *View) Hide() {
+	v.confirm, v.ref, v.actionError = noConfirmation, catalog.PartRef{}, ""
+	v.restore = catalog.PartRef{}
+	v.epoch++
+}
 func (v *View) Close() {
 	v.Hide()
 	v.closed = true

@@ -94,7 +94,7 @@ func TestClientTextUsesApplicationValueWithoutTracingText(t *testing.T) {
 }
 
 func TestClientNavigationWaitsForItsSelectedFrame(t *testing.T) {
-	for _, key := range []string{"client-catalog", "client-player", "client-history", "client-account"} {
+	for _, key := range []string{"client-catalog", "client-recommendations", "client-history", "client-account"} {
 		t.Run(key, func(t *testing.T) {
 			queued, rendered := false, false
 			postActionFrames := 0
@@ -166,17 +166,17 @@ func TestClientNavigationHonorsCallerCancellationAndDeadline(t *testing.T) {
 					}
 					return popupOK()
 				}
-				return popupTree(popupNode("client-player"))
+				return popupTree(popupNode("client-recommendations"))
 			})
 			want := context.DeadlineExceeded
 			if canceled {
 				want = context.Canceled
 			}
 			start := time.Now()
-			if err := c.clientAction(ctx, "client-player"); !errors.Is(err, want) {
+			if err := c.clientAction(ctx, "client-recommendations"); !errors.Is(err, want) {
 				t.Fatalf("lost caller context failure: %v", err)
 			}
-			if time.Since(start) > 500*time.Millisecond || trace.count("act", "client-player") != 1 {
+			if time.Since(start) > 500*time.Millisecond || trace.count("act", "client-recommendations") != 1 {
 				t.Fatal("navigation escaped its parent budget or replayed its action")
 			}
 		})
@@ -196,14 +196,14 @@ func TestClientNavigationStopsOnMalformedFrameOrRejectedAction(t *testing.T) {
 					return popupOK()
 				}
 				if !queued {
-					return popupTree(popupNode("client-player"))
+					return popupTree(popupNode("client-recommendations"))
 				}
-				n := popupNode("client-player", "selected")
+				n := popupNode("client-recommendations", "selected")
 				switch name {
 				case "missing-tab":
 					return popupTree(popupNode("quality-menu"))
 				case "duplicate-tab":
-					return popupTree(n, popupNode("client-player", "selected"))
+					return popupTree(n, popupNode("client-recommendations", "selected"))
 				case "invalid-states":
 					n["states"] = "private sentinel"
 				case "null-tree":
@@ -211,7 +211,7 @@ func TestClientNavigationStopsOnMalformedFrameOrRejectedAction(t *testing.T) {
 				}
 				return popupTree(n)
 			})
-			err := c.clientAction(context.Background(), "client-player")
+			err := c.clientAction(context.Background(), "client-recommendations")
 			if err == nil || strings.Contains(err.Error(), "private sentinel") {
 				t.Fatalf("navigation error was ignored or its private content leaked: %v", err)
 			}
@@ -219,7 +219,7 @@ func TestClientNavigationStopsOnMalformedFrameOrRejectedAction(t *testing.T) {
 			if name == "rejected-action" {
 				reads = 1
 			}
-			if trace.count("tree", "") != reads || trace.count("act", "client-player") != 1 {
+			if trace.count("tree", "") != reads || trace.count("act", "client-recommendations") != 1 {
 				t.Fatal("failed navigation was retried or continued")
 			}
 		})
@@ -239,18 +239,18 @@ func TestClientNavigationSharesItsTwoSecondBudget(t *testing.T) {
 			if readyFrames == 1 {
 				return popupTree(popupNode("prior-page"))
 			}
-			return popupTree(popupNode("client-player"))
+			return popupTree(popupNode("client-recommendations"))
 		}
 		selectedFrames++
 		if selectedFrames == 1 {
-			return popupTree(popupNode("client-player"))
+			return popupTree(popupNode("client-recommendations"))
 		}
-		return popupTree(popupNode("client-player", "selected"))
+		return popupTree(popupNode("client-recommendations", "selected"))
 	})
 	conn := &noticeDeadlineConn{Conn: c.conn}
 	c.conn = conn
 	start := time.Now()
-	if err := c.clientAction(context.Background(), "client-player"); err != nil {
+	if err := c.clientAction(context.Background(), "client-recommendations"); err != nil {
 		t.Fatal(err)
 	}
 	if len(conn.deadlines) != 5 {
@@ -267,11 +267,8 @@ func TestClientNavigationSharesItsTwoSecondBudget(t *testing.T) {
 	}
 }
 
-// The native shell uses buttons for its four tabs. In its automation tree the
-// active button carries checked; the button on the previous page can still be
-// checked in the first frame after the target action is acknowledged.
 func TestClientNavigationWaitsForCheckedTargetButton(t *testing.T) {
-	for _, key := range []string{"client-catalog", "client-player", "client-history", "client-account"} {
+	for _, key := range []string{"client-catalog", "client-recommendations", "client-history", "client-account"} {
 		t.Run(key, func(t *testing.T) {
 			frames := 0
 			c, trace := popupClient(t, func(r popupRequest) map[string]any {
