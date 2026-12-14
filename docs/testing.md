@@ -42,24 +42,28 @@ test results. `gh` is needed only for GitHub operations, not local Go checks.
 
 ## Local checks
 
-```sh
-go run ./cmd/dev check
-go run ./cmd/dev check --race
-```
-
-The runner validates every spec, checks formatting without changing files,
-runs `go mod tidy -diff`, `go vet ./...`, uncached tests (`-count=1`), and
-`go build ./...`. `--race` adds the race detector to the tests. It needs a
-supported platform and C toolchain; a missing requirement is not a passing
-race result. Do not remove an assigned gate to accommodate your environment.
-
-Use targeted tests while iterating, then run the full assigned check:
+Use focused tests while editing. For example:
 
 ```sh
 go test -count=1 ./cmd/dev ./internal/spec
 go test -count=1 -race -run '^TestRecordedCheckDisplayFailures$' ./cmd/dev
 go test -count=1 -race -run '^TestUnicodeWriteScopes$' ./internal/spec
 ```
+
+Before handoff, choose **one** repository check:
+
+- Code changes: `go run ./cmd/dev check --race`.
+- Non-code changes: `go run ./cmd/dev check` unless the assignment requires `--race`.
+
+The [runner](../internal/check/check.go) validates spec contracts, workflow
+integrity and Go formatting, then runs `go mod tidy -diff`, `go vet ./...`,
+uncached tests (`-count=1`) and `go build ./...`. `--race` adds the race
+detector to the same tests. It needs a supported platform and C toolchain;
+report a missing prerequisite rather than dropping an assigned check.
+
+Add the relevant [desktop and platform](#desktop-and-platform-checks) and
+[native macOS](#native-macos-client-checks) checks. Use [recorded checks](#recorded-checks)
+only for an assigned run. Orchestration and RSI are optional tools.
 
 Default tests must use controlled fixtures, not a live Bilibili account,
 cookies, authenticated media URLs, or external network access.
@@ -94,6 +98,71 @@ When the skill-creator tooling is available, also run its bundled
 `scripts/quick_validate.py <skill-directory>` on each changed skill. Record the
 tool path/version and any unavailable validation; this external authoring
 check is not a Python runtime requirement for the Go project.
+
+## Desktop and platform checks
+
+For desktop, UI or playback changes, run the tagged offline tests:
+
+```sh
+go test -count=1 -race -tags e2e ./...
+```
+
+For MyGo view changes, run the UI checker from the pinned module against
+the repository root. This uses the CLI's own dependencies, not the app's
+`go.mod`. Offline use requires both the module and CLI dependencies in cache.
+
+```sh
+mygo_dir=$(go list -m -f '{{.Dir}}' github.com/egoist/mygo) &&
+  test -n "$mygo_dir" &&
+  go -C "$mygo_dir" run -mod=readonly ./cmd/mygo vet "$PWD"
+```
+
+For platform, adapter or desktop changes, match the [CI targets](../.github/workflows/check.yml).
+Stop on the first failed command:
+
+```sh
+(
+  set -e
+  for target in darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+    export GOOS="${target%/*}" GOARCH="${target#*/}" CGO_ENABLED=0
+    go vet ./...
+    go build ./...
+    go vet -tags e2e ./...
+    go build -tags e2e ./...
+  done
+)
+```
+
+## Native macOS client checks
+
+For macOS UI, danmaku or native playback changes, use an unlocked Mac with
+the development libmpv installed. Build the fixture bundle and the
+[preview driver](../cmd/preview-smoke) from the same source:
+
+```sh
+fixture_dir=$(mktemp -d) &&
+  go run ./cmd/package-preview -e2e -output "$fixture_dir/my-bilibili-e2e.app" &&
+  go build -o "$fixture_dir/preview-smoke" ./cmd/preview-smoke &&
+  "$fixture_dir/preview-smoke" -h
+```
+
+Use the driver's help for the available `-stage` values. To check the choices
+without building a bundle or opening a window, run `go run ./cmd/preview-smoke -h`.
+
+- The default `full` covers core playback, fullscreen and cleanup, **not** all
+  scenarios. Select the dedicated stages for source loading, danmaku or
+  fullscreen diagnostics as needed.
+- Run `recommendations` for the guest feed. Add `client` for shared navigation,
+  Back or focus restoration. Both stages use synthetic data.
+
+Run the driver once per assigned stage. Pass `-app` the absolute path to
+`my-bilibili-e2e.app/Contents/MacOS/my-bilibili`, supply the assigned binary
+digests with `-app-sha256` and `-driver-sha256`, and use a fresh absolute
+`-output` directory with an existing parent for each run.
+
+Real service, account or playback verification uses the [normal developer app](../README.md#run-the-macos-developer-app)
+and a separately authorized plan. Keep session material and signed media URLs
+out of logs, screenshots and reports.
 
 ## Orchestrator offline checks
 
@@ -183,27 +252,6 @@ are offline; no live provider/model quality, account, media or packaging result
 is established. Windows cross-compilation proves source compatibility, while
 **Windows runtime remains not-tested**.
 
-## Native macOS client checks
-
-Use an unlocked Mac with the development libmpv installed. Build the fixture
-bundle and the [preview driver](../cmd/preview-smoke) from the same commit:
-
-```sh
-fixture_dir=$(mktemp -d)
-go run ./cmd/package-preview -e2e -output "$fixture_dir/my-bilibili-e2e.app"
-go build -o "$fixture_dir/preview-smoke" ./cmd/preview-smoke
-```
-
-Pass the driver an absolute `-app` path to the bundle’s `Contents/MacOS/my-bilibili`,
-the app and driver digests (`-app-sha256`, `-driver-sha256`), a fresh absolute
-`-output` directory, and the assigned `-stage` (`full`, `fullscreen`, `source`,
-`danmaku`, or `client`).
-
-The fixture bundle uses synthetic data. Real account or playback verification
-uses the [normal developer app](../README.md#run-the-macos-developer-app) and
-a separately authorized plan. Keep session material and signed media URLs out
-of evidence.
-
 ## Recorded checks
 
 The controller runs these from its checkout, substituting the selected spec
@@ -250,9 +298,9 @@ an actual Mac.
   hardcoded to `specs/0001-foundation`. Feature-specific evidence selection is
   not implemented. Record feature AC evidence separately; do not claim that
   the uploaded foundation record proves the feature's acceptance.
-- Record the run URL and the revision checked out by each job. For a PR, record
-  both its head and the tested merge commit. A push to `master` is a separate
-  run at the merged SHA. [STATUS](../STATUS.md) links the current results.
+- Record the run URL and the revision checked out by each job in the PR or
+  handoff. For a PR, record both its head and the tested merge commit. A push
+  to `master` is a separate run at the merged SHA.
 - Artifacts are run logs/records, not app binaries or installers. Retention is
   14 days; retain durable conclusions and required evidence before expiry.
 - Remote status, protected branches, and required reviews are not established

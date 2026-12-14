@@ -4,18 +4,22 @@
 
 ## Workflow and skills
 
-- Start with [STATUS](STATUS.md) for current product state and next actions. Do
-  not read `reports/` or `experiments/` unless the task specifically asks for
-  them.
-- Use `pstack` (configured in `.claude/settings.json`; setup in
-  [README](README.md#prerequisites)) for general planning, implementation,
-  debugging, refactoring, and review workflows.
-- `go run ./cmd/dev check` is the mandatory validation gate; CI uses
-  `cmd/dev run` to record execution evidence. `cmd/dev orchestrate`, `metrics`,
-  `reflect`, and `eval` are optional tools; ordinary `pstack` sessions do not
-  automatically emit `runlog` or R4 evidence.
-- Repo-specific skills live in `.agents/skills/` and are mirrored via symlinks
-  in `.claude/skills/` (validated by `go run ./cmd/dev check`).
+Start with [STATUS](STATUS.md). Read only the guidance relevant to the task.
+Do not read `reports/` or `experiments/` unless the task specifically asks.
+Use [pstack](README.md#prerequisites) for general development and review.
+Choose the workflow by risk, not by the number of files:
+
+- **Local fix or small edit:** Reproduce the issue, make the smallest repair,
+  and check the result. No new spec, run record, or orchestration by default.
+- **Feature:** Define acceptance criteria, plan the change, and review the
+  implementation and tests against those criteria.
+- **Architecture, accounts, native lifecycles, or policy:** Agree on boundaries
+  and failure cases first. Verify each step and get independent review.
+
+Honor all assigned specs, checks, and reviews. CI uses `cmd/dev run` to record
+results. The [optional tools](docs/architecture.md#delivery-control-plane)
+are not daily steps. Use orchestration only for independent work with disjoint
+write scopes.
 
 ## Task routing
 
@@ -26,25 +30,32 @@
   [`verify-my-bilibili`](.agents/skills/verify-my-bilibili/SKILL.md) and
   [testing](docs/testing.md).
 
-## Core boundaries
+## Coding conventions
 
-- Keep product code and maintained dev tools in Go as a single-module modular
-  monolith.
-- Keep UI framework types and Bilibili transport DTOs out of business domain
-  packages; keep transport decoding in `internal/adapters/...`.
-- Validate external input at its owning boundary (CLI, files, network,
-  subprocess, native callbacks). Return errors explicitly; do not use `panic`
-  for expected I/O or domain failures.
-- Preserve cancellation, state-transition, stale-result, and resource-ownership
-  checks in async UI and playback code.
-- Never commit secrets, live account cookies, signed media URLs, or private
-  media to specs, fixtures, logs, screenshots, or reports.
+- Prefer a direct, scoped fix. Split files by responsibility, not line count.
+  Add interfaces only for real dependencies or test boundaries.
+- Keep product code and maintained tools in one Go module. Use `cmd/` for
+  entry points and wiring. Put shared rules in the [package that owns the
+  behavior](docs/architecture.md#packages). Reuse rules, not coincidental syntax.
+- Keep UI types and transport DTOs out of business packages. Decode responses
+  in `internal/adapters/`. UI actions call use cases, not the network. Painting
+  must not advance a session or start network requests.
+- Validate external input at the boundary that accepts it. Return errors with
+  context for expected I/O and domain failures, not `panic` or empty results.
+- Name the owner of each worker and resource. Preserve cancellation, deadlines,
+  UI-thread access, state transitions, stale-result checks, and cleanup order.
+- For a bug fix, add a regression test that fails before the fix if existing
+  tests miss it. Test observable behavior, not the arrangement of the code.
 
 ## Verification and git hygiene
 
-- Run `go run ./cmd/dev check --race` for code changes. Do not claim a
-  playback, native macOS, Windows runtime, packaging, or CI check that was not
-  actually run.
-- Do not weaken existing checks or tests to make a change pass.
+- Run focused tests while editing. Before handoff run `go run ./cmd/dev check`;
+  for code changes use `go run ./cmd/dev check --race` **instead**. Never
+  weaken checks or claim a result you did not verify.
+- Use offline fixtures by default. Live guest and signed-in checks each need
+  separate approval. Keep secrets, cookies, signed media URLs, and private
+  media out of the repo, logs, screenshots, and reports.
+- [Protected changes](internal/rsi/tcb.go) require separate human policy and
+  merge approval. A passing check is neither.
 - Commit, push, open/merge PRs, or change remote settings only when the user
   asks. `pstack` autonomy does not override this rule.

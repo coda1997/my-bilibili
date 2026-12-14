@@ -61,13 +61,15 @@ Explicit native experiment commands are in
 [the experiment guide](experiments/playback/cmd/README.md); ordinary Go tests
 do not establish native media or platform support.
 
+For code changes, run the [local checks](docs/testing.md#local-checks) once
+with the race detector:
+
 ```sh
 export GOTOOLCHAIN=local GOWORK=off
-go run ./cmd/dev check
 go run ./cmd/dev check --race
 ```
 
-The second command needs a supported race-detector platform and C toolchain;
+The race detector needs a supported platform and C toolchain;
 this is a testing requirement, not a production cgo dependency.
 
 General agent workflows use the `pstack` plugin enabled in `.claude/settings.json`.
@@ -86,12 +88,15 @@ Local toolchain provenance is recorded in `.agent/environment.json`.
 
 ## Start or resume recorded work
 
+Use this workflow for an assigned recorded run, not for routine local fixes.
+Ordinary `pstack` sessions do not create run records automatically.
+
 ```sh
 go run ./cmd/dev run new --spec specs/<selected-spec>
 go run ./cmd/dev run list
 go run ./cmd/dev run status --id <run-id>
 go run ./cmd/dev run note --id <run-id> --phase implementation --message "Describe the checkpoint and next action"
-go run ./cmd/dev check --run <run-id>
+go run ./cmd/dev check --run <run-id> --race
 go run ./cmd/dev run finish --id <run-id> --outcome needs-human --message "Implementation checked; independent review still required"
 ```
 
