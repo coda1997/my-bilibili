@@ -2,7 +2,6 @@ package catalog
 
 import (
 	"context"
-	"errors"
 	"math"
 	"time"
 )
@@ -206,24 +205,6 @@ func (b *Browser) work() {
 	}
 }
 
-func sourceError(err error) Code {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return Timeout
-	}
-	if errors.Is(err, context.Canceled) {
-		return Canceled
-	}
-	var code Code
-	if errors.As(err, &code) {
-		switch code {
-		case Invalid, Unsupported, Canceled, Timeout, Network, InvalidResponse, Unavailable, Restricted,
-			LoginRequired, SessionExpired, VerificationRequired, RateLimited, ServiceUnavailable, QualityUnavailable, Closed:
-			return code
-		}
-	}
-	return Unavailable
-}
-
 func validPage(page Page, request searchRequest) bool {
 	if page.Number != request.page || page.TotalPages < 0 || page.TotalPages > math.MaxInt32 || page.TotalResults < 0 || page.TotalResults > math.MaxInt32 {
 		return false
@@ -238,7 +219,7 @@ func validPage(page Page, request searchRequest) bool {
 }
 
 func (b *Browser) failed(request searchRequest, err error) {
-	b.state.Phase, b.state.LoadingMore, b.state.Error = SearchFailed, false, sourceError(err)
+	b.state.Phase, b.state.LoadingMore, b.state.Error = SearchFailed, false, FailureCode(err)
 	b.retry = &request
 	b.retire()
 }

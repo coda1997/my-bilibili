@@ -306,6 +306,27 @@ func TestClientConstructionAndCloseBeforeStartArePure(t *testing.T) {
 	}
 }
 
+func TestClientOpenEntryReturnsOnlySafeSourceErrors(test *testing.T) {
+	harness := newCoreHarness(test, false)
+	startCore(test, harness)
+	entry := catalog.Entry{Kind: catalog.BVEntry, ID: "BV0000000001"}
+	for _, sample := range []struct {
+		err  error
+		want catalog.Code
+	}{
+		{errors.New("private source message"), catalog.Unavailable},
+		{errors.Join(errors.New("private source message"), catalog.Restricted), catalog.Restricted},
+		{errors.Join(catalog.SessionExpired, context.Canceled), catalog.Canceled},
+	} {
+		harness.core.config.newSource = func(*transport.Scope, *catalogapi.Client, catalog.Entry) (app.Source, error) {
+			return nil, sample.err
+		}
+		if got := harness.core.OpenEntry(entry); got != sample.want {
+			test.Errorf("OpenEntry returned %v, want %v", got, sample.want)
+		}
+	}
+}
+
 func TestClientLatestNavigationWaitsForActualOldSourceAndKeepsSearchUsable(t *testing.T) {
 	h := newCoreHarness(t, false)
 	gate := make(chan struct{})

@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -47,6 +48,24 @@ const (
 )
 
 func (c Code) Error() string { return string(c) }
+
+func FailureCode(err error) Code {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return Timeout
+	}
+	if errors.Is(err, context.Canceled) {
+		return Canceled
+	}
+	var code Code
+	if errors.As(err, &code) {
+		switch code {
+		case Invalid, Unsupported, Canceled, Timeout, Network, InvalidResponse, Unavailable, Restricted,
+			LoginRequired, SessionExpired, VerificationRequired, RateLimited, ServiceUnavailable, QualityUnavailable, Closed:
+			return code
+		}
+	}
+	return Unavailable
+}
 
 type Summary struct {
 	ID                      VideoID

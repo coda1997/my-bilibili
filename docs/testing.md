@@ -99,6 +99,20 @@ When the skill-creator tooling is available, also run its bundled
 tool path/version and any unavailable validation; this external authoring
 check is not a Python runtime requirement for the Go project.
 
+### Optional Staticcheck trial
+
+Use a standalone `staticcheck` binary (trial version `2026.2.2`). Run each
+command separately to check `cmd` and `internal`, including their tests:
+
+```sh
+staticcheck -checks='SA*' ./cmd/... ./internal/...
+staticcheck -checks='SA*' -tags=e2e ./cmd/... ./internal/...
+```
+
+Findings return a nonzero status. Compare the results before and after the
+change; preserve tests that deliberately pass nil contexts or repeat cleanup.
+Staticcheck is not part of `dev check` or CI.
+
 ## Desktop and platform checks
 
 For desktop, UI or playback changes, run the tagged offline tests:

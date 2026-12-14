@@ -380,7 +380,7 @@ func (a *clientApplication) coverDemand() {
 		ids = accepted
 	}
 	if err := a.core.SetCoverDemand(ids); err != nil {
-		a.core.navigationError = contentCode(err)
+		a.core.navigationError = catalog.FailureCode(err)
 	}
 }
 

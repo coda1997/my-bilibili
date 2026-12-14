@@ -3,7 +3,6 @@ package danmaku
 import (
 	"cmp"
 	"context"
-	"errors"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -104,7 +103,7 @@ func (l *Loader) live() error {
 	}
 	if err := loadContextError(l.ctx); err != nil {
 		l.Close()
-		return loadCode(err)
+		return catalog.FailureCode(err)
 	}
 	return nil
 }
@@ -143,25 +142,6 @@ func loadContextError(ctx context.Context) error {
 		return context.DeadlineExceeded
 	}
 	return nil
-}
-
-func loadCode(err error) catalog.Code {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return catalog.Timeout
-	}
-	if errors.Is(err, context.Canceled) {
-		return catalog.Canceled
-	}
-	var code catalog.Code
-	if errors.As(err, &code) {
-		switch code {
-		case catalog.Invalid, catalog.Unsupported, catalog.Canceled, catalog.Timeout, catalog.Network, catalog.InvalidResponse,
-			catalog.Unavailable, catalog.Restricted, catalog.LoginRequired, catalog.SessionExpired, catalog.VerificationRequired,
-			catalog.RateLimited, catalog.ServiceUnavailable, catalog.QualityUnavailable, catalog.Closed:
-			return code
-		}
-	}
-	return catalog.Unavailable
 }
 
 func (l *Loader) slot(index int) *segmentSlot {
@@ -253,7 +233,7 @@ func (l *Loader) schedule() {
 }
 
 func (l *Loader) fail(request loadRequest, err error) {
-	code := loadCode(err)
+	code := catalog.FailureCode(err)
 	if request.index == 0 {
 		l.metadataError = code
 	} else if slot := l.slot(request.index); slot != nil {

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"time"
 
@@ -177,7 +176,7 @@ func (c *clientCore) Start(parent context.Context) error {
 func (c *clientCore) bindScope() {
 	bound, err := c.config.service.Bind()
 	if err != nil {
-		c.navigationError = contentCode(err)
+		c.navigationError = catalog.FailureCode(err)
 		return
 	}
 	g := &clientScope{scope: bound}
@@ -207,7 +206,7 @@ func (c *clientCore) bindScope() {
 		}
 	}
 	if err != nil {
-		c.navigationError = contentCode(err)
+		c.navigationError = catalog.FailureCode(err)
 		c.retireScope()
 	}
 }
@@ -227,7 +226,7 @@ func (c *clientCore) Open(entry catalog.Entry, options app.Options) error {
 	deadline := time.Now().Add(10 * time.Second)
 	source, err := c.config.newSource(g.scope, g.catalog, entry)
 	if err != nil {
-		return contentCode(err)
+		return catalog.FailureCode(err)
 	}
 	v := &clientVideo{deadline: deadline, overlay: danmakuview.New()}
 	v.ctx, v.cancel = context.WithCancel(g.scope.Context())
@@ -241,7 +240,7 @@ func (c *clientCore) Open(entry catalog.Entry, options app.Options) error {
 	if err != nil {
 		v.cancel()
 		v.overlay.Close()
-		return contentCode(err)
+		return catalog.FailureCode(err)
 	}
 	settings := c.settings
 	if g.video != nil && !g.video.retiring {
@@ -450,7 +449,8 @@ func (c *clientCore) Tick() {
 			c.navigationError, c.openError = catalog.Timeout, catalog.Timeout
 		} else if err := v.session.Start(v.ctx); err != nil {
 			c.retireVideo(v)
-			c.navigationError, c.openError = contentCode(err), contentCode(err)
+			code := catalog.FailureCode(err)
+			c.navigationError, c.openError = code, code
 		} else {
 			g.video = v
 		}
@@ -464,7 +464,7 @@ func (c *clientCore) Tick() {
 			if presenter != nil {
 				presenter.Close()
 			}
-			c.navigationError = contentCode(err)
+			c.navigationError = catalog.FailureCode(err)
 			return
 		}
 		g.covers = presenter
@@ -473,7 +473,7 @@ func (c *clientCore) Tick() {
 		}
 	}
 	if err := g.covers.SetVisible(c.coverDemand); err != nil {
-		c.navigationError = contentCode(err)
+		c.navigationError = catalog.FailureCode(err)
 	}
 	g.covers.Tick()
 	if g.video != nil {
@@ -518,7 +518,7 @@ func (c *clientCore) bindSegments(v *clientVideo) {
 			err = v.loader.Start(v.ctx)
 		}
 		if err != nil {
-			v.loaderError = contentCode(err)
+			v.loaderError = catalog.FailureCode(err)
 			return
 		}
 	}
@@ -535,7 +535,7 @@ func (c *clientCore) bindSegments(v *clientVideo) {
 	for _, part := range s.Video.Parts {
 		if part.ID == s.PlaybackPart {
 			if err := v.loader.Bind(ref, part.Duration, s.Playback.Generation); err != nil {
-				v.loaderError = contentCode(err)
+				v.loaderError = catalog.FailureCode(err)
 				return
 			}
 			break
@@ -679,23 +679,6 @@ func (c *clientCore) KeepAccountAndClose() {
 	if c.closing && s.Phase == account.DeleteFailed && !s.Busy {
 		c.account.RequestClose(true)
 	}
-}
-
-func contentCode(err error) catalog.Code {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return catalog.Timeout
-	}
-	if errors.Is(err, context.Canceled) {
-		return catalog.Canceled
-	}
-	var code catalog.Code
-	if errors.As(err, &code) {
-		switch code {
-		case catalog.Invalid, catalog.Unsupported, catalog.Canceled, catalog.Timeout, catalog.Network, catalog.InvalidResponse, catalog.Unavailable, catalog.Restricted, catalog.LoginRequired, catalog.SessionExpired, catalog.VerificationRequired, catalog.RateLimited, catalog.ServiceUnavailable, catalog.QualityUnavailable, catalog.Closed:
-			return code
-		}
-	}
-	return catalog.Unavailable
 }
 
 // Include initial navigation queue wait without turning a request deadline into
