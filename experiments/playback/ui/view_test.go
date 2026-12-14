@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"math"
 	"reflect"
 	"testing"
 	"time"
@@ -70,7 +71,7 @@ func TestHeadlessChineseCommandsAndStates(t *testing.T) {
 	}
 	e.state = playback.Failed
 	now = now.Add(time.Second)
-	tt.Frame()
+	tt.Advance(playback.PollInterval)
 	if v.Controller.Snapshot().Error != playback.Media || !e.closed {
 		t.Fatal("error not presented/cleaned")
 	}
@@ -106,7 +107,7 @@ func TestHeadlessCancelAndQuit(t *testing.T) {
 
 func access(t *testing.T, tt *gui.Tester, label string, disabled bool) gui.AccessInfo {
 	t.Helper()
-	a, ok := tt.Access(label)
+	a, ok := tt.AccessNamed(label)
 	if !ok || a.Disabled != disabled {
 		t.Fatalf("%q accessible=%t disabled=%t want=%t", label, ok, a.Disabled, disabled)
 	}
@@ -150,6 +151,10 @@ func TestSampledTransportInteractionsAndNoFeedback(t *testing.T) {
 	if len(e.commands) != 1 || e.commands[0] != (playback.Command{Kind: playback.Seek, Position: 4 * time.Second}) {
 		t.Fatalf("midpoint click did not seek4s: %+v", e.commands)
 	}
+	tt.Key(0, gui.KeyPageUp)
+	if len(e.commands) != 2 || e.commands[1] != (playback.Command{Kind: playback.Seek, Position: 1750 * time.Millisecond}) {
+		t.Fatalf("seek page increment did not snap one tenth of the duration from the sample: %+v", e.commands)
+	}
 	tt.Key(0, gui.KeyEnd)
 	if len(e.commands) == 0 || e.commands[len(e.commands)-1] != (playback.Command{Kind: playback.Seek, Position: 8 * time.Second}) {
 		t.Fatalf("seek did not clamp at duration: %+v", e.commands)
@@ -174,10 +179,87 @@ func TestSampledTransportInteractionsAndNoFeedback(t *testing.T) {
 	count := len(e.commands)
 	sample.Position, sample.Volume, sample.Rate = 2500*time.Millisecond, .75, .5
 	now = now.Add(time.Second)
-	tt.Frame()
+	tt.Advance(playback.PollInterval)
 	tt.Frame()
 	if len(e.commands) != count || access(t, tt, "Seek position (seconds)", false).Now != 2.5 || access(t, tt, "Playback volume", false).Now != .75 {
 		t.Fatal("sample update did not update controls or replayed a command")
+	}
+}
+
+func TestRetainedSurfaceAndDiagnosticsFollowPollAndReplacement(t *testing.T) {
+	now := time.Unix(1, 0)
+	controller := playback.New(openFunc(func(context.Context, playback.Input) (playback.Engine, error) {
+		return &testEngine{state: playback.Paused}, nil
+	}), func() time.Time { return now })
+	view := &View{Controller: controller}
+	defer view.Close()
+	var mounted []playback.Engine
+	var unmounted, resources int
+	view.Surface = func(_ *gui.Context, engine playback.Engine) {
+		mounted = append(mounted, engine)
+		gui.OnCleanup(func() { unmounted++ })
+	}
+	tester := gui.NewTester(func() {
+		view.Render()
+		view.Diagnostic("resources", func() any { return resources })
+	}, 760, 840)
+	defer tester.Close()
+	input := playback.Input{FilePath: "synthetic.mp4"}
+	view.open(input)
+	tester.Frame()
+	first := controller.Engine()
+	resources++
+	now = now.Add(playback.PollInterval)
+	tester.Advance(playback.PollInterval)
+	if !tester.HasExactText("resources 1") || !tester.HasText(`"owned":true`) || !tester.HasText(`"window_hidden":false`) {
+		t.Fatal("unchanged paused sample stranded diagnostic updates")
+	}
+	tester.SetWindowHidden(true)
+	if !tester.HasText(`"window_hidden":true`) {
+		t.Fatal("hidden state not observable")
+	}
+	tester.SetWindowHidden(false)
+	if len(mounted) != 1 || mounted[0] != first || unmounted != 0 {
+		t.Fatal("poll or visibility change remounted the surface")
+	}
+	view.open(input)
+	tester.Frame()
+	if len(mounted) != 2 || mounted[1] != controller.Engine() || mounted[1] == first || unmounted != 1 {
+		t.Fatal("replacement did not release and replace its surface")
+	}
+	view.Close()
+	tester.Frame()
+	resources++
+	tester.Advance(playback.PollInterval * 2)
+	if unmounted != 2 || !tester.HasText(`"owned":false`) || !tester.HasExactText("resources 1") {
+		t.Fatal("closed view retained a surface or poll timer")
+	}
+	if len(tester.Untracked()) != 0 || len(tester.OwnedWrites()) != 0 {
+		t.Fatalf("invalid reactive access: reads=%v writes=%v", tester.Untracked(), tester.OwnedWrites())
+	}
+}
+
+func TestVolumeKeyboardPlanFollowsSampledValues(t *testing.T) {
+	now := time.Unix(1, 0)
+	sample := playback.Snapshot{State: playback.Paused, Volume: 1, Rate: 1}
+	engine := &testEngine{sample: &sample}
+	view := &View{Controller: playback.New(testOpener{engine}, func() time.Time { return now })}
+	view.open(playback.Input{FilePath: "synthetic.mp4"})
+	defer view.Close()
+	tester := gui.NewTester(view.Render, 760, 840)
+	defer tester.Close()
+	if err := tester.Focus("Playback volume"); err != nil {
+		t.Fatal(err)
+	}
+	for index, key := range []gui.Key{gui.KeyHome, gui.KeyPageUp, gui.KeyPageUp, gui.KeyPageUp, gui.KeyPageUp, gui.KeyPageUp, gui.KeyLeft} {
+		tester.Key(0, key)
+		want := []float64{0, .1, .2, .3, .4, .5, .49}[index]
+		if len(engine.commands) != index+1 || engine.commands[index].Kind != playback.Volume || math.Abs(engine.commands[index].Value-want) > 1e-9 {
+			t.Fatalf("volume key %d: want %v, commands=%+v", index, want, engine.commands)
+		}
+		sample.Volume = engine.commands[index].Value
+		now = now.Add(playback.PollInterval)
+		tester.Advance(playback.PollInterval)
 	}
 }
 
@@ -232,19 +314,18 @@ func TestHeldSlidersDoNotReplayOnNativeSampleChanges(t *testing.T) {
 			if !ok {
 				t.Fatal("slider missing")
 			}
-			x, y := r.X+r.W/2, r.Y+r.H/2
-			tt.Press(x, y)
+			tt.Press(r.Center(), 0)
 			if len(e.commands) != 1 {
 				t.Fatalf("held gesture emitted %d commands", len(e.commands))
 			}
 			sample.Position, sample.Volume = 2*time.Second, .8
 			now = now.Add(time.Second)
-			tt.Frame()
+			tt.Advance(playback.PollInterval)
 			tt.Frame()
 			if len(e.commands) != 1 || v.Controller.Snapshot().Position != sample.Position {
 				t.Fatal("held sample update replayed a command or hid native state")
 			}
-			tt.Release(x, y)
+			tt.Release(r.Center())
 			tt.Frame()
 			want := 2.0
 			if label == "Playback volume" {
@@ -276,15 +357,15 @@ func TestCapturedSlidersOutsideBoundsDoNotReplay(t *testing.T) {
 				if !ok {
 					t.Fatal("slider missing")
 				}
-				x, y, outside := r.X+r.W/2, r.Y+r.H/2, r.Y+r.H+25
-				tt.Press(x, y)
-				tt.Move(x, outside)
+				inside, outside := r.Center(), gui.Point{X: r.Center().X, Y: r.Y + r.H + 25}
+				tt.Press(inside, 0)
+				tt.MoveTo(outside)
 				if len(e.commands) != 1 {
 					t.Fatalf("vertical departure replayed commands: %d", len(e.commands))
 				}
 				sample.Position, sample.Volume = 2*time.Second, .8
 				now = now.Add(time.Second)
-				tt.Frame()
+				tt.Advance(playback.PollInterval)
 				tt.Frame()
 				held := 4.0
 				if label == "Playback volume" {
@@ -293,16 +374,17 @@ func TestCapturedSlidersOutsideBoundsDoNotReplay(t *testing.T) {
 				if a := access(t, tt, label, false); a.Now != held || len(e.commands) != 1 || v.Controller.Snapshot().Position != sample.Position {
 					t.Fatalf("outside held sample replayed or hid native state: %+v commands=%d", a, len(e.commands))
 				}
-				tt.Move(x, y)
+				tt.MoveTo(inside)
 				tt.Frame()
 				if len(e.commands) != 1 {
 					t.Fatal("re-entry replayed stationary gesture")
 				}
 				if releaseOutside {
-					tt.Move(x, outside)
-					y = outside
+					tt.MoveTo(outside)
+					tt.Release(outside)
+				} else {
+					tt.Release(inside)
 				}
-				tt.Release(x, y)
 				tt.Frame()
 				want := 2.0
 				if label == "Playback volume" {
@@ -330,16 +412,16 @@ func TestCapturedSlidersDisableAndReplacement(t *testing.T) {
 			if !ok {
 				t.Fatal("slider missing")
 			}
-			x, y := r.X+r.W/2, r.Y+r.H+25
-			tt.Press(x, r.Y+r.H/2)
-			tt.Move(x, y)
+			outside := gui.Point{X: r.Center().X, Y: r.Y + r.H + 25}
+			tt.Press(r.Center(), 0)
+			tt.MoveTo(outside)
 			count := len(e.commands)
 			generation := v.Controller.Snapshot().Generation
 			v.Close()
 			tt.Frame()
 			tt.Frame()
 			access(t, tt, label, true)
-			tt.Release(x, y)
+			tt.Release(outside)
 			if len(e.commands) != count || v.seekUI.pressed || v.volumeUI.pressed {
 				t.Fatal("disabled captured slider retained interaction or emitted command")
 			}
@@ -358,14 +440,77 @@ func TestCapturedSlidersDisableAndReplacement(t *testing.T) {
 	}
 }
 
+func TestDurationCorrectionRetiresCapturedSeek(t *testing.T) {
+	const label = "Seek position (seconds)"
+	now := time.Unix(1, 0)
+	sample := playback.Snapshot{State: playback.Playing, Duration: 8 * time.Second, Position: time.Second, Volume: 1, Rate: 1}
+	engine := &testEngine{sample: &sample}
+	view := &View{Controller: playback.New(testOpener{engine}, func() time.Time { return now })}
+	view.open(playback.Input{FilePath: "synthetic.mp4"})
+	defer view.Close()
+	tester := gui.NewTester(view.Render, 760, 840)
+	defer tester.Close()
+	generation := view.Controller.Snapshot().Generation
+	bounds := access(t, tester, label, false).Bounds
+	point := bounds.Center()
+	tester.Press(point, 0)
+	if len(engine.commands) != 1 || engine.commands[0] != (playback.Command{Kind: playback.Seek, Position: 4 * time.Second}) {
+		t.Fatalf("expected a midpoint seek, got %+v", engine.commands)
+	}
+	sample.Duration, sample.Position = 6*time.Second, 2*time.Second
+	now = now.Add(playback.PollInterval)
+	tester.Advance(playback.PollInterval)
+	point.X += bounds.W / 4
+	tester.MoveTo(point)
+	tester.Release(point)
+	if slider := access(t, tester, label, false); slider.Max != 6 || slider.Now != 2 || len(engine.commands) != 1 {
+		t.Fatalf("duration correction kept the old gesture: max=%v position=%v commands=%+v", slider.Max, slider.Now, engine.commands)
+	}
+	sample.Position = 3 * time.Second
+	now = now.Add(playback.PollInterval)
+	tester.Advance(playback.PollInterval)
+	if slider := access(t, tester, label, false); slider.Now != 3 || len(engine.commands) != 1 || view.Controller.Snapshot().Generation != generation {
+		t.Fatalf("seek stopped following samples: position=%v commands=%+v", slider.Now, engine.commands)
+	}
+}
+
+func TestCapturedSlidersDoNotControlAReplacement(t *testing.T) {
+	for _, label := range []string{"Seek position (seconds)", "Playback volume"} {
+		t.Run(label, func(t *testing.T) {
+			controller := playback.New(openFunc(func(context.Context, playback.Input) (playback.Engine, error) {
+				return &testEngine{state: playback.Paused}, nil
+			}), nil)
+			view := &View{Controller: controller}
+			view.open(playback.Input{FilePath: "synthetic.mp4"})
+			defer view.Close()
+			tester := gui.NewTester(view.Render, 760, 840)
+			defer tester.Close()
+			bounds := access(t, tester, label, false).Bounds
+			tester.Press(bounds.Center(), 0)
+			if len(controller.Engine().(*testEngine).commands) != 1 {
+				t.Fatal("slider was not held")
+			}
+			view.open(playback.Input{FilePath: "replacement.mp4"})
+			tester.Frame()
+			point := bounds.Center()
+			point.X += bounds.W / 4
+			tester.MoveTo(point)
+			tester.Release(point)
+			if got := controller.Engine().(*testEngine).commands; len(got) != 0 {
+				t.Fatalf("stale gesture sent commands to the replacement: %+v", got)
+			}
+		})
+	}
+}
+
 func TestSliderSampleResetsOnNewGeneration(t *testing.T) {
-	s := sliderState{value: 4, generation: 1, pressed: true}
+	s := sliderState{value: gui.NewSignal(4.0), generation: 1, pressed: true}
 	s.sample(1, 2)
-	if s.value != 4 {
+	if s.value.Peek() != 4 {
 		t.Fatal("held sample overwrote interaction")
 	}
 	s.sample(2, 3)
-	if s.value != 3 || s.generation != 2 {
+	if s.value.Peek() != 3 || s.generation != 2 || s.pressed {
 		t.Fatal("new generation retained prior slider value")
 	}
 }
@@ -451,7 +596,7 @@ func TestRetryLifecycleFailureRecoveryCloseAndEnded(t *testing.T) {
 	}
 	engines[len(engines)-1].state = playback.Ended
 	now = now.Add(time.Second)
-	tt.Frame()
+	tt.Advance(playback.PollInterval)
 	if v.Controller.Snapshot().State != playback.Ended {
 		t.Fatal("ended state not observed before retry")
 	}

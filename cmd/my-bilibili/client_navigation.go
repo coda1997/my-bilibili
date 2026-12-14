@@ -85,7 +85,12 @@ func (a *clientApplication) wireShell() {
 	a.shell.Suspend = func(id desktop.NavigationID, pane desktop.TemporaryPane) {
 		a.suspend(id, pane, time.Now())
 	}
-	a.shell.RecommendationRouteChanged = a.core.recommendationRoute
+	a.shell.RecommendationRouteChanged = func(visible bool) {
+		a.core.recommendationRoute(visible)
+		if visible && a.core.config.newFeed != nil {
+			a.publishFeed()
+		}
+	}
 	a.core.onOpen = func(id desktop.NavigationID) {
 		a.suspension = nil
 		a.shell.SetScope(id.ScopeRevision)

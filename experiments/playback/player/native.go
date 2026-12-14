@@ -6,6 +6,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/video"
 	"my-bilibili/internal/playback"
@@ -169,13 +170,13 @@ func (e *engine) Close() error {
 	return nil
 }
 
-func Draw(c *gui.Context, plain playback.Engine) {
+func Draw(_ *gui.Context, plain playback.Engine) {
 	e, ok := plain.(*engine)
-	if !ok || e.closed {
+	if !ok || e == nil || e.closed {
 		return
 	}
 	p, ok := e.p.(*gui.VideoPlayer)
 	if ok {
-		gui.Video(c.Key("video"), p).Width(640).Height(360).Fit(gui.Contain).Label("Synthetic fixture video")
+		gui.Video(p).Fit(gui.Contain).Key("video").Style(style.Size(640, 360)).Label("Synthetic fixture video")
 	}
 }

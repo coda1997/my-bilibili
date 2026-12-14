@@ -32,6 +32,72 @@ func (coverTestBrowser) Search(string) error { return nil }
 func (coverTestBrowser) NextPage() error     { return nil }
 func (coverTestBrowser) Retry() error        { return nil }
 
+func TestMountedCoverFollowsPresenterReplacement(t *testing.T) {
+	harness := newCoreHarness(t, false)
+	source := heldFeedCover{entered: make(chan context.Context, 2), release: make(chan struct{})}
+	close(source.release)
+	harness.core.config.newCoverSource = func(*transport.Scope, catalog.CoverSource) catalog.CoverSource { return source }
+	startCore(t, harness)
+	group := harness.core.group
+	view := scopeCoverView{group}
+	ui := gui.NewTester(func() { view.Render(gui.Current(), "cover", 80, 45) }, 80, 45)
+	defer ui.Close()
+	load := func() {
+		t.Helper()
+		if err := harness.core.SetCoverDemand([]string{"cover"}); err != nil {
+			t.Fatal(err)
+		}
+		waitCore(t, harness.core, func() bool { return group.covers != nil && group.covers.State().Cached == 1 })
+		ui.Frame()
+		if !ui.HasText("视频封面") || ui.HasText("暂无封面") {
+			t.Fatal("mounted cover did not receive the active presenter's bitmap")
+		}
+	}
+	load()
+	first := group.covers
+	harness.core.retireCovers()
+	ui.Frame()
+	if ui.HasText("视频封面") {
+		t.Fatal("retired presenter still showing its bitmap")
+	}
+	if placeholder, ok := ui.AccessNamed("暂无封面"); !ok || placeholder.Bounds.W != 80 || placeholder.Bounds.H != 45 {
+		t.Fatal("replacing the presenter collapsed the cover slot", placeholder.Bounds)
+	}
+	load()
+	if group.covers == first || !channelDone(first.Done()) || len(source.entered) != 2 {
+		t.Fatal("replacement did not wait for the original cover worker and load fresh pixels")
+	}
+}
+
+func TestClientTickSkipsCoversAfterLeavingCatalog(t *testing.T) {
+	harness := newCoreHarness(t, false)
+	source := heldFeedCover{entered: make(chan context.Context, 1), release: make(chan struct{})}
+	defer close(source.release)
+	harness.core.config.newCoverSource = func(*transport.Scope, catalog.CoverSource) catalog.CoverSource { return source }
+	startCore(t, harness)
+	group := harness.core.group
+	group.view.Close()
+	var err error
+	group.view, err = catalogview.New(coverTestBrowser{}, harness.core.OpenEntry, scopeCoverView{group})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := shellForCore(harness)
+	ui := gui.NewTester(client.render, 800, 600)
+	defer ui.Close()
+	ui.Frame()
+	client.coverDemand()
+	if !slices.Equal(harness.core.coverDemand, []string{"synthetic-search-cover"}) {
+		t.Fatal("missing visible search cover", harness.core.coverDemand)
+	}
+	client.shell.ShowHistory()
+	ui.Frame()
+	client.tick()
+	if state := group.covers.State(); state.Active != 0 || state.Pending != 0 || len(harness.core.coverDemand) != 0 {
+		t.Fatal("tick handed a hidden search cover to the worker", state)
+	}
+}
+
 func TestClientCoversFollowActuallyMountedPanesAcrossLayoutChanges(t *testing.T) {
 	h := newCoreHarness(t, true)
 	original := h.core.config.newSource
@@ -59,7 +125,7 @@ func TestClientCoversFollowActuallyMountedPanesAcrossLayoutChanges(t *testing.T)
 	full := false
 	g.video.player.Fullscreen = func() bool { return full }
 	g.video.player.SetFullscreen = func(value bool) { full = value }
-	ui := gui.NewTester(a.render, 1120, 760)
+	ui := gui.NewTester(a.testView, 1120, 760)
 	ui.Frame()
 	if !slices.Equal(h.core.coverDemand, []string{"synthetic-detail-cover"}) {
 		t.Fatal("wide player demanded covers outside the primary content", h.core.coverDemand)
@@ -71,7 +137,7 @@ func TestClientCoversFollowActuallyMountedPanesAcrossLayoutChanges(t *testing.T)
 	}
 	full = false
 	ui.Frame()
-	ui.SetSize(800, 600)
+	ui.Resize(800, 600)
 	ui.Frame()
 	if !slices.Equal(h.core.coverDemand, []string{"synthetic-detail-cover"}) {
 		t.Fatal("compact player retained stale sidebar demand", h.core.coverDemand)

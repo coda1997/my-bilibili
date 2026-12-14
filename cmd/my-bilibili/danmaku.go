@@ -6,8 +6,6 @@ import (
 	"my-bilibili/internal/playback"
 )
 
-// Bind before desktop.Render pumps Tick. If Tick accepts a new native attempt,
-// the renderer's generation guard hides the old window until the next rebuild.
 func (a *application) bindDanmaku(state app.State) {
 	if a.danmaku == nil {
 		return

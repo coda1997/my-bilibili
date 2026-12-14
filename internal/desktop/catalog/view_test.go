@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/catalog"
 )
@@ -46,11 +47,15 @@ func (f *fakeController) NextPage() error {
 }
 func (f *fakeController) Retry() error { f.calls = append(f.calls, "retry"); return f.err }
 
-type fakeCovers struct{ drawn map[string]bool }
+type fakeCovers struct {
+	drawn  map[string]bool
+	builds int
+}
 
 func (f *fakeCovers) Render(c *gui.Context, id string, w, h float32) {
 	f.drawn[id] = true
-	gui.Box(c).Size(w, h).Background(c.Theme().Surface)
+	f.builds++
+	gui.Box().Style(style.Width(w), style.Height(h), style.Background(style.Palette.Surface))
 }
 
 type harness struct {
@@ -58,6 +63,7 @@ type harness struct {
 	controller    *fakeController
 	covers        *fakeCovers
 	ui            *gui.Tester
+	visible       *gui.Signal[bool]
 	opened        []catalog.Entry
 	width, height float32
 }
@@ -70,11 +76,19 @@ func newHarness(t *testing.T, state catalog.SearchState) *harness {
 		t.Fatal(err)
 	}
 	h.view = v
-	h.ui = gui.NewTester(func(c *gui.Context) {
-		h.view.Render(c, h.width, h.height)
-		h.view.VisibleCoverIDs()
+	h.visible = gui.NewSignal(true)
+	h.ui = gui.NewTester(func() {
+		gui.Show(h.visible, func() {
+			h.view.Render(gui.Current(), h.width, h.height)
+			h.view.VisibleCoverIDs()
+		})
 	}, 800, 600)
+	t.Cleanup(h.ui.Close)
 	return h
+}
+func (h *harness) refresh() {
+	h.view.Refresh()
+	h.ui.Frame()
 }
 func click(t *testing.T, h *harness, label string) {
 	t.Helper()
@@ -139,7 +153,7 @@ func TestSearchLoadingEmptyAppendRetryAndPageBounds(t *testing.T) {
 	}
 	h.controller.state.LoadingMore = false
 	h.controller.state.Error = catalog.Network
-	h.ui.Frame()
+	h.refresh()
 	if !h.ui.HasText("原创测试视频 1") {
 		t.Fatal("failed append removed rows")
 	}
@@ -149,7 +163,7 @@ func TestSearchLoadingEmptyAppendRetryAndPageBounds(t *testing.T) {
 	}
 	h.controller.calls = nil
 	h.controller.state.Error = catalog.None
-	h.ui.Frame()
+	h.refresh()
 	click(t, h, "加载下一页")
 	if !slices.Equal(h.controller.calls, []string{"next"}) {
 		t.Fatal("next page not dispatched")
@@ -157,14 +171,14 @@ func TestSearchLoadingEmptyAppendRetryAndPageBounds(t *testing.T) {
 	h.controller.calls = nil
 	h.controller.state.LoadingMore = false
 	h.controller.state.AtLimit = true
-	h.ui.Frame()
+	h.refresh()
 	click(t, h, "加载下一页")
 	if len(h.controller.calls) != 0 || !h.ui.HasText("已达到本次搜索的显示上限。") {
 		t.Fatal("limit not preserved")
 	}
 	h.controller.state.AtLimit = false
 	h.controller.state.Page = 3
-	h.ui.Frame()
+	h.refresh()
 	click(t, h, "加载下一页")
 	if len(h.controller.calls) != 0 {
 		t.Fatal("past final page")
@@ -189,18 +203,18 @@ func TestViewportDemandPaneSizeAndStableResults(t *testing.T) {
 		h.ui.SetDark(dark)
 		h.ui.Frame()
 		for _, label := range []string{"播放视频", "加载下一页"} {
-			info, ok := h.ui.Access(label)
+			info, ok := h.ui.AccessNamed(label)
 			if !ok || info.Bounds.W < 28 || info.Bounds.H < 28 || info.Bounds.X < 0 || info.Bounds.X+info.Bounds.W > h.width+1 {
 				t.Fatalf("pane bounds %s %+v", label, info)
 			}
 		}
 	}
 	before := slices.Clone(h.view.VisibleCoverIDs())
-	info, ok := h.ui.Access("播放视频")
+	info, ok := h.ui.AccessNamed("播放视频")
 	if !ok {
 		t.Fatal("row action missing")
 	}
-	h.ui.Scroll(info.Bounds.X+10, info.Bounds.Y+10, 0, 700)
+	h.ui.Scroll(gui.Point{X: info.Bounds.X + 10, Y: info.Bounds.Y + 10}, 0, 700)
 	h.ui.Frame()
 	after := h.view.VisibleCoverIDs()
 	if len(after) == 0 || slices.Equal(before, after) {
@@ -213,16 +227,115 @@ func TestViewportDemandPaneSizeAndStableResults(t *testing.T) {
 	if len(h.view.VisibleCoverIDs()) != 0 {
 		t.Fatal("hidden pane retained demand")
 	}
+	h.visible.Set(false)
+	h.refresh()
+	if h.ui.HasText("播放视频") || len(h.view.VisibleCoverIDs()) != 0 {
+		t.Fatal("unmounted pane retained results")
+	}
+	h.visible.Set(true)
 	h.ui.Frame()
-	if len(h.view.VisibleCoverIDs()) == 0 {
+	if len(h.view.VisibleCoverIDs()) == 0 || !slices.Equal(h.view.VisibleCoverIDs(), after) {
 		t.Fatal("shown pane did not restore viewport")
 	}
 	h.controller.state.Results = nil
 	h.controller.state.Query = "another"
 	h.controller.state.Phase = catalog.SearchLoading
-	h.ui.Frame()
+	h.refresh()
 	if len(h.view.VisibleCoverIDs()) != 0 {
 		t.Fatal("new search retained previous demand")
+	}
+}
+
+func TestResultFocusAndScrollSurviveRefreshAndReturn(test *testing.T) {
+	state := catalog.SearchState{Phase: catalog.SearchReady, Query: "original", Page: 1, TotalPages: 2}
+	for index := range 50 {
+		state.Results = append(state.Results, summary(index))
+	}
+	screen := newHarness(test, state)
+	screen.ui.Scroll(gui.Point{X: 100, Y: 200}, 0, 690)
+	click(test, screen, "播放视频")
+	if len(screen.opened) != 1 || !screen.ui.Focused("播放视频") {
+		test.Fatal("result was not activated")
+	}
+	chosen := screen.opened[0]
+	visible := screen.view.VisibleCoverIDs()
+	builds := screen.covers.builds
+	screen.refresh()
+	screen.controller.state.Results = append(screen.controller.state.Results, summary(50))
+	screen.refresh()
+	if screen.covers.builds != builds || !screen.ui.Focused("播放视频") {
+		test.Fatal("refresh or append rebuilt a mounted row")
+	}
+	screen.view.Hide()
+	screen.visible.Set(false)
+	screen.ui.Frame()
+	if !screen.view.RestoreResult(catalog.VideoID(chosen.ID)) {
+		test.Fatal("restore rejected result")
+	}
+	screen.visible.Set(true)
+	screen.ui.Frame()
+	if !slices.Equal(screen.view.VisibleCoverIDs(), visible) || !screen.ui.Focused("播放视频") {
+		test.Fatal("return lost result focus or viewport")
+	}
+	screen.ui.Key(0, gui.KeySpace)
+	if len(screen.opened) != 2 || screen.opened[1] != chosen {
+		test.Fatal("restored focus did not open the same result")
+	}
+	if err := screen.view.Search("original"); err != nil {
+		test.Fatal(err)
+	}
+	screen.ui.Frame()
+	if len(screen.view.VisibleCoverIDs()) != 0 || !screen.ui.HasText("正在搜索…") {
+		test.Fatal("same query retained prior results")
+	}
+	screen.controller.state = state
+	screen.refresh()
+	if ids := screen.view.VisibleCoverIDs(); len(ids) == 0 || ids[0] != summary(0).CoverID {
+		test.Fatalf("new search did not start at the top: visible=%v scroll=%v", ids, screen.view.scroll.Y())
+	}
+	if len(screen.ui.Untracked()) != 0 || len(screen.ui.OwnedWrites()) != 0 {
+		test.Fatalf("catalog binding diagnostics: untracked=%v writes=%v", screen.ui.Untracked(), screen.ui.OwnedWrites())
+	}
+}
+
+func TestResultReturnAfterResize(test *testing.T) {
+	state := catalog.SearchState{Phase: catalog.SearchReady, Query: "original"}
+	for index := range 30 {
+		state.Results = append(state.Results, summary(index))
+	}
+	screen := newHarness(test, state)
+	screen.ui.Scroll(gui.Point{X: 100, Y: 200}, 0, 690)
+	var target gui.Rect
+	for _, button := range screen.ui.AccessAll() {
+		if button.Name == "播放视频" && button.Focusable && button.Bounds.H >= 28 {
+			target = button.Bounds
+		}
+	}
+	screen.ui.ClickAt(target.Center())
+	if len(screen.opened) != 1 {
+		test.Fatal("could not open the bottom visible result")
+	}
+	chosen := screen.opened[0]
+	for index, height := range []float32{screen.height, 300} {
+		screen.view.Hide()
+		screen.visible.Set(false)
+		screen.ui.Frame()
+		screen.height = height
+		screen.view.RestoreResult(catalog.VideoID(chosen.ID))
+		screen.visible.Set(true)
+		screen.ui.Frame()
+		buttons := screen.ui.AccessAll()
+		focused := slices.IndexFunc(buttons, func(button gui.AccessInfo) bool { return button.Name == "播放视频" && button.Focused })
+		if focused < 0 || buttons[focused].Bounds.H < 28 {
+			test.Fatalf("focused result is not visible at height %v", height)
+		}
+		if index == 0 && buttons[focused].Bounds.Y != target.Y {
+			test.Fatal("same-size return moved the result")
+		}
+		screen.ui.Key(0, gui.KeyEnter)
+		if len(screen.opened) != index+2 || screen.opened[index+1] != chosen {
+			test.Fatal("return activated a different search result")
+		}
 	}
 }
 

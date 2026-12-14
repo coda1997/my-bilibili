@@ -21,7 +21,7 @@ func TestBrowseFixtureColdCoverDemandAndAllNativeInputs(t *testing.T) {
 	a := &clientApplication{core: core, backend: backend}
 	a.wireShell()
 	a.syncViews()
-	ui := gui.NewTester(a.render, 800, 600)
+	ui := gui.NewTester(a.testView, 800, 600)
 	ui.Frame()
 	ids := slices.Clone(core.coverDemand)
 	if len(ids) == 0 || len(ids) >= browseCards || !slices.Contains(ids, "browse:1") {

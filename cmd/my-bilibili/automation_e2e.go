@@ -12,6 +12,7 @@ import (
 	"time"
 
 	_ "github.com/egoist/mygo/plugins/automation"
+	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/adapters/mpv"
 	"my-bilibili/internal/app"
@@ -73,41 +74,46 @@ func automationSource(source app.Source) (app.Source, func(), error) {
 	go func() { _ = server.Serve(listener) }()
 	return delayed, func() { _ = server.Close() }, nil
 }
-func (a *application) automationRender(c *gui.Context) {
+
+var automationPosition = style.Of(style.Position(style.Absolute), style.Left(-20000), style.Top(-20000))
+
+func automationText(key string, read func() string) {
+	text := gui.NewSignal(read())
+	gui.Show(func() bool { return text.Get() != "" }, func() {
+		gui.Text(text).Key(key).Style(automationPosition, style.Size(1))
+	})
+	gui.OnFrame(func(gui.Frame) bool {
+		text.Set(read())
+		return true
+	})
+}
+
+func (a *application) automationRender() {
 	// Absolute placement leaves the product layout intact. These controls and
 	// sanitized observations are linked only into explicitly requested e2e builds.
-	gui.Column(c.Key("e2e-controls")).Absolute().Left(-20000).Top(-20000).Children(func() {
-		if gui.Button(c.Key("e2e-cancel"), "Cancel parent").Clicked() {
-			a.cancel()
-			c.Invalidate()
-		}
-		if gui.Button(c.Key("e2e-dispose"), "Dispose playback").Clicked() {
+	gui.Column().Key("e2e-controls").Style(automationPosition).Children(func() {
+		gui.Button("Cancel parent").Key("e2e-cancel").OnClick(a.cancel)
+		gui.Button("Dispose playback").Key("e2e-dispose").OnClick(func() {
 			a.closeError = a.dispose()
-			c.Invalidate()
-		}
-		if gui.Button(c.Key("e2e-close-window"), "Close window").Clicked() {
-			a.window.Close()
-		}
-		if gui.Button(c.Key("e2e-narrow"), "Narrow window").Clicked() {
-			a.window.SetContentSize(800, 600)
-		}
-		if gui.Button(c.Key("e2e-wide"), "Wide window").Clicked() {
-			a.window.SetContentSize(1120, 760)
-		}
+			a.view.Refresh()
+		})
+		gui.Button("Close window").Key("e2e-close-window").OnClick(func() { a.window.Close() })
+		gui.Button("Narrow window").Key("e2e-narrow").OnClick(func() { a.window.SetContentSize(800, 600) })
+		gui.Button("Wide window").Key("e2e-wide").OnClick(func() { a.window.SetContentSize(1120, 760) })
 		if controlled, ok := a.source.(*controlledSource); ok {
-			if gui.Button(c.Key("e2e-release-source"), "Release source").Clicked() {
-				controlled.release()
-			}
-			if gui.Button(c.Key("e2e-minimized-close"), "Close after native minimize").Clicked() {
+			gui.Button("Release source").Key("e2e-release-source").OnClick(controlled.release)
+			gui.Button("Close after native minimize").Key("e2e-minimized-close").OnClick(func() {
 				controlled.closeOnMinimize = true
 				a.window.Minimize()
-			}
+			})
 		}
 	})
-	observation := a.automationObservation(a.window.IsFullScreen(), a.window.IsMinimized())
-	b, _ := json.Marshal(observation)
-	gui.Text(c.Key("e2e-observation"), string(b)).Absolute().Left(-20000).Top(-20000).Size(1, 1)
-	a.renderFullscreen(c)
+	automationText("e2e-observation", func() string {
+		observation := a.automationObservation(a.window.IsFullScreen(), a.window.IsMinimized())
+		data, _ := json.Marshal(observation)
+		return string(data)
+	})
+	a.renderFullscreen()
 }
 
 func (a *application) automationObservation(fullscreen, minimized bool) previewbundle.Observation {

@@ -26,31 +26,36 @@ func newRealHarness(t *testing.T) *harness {
 	}
 	h.player.state.SelectedQuality, h.player.state.PlaybackQuality = "returned-low-exact", "returned-low-exact"
 	h.player.calls, h.player.ticks = nil, 0
-	h.ui = gui.NewTester(func(c *gui.Context) { w, height := c.Size(); h.view.RenderSized(c, w, height) }, 800, 600)
+	h.ui.Close()
+	h.ui = gui.NewTester(func() { h.view.RenderSized(gui.Current(), 800, 600) }, 800, 600)
+	t.Cleanup(h.ui.Close)
 	return h
 }
 
 func realVideoClick(t *testing.T, h *harness) {
 	t.Helper()
 	r := rect(t, h, "视频画面")
-	h.ui.ClickAt(r.X+r.W/2, r.Y+20)
+	h.ui.ClickAt(gui.Point{X: r.X + r.W/2, Y: r.Y + 20})
 }
 
 func TestRenderSizedIsPureAndLegacyRenderStillTicks(t *testing.T) {
 	h := newHarness()
-	frames := 0
+	builds, after := 0, 0
+	h.ui.Close()
 	h.player.ticks = 0
-	h.ui = gui.NewTester(func(c *gui.Context) { frames++; h.view.Render(c) }, 1120, 760)
-	for range 3 {
-		h.ui.Frame()
+	h.view.AfterTick = func() { after++ }
+	h.ui = gui.NewTester(func() { builds++; h.view.Render() }, 1120, 760)
+	h.ui.Advance(3 * playback.PollInterval)
+	if builds != 1 || h.player.ticks < 3 || after != h.player.ticks || !h.ui.HasText("LOCAL PREVIEW") {
+		t.Fatalf("legacy pump changed: builds=%d ticks=%d after=%d", builds, h.player.ticks, after)
 	}
-	if frames == 0 || h.player.ticks != frames || !h.ui.HasText("LOCAL PREVIEW") {
-		t.Fatalf("legacy pump changed: frames=%d ticks=%d", frames, h.player.ticks)
-	}
+	h.ui.Close()
 	h.player.ticks = 0
-	h.ui = gui.NewTester(func(c *gui.Context) { h.view.RenderSized(c, 800, 600) }, 1300, 900)
+	h.ui = gui.NewTester(func() { h.view.RenderSized(gui.Current(), 800, 600) }, 1300, 900)
+	t.Cleanup(h.ui.Close)
 	for range 3 {
-		h.ui.Frame()
+		h.refresh()
+		h.ui.Advance(playback.PollInterval)
 	}
 	if h.player.ticks != 0 || h.surfaceW != 752 || h.surfaceH != 423 || len(h.player.calls) != 0 {
 		t.Fatalf("pane presentation pumped work or used window size: ticks=%d surface=%vx%v calls=%v", h.player.ticks, h.surfaceW, h.surfaceH, h.player.calls)
@@ -64,7 +69,7 @@ func TestQualityShowsRequestedAndAcceptedAndDispatchesExactChoice(t *testing.T) 
 	h := newRealHarness(t)
 	h.player.state.SelectedQuality = "returned-high-exact"
 	h.player.state.ResolvingPart = h.player.state.PlaybackPart
-	h.ui.Frame()
+	h.refresh()
 	for _, text := range []string{"实际画质：画质一", "请求画质：画质二", "正在切换画质…"} {
 		rect(t, h, text)
 	}
@@ -72,14 +77,14 @@ func TestQualityShowsRequestedAndAcceptedAndDispatchesExactChoice(t *testing.T) 
 		t.Fatal("real paint pumped source")
 	}
 	click(t, h, "画质")
-	if !access(t, h, "画质二 · 已请求").Checked || access(t, h, "画质一 · 当前播放").Checked {
+	if !access(t, h, "画质二 · 已请求").Selected || access(t, h, "画质一 · 当前播放").Selected {
 		t.Fatal("pending quality was presented as accepted")
 	}
 	click(t, h, "画质一 · 当前播放")
 	click(t, h, "画质")
 	click(t, h, "画质二 · 已请求")
 	wantCalls(t, h, call{name: "quality", quality: "returned-low-exact"}, call{name: "quality", quality: "returned-high-exact"})
-	if h.view.qualityOpen || h.player.state.PlaybackQuality != "returned-low-exact" {
+	if h.view.qualityOpen.Peek() || h.player.state.PlaybackQuality != "returned-low-exact" {
 		t.Fatal("view changed accepted quality")
 	}
 	if h.ui.HasText("1080") || h.ui.HasText("720") || h.ui.HasText("returned-") {
@@ -110,12 +115,12 @@ func TestQualityEligibilityAndSamePartPendingReplacement(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			h := newRealHarness(t)
 			test.change(&h.player.state)
-			h.ui.Frame()
+			h.refresh()
 			if access(t, h, "画质").Disabled == test.enabled {
 				t.Fatal("quality eligibility disagrees with accepted-part contract")
 			}
 			click(t, h, "画质")
-			if h.view.qualityOpen != test.enabled {
+			if h.view.qualityOpen.Peek() != test.enabled {
 				t.Fatal("quality popup availability")
 			}
 			if !test.enabled {
@@ -142,8 +147,8 @@ func TestQualityPopupRetiresOnUnavailablePartGenerationOrFixture(t *testing.T) {
 		h := newRealHarness(t)
 		click(t, h, "画质")
 		change(h)
-		h.ui.Frame()
-		if h.view.qualityOpen || h.ui.HasText("画质二") {
+		h.refresh()
+		if h.view.qualityOpen.Peek() || h.ui.HasText("画质二") {
 			t.Fatal("retired quality popup survived")
 		}
 		wantCalls(t, h)
@@ -155,8 +160,9 @@ func TestQualityFailureKeepsAcceptedPlaybackAndTransportVisible(t *testing.T) {
 	h.player.state.Playback.State = playback.Playing
 	h.player.state.SelectionError = catalog.Network
 	h.player.state.SelectedQuality = "returned-high-exact"
-	h.ui.Frame()
+	h.refresh()
 	h.ui.Advance(4 * time.Second)
+	h.refresh()
 	if h.view.controlsHeld || h.view.now().Sub(h.view.lastActivity) < overlayDelay {
 		t.Fatal("test did not isolate the failure visibility hold")
 	}
@@ -173,8 +179,8 @@ func TestQualityFailureKeepsAcceptedPlaybackAndTransportVisible(t *testing.T) {
 
 func realPopup(t *testing.T, h *harness, name string) {
 	t.Helper()
-	if h.view.partsOpen != (name == "分集") || h.view.speedOpen != (name == "播放速度") || h.view.danmakuOpen != (name == "弹幕") || h.view.qualityOpen != (name == "画质") {
-		t.Fatalf("menus are not exclusive for %s: parts=%v speed=%v danmaku=%v quality=%v", name, h.view.partsOpen, h.view.speedOpen, h.view.danmakuOpen, h.view.qualityOpen)
+	if h.view.partsOpen.Peek() != (name == "分集") || h.view.speedOpen.Peek() != (name == "播放速度") || h.view.danmakuOpen.Peek() != (name == "弹幕") || h.view.qualityOpen.Peek() != (name == "画质") {
+		t.Fatalf("menus are not exclusive for %s: parts=%v speed=%v danmaku=%v quality=%v", name, h.view.partsOpen.Peek(), h.view.speedOpen.Peek(), h.view.danmakuOpen.Peek(), h.view.qualityOpen.Peek())
 	}
 }
 
@@ -189,8 +195,8 @@ func TestFourMenusKeyboardExclusivity(t *testing.T) {
 				h := newRealHarness(t)
 				click(t, h, second)
 				click(t, h, second)
-				h.view.partsOpen, h.view.speedOpen, h.view.danmakuOpen, h.view.qualityOpen = first == "分集", first == "播放速度", first == "弹幕", first == "画质"
-				h.ui.Frame()
+				h.view.setMenu(map[string]*gui.Signal[bool]{"分集": h.view.partsOpen, "播放速度": h.view.speedOpen, "弹幕": h.view.danmakuOpen, "画质": h.view.qualityOpen}[first])
+				h.refresh()
 				if !h.ui.Focused(second) {
 					t.Fatal("test did not retain the target anchor's native focus")
 				}
@@ -206,7 +212,7 @@ func TestFourMenusKeyboardExclusivity(t *testing.T) {
 func TestQualityMenuHoldsControlsEscapesAndSuppressesClickThrough(t *testing.T) {
 	h := newRealHarness(t)
 	h.player.state.Playback.State = playback.Playing
-	h.ui.Frame()
+	h.refresh()
 	realVideoClick(t, h)
 	click(t, h, "画质")
 	if !h.view.pendingClick.IsZero() {
@@ -215,11 +221,12 @@ func TestQualityMenuHoldsControlsEscapesAndSuppressesClickThrough(t *testing.T) 
 	// An anchor retains focus after opening. Clear it, then expose the same
 	// popup state without an anchor focus hold, to isolate menu visibility.
 	h.ui.Key(0, gui.KeyEscape)
-	h.ui.ClickAt(0, 0)
-	h.view.qualityOpen = true
-	h.ui.Frame()
-	h.ui.Move(0, 0)
+	h.ui.ClickAt(gui.Point{})
+	h.view.qualityOpen.Set(true)
+	h.refresh()
+	h.ui.MoveTo(gui.Point{})
 	h.ui.Advance(4 * time.Second)
+	h.refresh()
 	if h.view.controlsHeld || !h.view.pendingClick.IsZero() || h.view.now().Sub(h.view.lastActivity) < overlayDelay {
 		t.Fatal("open popup hold was not isolated from pointer, focus or delayed click")
 	}
@@ -234,7 +241,7 @@ func TestQualityMenuHoldsControlsEscapesAndSuppressesClickThrough(t *testing.T) 
 	wantCalls(t, h, call{name: "toggle"})
 	h.player.calls = nil
 	h.full = true
-	h.ui.Frame()
+	h.refresh()
 	click(t, h, "画质")
 	h.ui.Key(0, gui.KeyEscape)
 	realPopup(t, h, "")
@@ -252,7 +259,7 @@ func TestResumeDisablesSeekKeepsIntentAndRetiresCapture(t *testing.T) {
 	h := newRealHarness(t)
 	h.player.state.Resuming = true
 	h.player.state.Playback.Position = 2 * time.Second
-	h.ui.Frame()
+	h.refresh()
 	rect(t, h, "正在恢复播放进度…")
 	if a := access(t, h, "播放进度"); !a.Disabled || a.Now != 2 {
 		t.Fatalf("resume displayed an unsampled command target: %+v", a)
@@ -263,28 +270,29 @@ func TestResumeDisablesSeekKeepsIntentAndRetiresCapture(t *testing.T) {
 	wantCalls(t, h)
 	click(t, h, "播放")
 	h.player.state.DesiredPlaying = true
-	h.ui.Frame()
+	h.refresh()
 	click(t, h, "暂停")
 	wantCalls(t, h, call{name: "toggle"}, call{name: "toggle"})
 
 	drag := newRealHarness(t)
 	r := rect(t, drag, "播放进度")
-	x, y := r.X+r.W/2, r.Y+r.H/2
-	drag.ui.Press(x, y)
+	point := r.Center()
+	drag.ui.Press(point, 0)
 	if len(drag.player.calls) != 1 || !drag.view.seek.pressed {
 		t.Fatal("test did not capture seek")
 	}
 	drag.player.state.Resuming = true
 	drag.player.state.Playback.Position = 3 * time.Second
-	drag.ui.Frame()
+	drag.refresh()
 	if drag.view.seek.pressed || access(t, drag, "播放进度").Now != 3 {
 		t.Fatal("resume retained a command-target drag sample")
 	}
 	drag.player.state.Resuming = false
-	drag.ui.Frame()
-	drag.ui.Move(x+40, y)
-	drag.ui.Release(x+40, y)
-	drag.ui.Frame()
+	drag.refresh()
+	point.X += 40
+	drag.ui.MoveTo(point)
+	drag.ui.Release(point)
+	drag.refresh()
 	if len(drag.player.calls) != 1 || access(t, drag, "播放进度").Now != 3 {
 		t.Fatal("retired seek capture submitted after resume")
 	}
@@ -298,7 +306,7 @@ func TestResumeHidesDanmakuWithoutChangingSamplesOrSettings(t *testing.T) {
 	}
 	h.player.state.Resuming = true
 	h.player.state.Playback.Position = 0
-	h.ui.Frame()
+	h.refresh()
 	if _, shown := h.ui.Find("Danmaku overlay"); shown {
 		t.Fatal("resume displayed the intermediate zero-position frame")
 	}
@@ -307,7 +315,7 @@ func TestResumeHidesDanmakuWithoutChangingSamplesOrSettings(t *testing.T) {
 	}
 	h.player.state.Resuming = false
 	h.player.state.Playback.Position = 2 * time.Second
-	h.ui.Frame()
+	h.refresh()
 	rect(t, h, "Danmaku overlay")
 	if h.view.Danmaku.State().Active != 1 || h.view.Danmaku.Settings() != settings {
 		t.Fatal("confirmed native sample did not restore presentation")
@@ -323,7 +331,7 @@ func TestResumeFailureHasOneExplicitPlaybackRetry(t *testing.T) {
 			h.player.state.Playback.State, h.player.state.Playback.Error = playback.Failed, playback.Media
 			h.player.state.PlaybackRetryError = catalog.Network
 		}
-		h.ui.Frame()
+		h.refresh()
 		rect(t, h, "播放进度恢复未完成，播放保持暂停。")
 		count := 0
 		for _, a := range h.ui.AccessAll() {
@@ -346,7 +354,7 @@ func TestDanmakuLoaderFailuresHaveIndependentExplicitRetry(t *testing.T) {
 	retries := 0
 	h.view.RetryDanmaku = func() error { retries++; return errors.New("private retry error sentinel") }
 	h.view.DanmakuPrefetchError = catalog.Network
-	h.ui.Frame()
+	h.refresh()
 	if !h.ui.HasText("下一段弹幕预加载未完成") || h.ui.HasText("当前弹幕加载未完成") || h.view.Danmaku.State().Active != 1 {
 		t.Fatal("prefetch failure hid or misrepresented current comments")
 	}
@@ -360,18 +368,18 @@ func TestDanmakuLoaderFailuresHaveIndependentExplicitRetry(t *testing.T) {
 	}
 	h.view.DanmakuError = catalog.Timeout
 	h.view.DanmakuPrefetchError = catalog.None
-	h.ui.Frame()
+	h.refresh()
 	if !h.ui.HasText("当前弹幕加载未完成") || h.ui.HasText("下一段弹幕预加载未完成") {
 		t.Fatal("current and prefetch failures were conflated")
 	}
 	h.view.RetryDanmaku = nil
-	h.ui.Frame()
+	h.refresh()
 	if !access(t, h, "重试弹幕").Disabled {
 		t.Fatal("nil retry callback enabled")
 	}
 	h.view.RetryDanmaku = func() error { retries++; return nil }
 	h.player.state.Closing = true
-	h.ui.Frame()
+	h.refresh()
 	if !access(t, h, "重试弹幕").Disabled {
 		t.Fatal("closing loader retry enabled")
 	}
@@ -404,7 +412,7 @@ func TestRealCopyAndErrorsNeverExposeOpaqueValues(t *testing.T) {
 	h.view.lastContentError = catalog.Code(sentinel)
 	h.view.DanmakuError, h.view.DanmakuPrefetchError = catalog.Code(sentinel), catalog.Code(sentinel)
 	h.player.state.PlaybackQuality, h.player.state.SelectedQuality = app.QualityID(sentinel), app.QualityID(sentinel+"2")
-	h.ui.Frame()
+	h.refresh()
 	if strings.Contains(strings.Join(h.ui.Texts(), " "), sentinel) {
 		t.Fatal("real UI exposed an arbitrary error or opaque quality identity")
 	}
@@ -415,7 +423,9 @@ func TestRealCopyAndErrorsNeverExposeOpaqueValues(t *testing.T) {
 
 func TestRealControlsWrapWithinPaneAndQualityPopupFits(t *testing.T) {
 	h := newRealHarness(t)
-	h.ui = gui.NewTester(func(c *gui.Context) { h.view.RenderSized(c, 540, 500) }, 800, 600)
+	h.ui.Close()
+	h.ui = gui.NewTester(func() { h.view.RenderSized(gui.Current(), 540, 500) }, 800, 600)
+	t.Cleanup(h.ui.Close)
 	video := rect(t, h, "视频画面")
 	for _, label := range []string{"播放", "下一集", "分集", "播放速度", "画质", "静音", "音量", "全屏", "弹幕", "播放进度"} {
 		a := access(t, h, label)

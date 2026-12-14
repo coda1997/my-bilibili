@@ -7,6 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
@@ -18,15 +19,15 @@ import (
 
 func renderBoundDanmaku(a *application, state app.State) danmakuview.State {
 	a.bindDanmaku(state)
-	gui.NewTester(func(c *gui.Context) {
-		a.danmaku.Render(c, state.Playback, 640, 360)
+	gui.NewTester(func() {
+		a.danmaku.Render(gui.Current(), state.Playback, 640, 360)
 	}, 640, 360)
 	return a.danmaku.State()
 }
 
 func requireFixturePhrase(t *testing.T, state danmakuview.State, phrase string) {
 	t.Helper()
-	width, _ := gui.ShapeText(phrase, gui.Font{Size: float32(state.Settings.FontSize), Weight: 600, Lang: "zh-Hans", LineHeight: 1.25}, 0).Size()
+	width := gui.ShapeText(phrase, style.Of(style.FontSize(float32(state.Settings.FontSize)), style.FontWeight(600), style.LineHeight(1.25)), 0).Width
 	for _, item := range state.Items {
 		if item.Index == 0 && item.Mode == danmaku.FixedTop && item.Width == float64(width) {
 			return
@@ -78,7 +79,7 @@ func TestDanmakuBindingHidesMismatchAndPreservesSafeErrors(t *testing.T) {
 	// A Tick after binding may accept a new attempt. The outgoing frame cannot
 	// display A's comments under B, even before the next composition rebuild.
 	state.Playback.Generation = 2
-	gui.NewTester(func(c *gui.Context) { a.danmaku.Render(c, state.Playback, 640, 360) }, 640, 360)
+	gui.NewTester(func() { a.danmaku.Render(gui.Current(), state.Playback, 640, 360) }, 640, 360)
 	if got := a.danmaku.State(); got.Active != 0 || len(got.Items) != 0 {
 		t.Fatal("old comments survived a newer native generation", got)
 	}

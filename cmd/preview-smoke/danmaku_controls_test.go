@@ -11,20 +11,28 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 )
 
 func widgetSliderClient(t *testing.T, key string, minimum, maximum, step float64) (*client, <-chan float64) {
 	t.Helper()
 	a, b := net.Pipe()
-	t.Cleanup(func() { a.Close(); b.Close() })
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		a.Close()
+		b.Close()
+		<-done
+	})
 	released := make(chan float64, 1)
 	go func() {
+		defer close(done)
 		defer b.Close()
-		value := minimum
-		ui := gui.NewTester(func(c *gui.Context) {
-			gui.Slider(c.Key(key), &value, minimum, maximum).Step(step).Width(240).Height(28).Label("Control")
+		value := gui.NewSignal(minimum)
+		ui := gui.NewTester(func() {
+			gui.StepSlider(value, minimum, maximum, step).Key(key).Style(style.Width(240), style.Height(28)).Label("Control")
 		}, 800, 600)
+		defer ui.Close()
 		scan := bufio.NewScanner(b)
 		for scan.Scan() {
 			var request struct {
@@ -45,10 +53,10 @@ func widgetSliderClient(t *testing.T, key string, minimum, maximum, step float64
 				for _, event := range request.Params.Events {
 					switch event.Type {
 					case "pointerDown":
-						ui.Press(event.X, event.Y)
+						ui.Press(gui.Point{X: event.X, Y: event.Y}, 0)
 					case "pointerUp":
-						ui.Release(event.X, event.Y)
-						released <- value
+						ui.Release(gui.Point{X: event.X, Y: event.Y})
+						released <- value.Peek()
 					}
 				}
 			} else if request.Method == "tree" {
@@ -57,7 +65,8 @@ func widgetSliderClient(t *testing.T, key string, minimum, maximum, step float64
 				if !ok {
 					return
 				}
-				result = map[string]any{"nodes": []node{{Key: key, Bounds: rectangle{X: float64(bounds.X), Y: float64(bounds.Y), Width: float64(bounds.W), Height: float64(bounds.H)}, Now: &value}}}
+				current := value.Peek()
+				result = map[string]any{"nodes": []node{{Key: key, Bounds: rectangle{X: float64(bounds.X), Y: float64(bounds.Y), Width: float64(bounds.W), Height: float64(bounds.H)}, Now: &current}}}
 			} else {
 				return
 			}

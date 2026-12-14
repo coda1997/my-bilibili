@@ -9,6 +9,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/playback"
 )
@@ -21,7 +22,7 @@ type Source struct {
 const ProvisionalWarning = "TEMPORARY MYGO PLAYER / slow loading may freeze the UI; headers and separate audio unsupported"
 
 type sliderState struct {
-	value      float64
+	value      *gui.Signal[float64]
 	generation uint64
 	pressed    bool
 }
@@ -29,10 +30,59 @@ type sliderState struct {
 func (s *sliderState) sample(generation uint64, value float64) {
 	// Retain the interaction value only during a pointer gesture. Replacing it
 	// with a lagging native sample would resend the same seek on every frame.
-	if !s.pressed || generation != s.generation {
-		s.value = value
+	if generation != s.generation {
+		s.pressed = false
+		s.generation = generation
 	}
-	s.generation = generation
+	if !s.pressed {
+		s.value.Set(value)
+	}
+}
+
+func (s *sliderState) bindKeys(slider gui.Element, maximum, step float64) {
+	slider.OnKey(func(event gui.KeyEvent) bool {
+		if event.Mods != 0 || step > 0 && event.Key != gui.KeyPageUp && event.Key != gui.KeyPageDown {
+			return false
+		}
+		var delta float64
+		switch event.Key {
+		case gui.KeyPageUp:
+			delta = max(step, maximum/10)
+		case gui.KeyPageDown:
+			delta = -max(step, maximum/10)
+		case gui.KeyRight, gui.KeyUp:
+			delta = maximum / 100
+		case gui.KeyLeft, gui.KeyDown:
+			delta = -maximum / 100
+		default:
+			return false
+		}
+		before := s.value.Peek()
+		next := max(0, min(maximum, before+delta))
+		if step > 0 {
+			next = min(math.Round(next/step), math.Floor(maximum/step)) * step
+		}
+		if next != before {
+			s.value.Set(next)
+			slider.SetChanged()
+		}
+		return true
+	})
+}
+
+type presentation struct {
+	playback.Snapshot
+	Owned        bool               `json:"owned"`
+	ControlError playback.ErrorCode `json:"control_error"`
+	canRetry     bool
+}
+
+func (state presentation) usable() bool {
+	return state.Owned && (state.State == playback.Ready || state.State == playback.Paused || state.State == playback.Playing || state.State == playback.Ended)
+}
+
+func (state presentation) position() float64 {
+	return max(0, min(state.Position.Seconds(), state.Duration.Seconds()))
 }
 
 type View struct {
@@ -45,11 +95,13 @@ type View struct {
 	lastError  playback.ErrorCode
 	cancel     context.CancelFunc
 	lastInput  *playback.Input
+	current    *gui.Signal[presentation]
 	seekUI     sliderState
 	volumeUI   sliderState
 }
 
 func (v *View) open(in playback.Input) {
+	defer v.refresh()
 	if err := in.Validate(); err != nil {
 		v.lastError = playback.Invalid
 		return
@@ -74,60 +126,95 @@ func (v *View) retry() {
 	}
 }
 
-func (v *View) command(c *gui.Context, cmd playback.Command) {
+func (v *View) command(cmd playback.Command) {
 	v.lastError = ""
 	if err := v.Controller.Command(cmd); err != nil {
 		v.lastError = err.(playback.ErrorCode)
 	}
-	c.Invalidate()
+	v.refresh()
 }
 
-func (v *View) transport(c *gui.Context) {
-	s := v.Controller.Snapshot()
-	usable := v.Controller.Active() && (s.State == playback.Ready || s.State == playback.Paused || s.State == playback.Playing || s.State == playback.Ended)
-	gui.Text(c, fmt.Sprintf("Position %.2fs / %.2fs (sampled) / %s", s.Position.Seconds(), s.Duration.Seconds(), s.State)).Font("Menlo").FontSize(12)
-	seekDisabled := !usable || s.Duration <= 0
-	maximum := s.Duration.Seconds()
-	if maximum <= 0 {
-		maximum = 1
+func (v *View) snapshot() presentation {
+	state := v.Controller.Snapshot()
+	return presentation{Snapshot: state, Owned: v.Controller.Active(), ControlError: v.lastError, canRetry: v.lastInput != nil && state.State != playback.Loading}
+}
+
+func (v *View) refresh() {
+	if v.current == nil {
+		return
 	}
-	v.seekUI.sample(s.Generation, max(0, min(s.Position.Seconds(), maximum)))
-	// Frame rebuilds read native state; only actual interactions send commands.
-	seek := gui.Slider(c.Key("seek-slider"), &v.seekUI.value, 0, maximum).Step(.25).Label("Seek position (seconds)").Width(640).Disabled(seekDisabled)
-	if seek.Changed() && !seekDisabled && !math.IsNaN(v.seekUI.value) && !math.IsInf(v.seekUI.value, 0) {
-		position := max(0, min(v.seekUI.value, maximum))
-		target := s.Duration
-		if position < maximum {
-			target = time.Duration(position * float64(time.Second))
-		}
-		v.command(c, playback.Command{Kind: playback.Seek, Position: target})
+	v.Controller.Tick()
+	state := v.snapshot()
+	if state.Duration != v.current.Peek().Duration {
+		v.seekUI.pressed = false
 	}
-	// Pressed is bounds-limited; slider capture continues outside those bounds.
-	button, captured := seek.PressedButton()
-	v.seekUI.pressed = captured && button == 0 && !seekDisabled
-	v.volumeUI.sample(s.Generation, s.Volume)
-	gui.Row(c).Gap(12).Children(func() {
-		gui.Text(c, fmt.Sprintf("Volume %.0f%% / Speed %.1fx", s.Volume*100, s.Rate)).Font("Menlo").FontSize(12)
-		volume := gui.Slider(c.Key("volume-slider"), &v.volumeUI.value, 0, 1).Label("Playback volume").Width(300).Disabled(!usable)
-		if volume.Changed() && usable {
-			v.command(c, playback.Command{Kind: playback.Volume, Value: v.volumeUI.value})
+	v.seekUI.sample(state.Generation, state.position())
+	v.volumeUI.sample(state.Generation, state.Volume)
+	v.current.Set(state)
+}
+
+func (v *View) transport() {
+	current := v.current
+	disabled := func() bool { return !current.Get().usable() }
+	gui.Text(func() string {
+		state := current.Get()
+		return fmt.Sprintf("Position %.2fs / %.2fs (sampled) / %s", state.Position.Seconds(), state.Duration.Seconds(), state.State)
+	}).Style(style.Font("Menlo"), style.FontSize(12))
+	gui.DynamicOn(func() time.Duration { return current.Get().Duration }, func(duration time.Duration) {
+		maximum := duration.Seconds()
+		if maximum <= 0 {
+			maximum = 1
 		}
-		button, captured := volume.PressedButton()
-		v.volumeUI.pressed = captured && button == 0 && usable
+		seek := gui.StepSlider(v.seekUI.value, 0, maximum, .25).Key("seek-slider").Label("Seek position (seconds)").Style(style.Width(640)).
+			Disabled(func() bool { return disabled() || duration <= 0 })
+		v.seekUI.bindKeys(seek, maximum, .25)
+		seek.OnPress(func(down bool) {
+			v.seekUI.pressed = down
+			if !down {
+				state := current.Peek()
+				v.seekUI.sample(state.Generation, state.position())
+			}
+		}).OnChange(func() {
+			position := v.seekUI.value.Peek()
+			if !current.Peek().usable() || duration <= 0 || math.IsNaN(position) || math.IsInf(position, 0) {
+				return
+			}
+			target := duration
+			if position < maximum {
+				target = time.Duration(max(0, position) * float64(time.Second))
+			}
+			v.command(playback.Command{Kind: playback.Seek, Position: target})
+		})
 	})
-	gui.Row(c).Gap(7).Children(func() {
+	gui.Row().Style(style.Gap(12)).Children(func() {
+		gui.Text(func() string {
+			state := current.Get()
+			return fmt.Sprintf("Volume %.0f%% / Speed %.1fx", state.Volume*100, state.Rate)
+		}).Style(style.Font("Menlo"), style.FontSize(12))
+		volume := gui.Slider(v.volumeUI.value, 0, 1).Key("volume-slider").Label("Playback volume").Step(.01).Style(style.Width(300)).Disabled(disabled)
+		v.volumeUI.bindKeys(volume, 1, 0)
+		volume.OnPress(func(down bool) {
+			v.volumeUI.pressed = down
+			if !down {
+				state := current.Peek()
+				v.volumeUI.sample(state.Generation, state.Volume)
+			}
+		}).OnChange(func() {
+			if current.Peek().usable() {
+				v.command(playback.Command{Kind: playback.Volume, Value: v.volumeUI.value.Peek()})
+			}
+		})
+	})
+	gui.Row().Style(style.Gap(7)).Children(func() {
 		for _, preset := range []struct {
 			key, label string
 			rate       float64
 		}{{"speed-half", "0.5x", .5}, {"speed-normal", "1x", 1}, {"speed-double", "2x", 2}} {
-			if gui.Button(c.Key(preset.key), preset.label).Disabled(!usable).Clicked() && usable {
-				v.command(c, playback.Command{Kind: playback.Rate, Value: preset.rate})
-			}
+			gui.Button(preset.label).Key(preset.key).Disabled(disabled).OnClick(func() {
+				v.command(playback.Command{Kind: playback.Rate, Value: preset.rate})
+			})
 		}
-		if gui.Button(c.Key("retry"), "Retry last input").Disabled(v.lastInput == nil || s.State == playback.Loading).Clicked() {
-			v.retry()
-			c.Invalidate()
-		}
+		gui.Button("Retry last input").Key("retry").Disabled(func() bool { return !current.Get().canRetry }).OnClick(v.retry)
 	})
 }
 
@@ -137,41 +224,72 @@ func (v *View) Close() {
 		v.cancel = nil
 	}
 	_ = v.Controller.Close()
+	v.refresh()
 }
 
-func (v *View) Render(c *gui.Context) {
+func (v *View) Render() {
+	ctx := gui.Current()
 	v.Controller.Tick()
-	if v.Controller.Active() {
-		c.After(playback.PollInterval)
-	}
-	ink := gui.RGB(35, 44, 49)
-	gui.Scroll(c.Key("lab-scroll")).Fill().Padding(22).Gap(10).Background(gui.RGB(245, 241, 231)).Children(func() {
-		gui.Text(c, "M1 / NATIVE PLAYBACK LAB").Font("Menlo").FontSize(13).TextColor(ink)
-		gui.Text(c, "A small window. Real evidence.").Font("Georgia").FontSize(27).TextColor(ink)
+	initial := v.snapshot()
+	current := gui.NewSignalFunc(initial, nil)
+	v.current = current
+	v.seekUI = sliderState{generation: initial.Generation, value: gui.NewSignal(initial.position())}
+	v.volumeUI = sliderState{generation: initial.Generation, value: gui.NewSignal(initial.Volume)}
+	gui.OnCleanup(func() {
+		if v.current == current {
+			v.current = nil
+		}
+	})
+	gui.Watch(func() bool { return current.Get().Owned }, func(owned, _ bool) {
+		if !owned {
+			return
+		}
+		var poll, cancel func()
+		poll = func() {
+			v.refresh()
+			if v.Controller.Active() {
+				cancel = ctx.After(playback.PollInterval, poll)
+			}
+		}
+		cancel = ctx.After(playback.PollInterval, poll)
+		gui.OnCleanup(func() { cancel() })
+	})
+	ink := style.RGB(35, 44, 49)
+	gui.ScrollView().Key("lab-scroll").Style(style.Width(style.Fill), style.Grow(1), style.Padding(22), style.Gap(10), style.Background(style.RGB(245, 241, 231))).Children(func() {
+		gui.Text("M1 / NATIVE PLAYBACK LAB").Style(style.Font("Menlo"), style.FontSize(13), style.TextColor(ink))
+		gui.Text("A small window. Real evidence.").Style(style.Font("Georgia"), style.FontSize(27), style.TextColor(ink))
 		warning := v.Warning
 		if warning == "" {
 			warning = ProvisionalWarning
 		}
-		gui.Text(c, warning).FontSize(12).TextColor(gui.RGB(125, 57, 24)).Width(640)
-		gui.TextInput(c.Key("chinese"), &v.Text).Label("Chinese input (injected, not IME)").Width(600)
-		gui.Box(c).Width(640).Height(360).Background(gui.RGB(24, 30, 34)).Children(func() {
-			if v.Surface != nil && v.Controller.Engine() != nil {
-				v.Surface(c, v.Controller.Engine())
+		gui.Text(warning).Style(style.FontSize(12), style.TextColor(style.RGB(125, 57, 24)), style.Width(640))
+		text := gui.NewSignal(v.Text)
+		gui.TextInput(text).Key("chinese").Label("Chinese input (injected, not IME)").Style(style.Width(600)).OnChange(func() { v.Text = text.Peek() })
+		gui.Box().Style(style.Size(640, 360), style.Background(style.RGB(24, 30, 34))).Children(func() {
+			if v.Surface != nil {
+				gui.DynamicOn(func() uint64 {
+					state := current.Get()
+					if !state.Owned {
+						return 0
+					}
+					return state.Generation
+				}, func(generation uint64) {
+					if generation != 0 {
+						v.Surface(ctx, v.Controller.Engine())
+					}
+				})
 			}
 		})
-		for i := 0; i < len(v.Sources); i += 4 {
-			gui.Row(c).Gap(7).Children(func() {
-				for _, source := range v.Sources[i:min(i+4, len(v.Sources))] {
-					if gui.Button(c.Key(source.Key), source.Label).Clicked() {
-						v.open(source.Input)
-						c.Invalidate()
-					}
+		for start := 0; start < len(v.Sources); start += 4 {
+			gui.Row().Style(style.Gap(7)).Children(func() {
+				for _, source := range v.Sources[start:min(start+4, len(v.Sources))] {
+					gui.Button(source.Label).Key(source.Key).OnClick(func() { v.open(source.Input) })
 				}
 			})
 		}
-		v.transport(c)
-		gui.Row(c).Gap(7).Children(func() {
-			for _, b := range []struct {
+		gui.DynamicOn(func() uint64 { return current.Get().Generation }, func(uint64) { v.transport() })
+		gui.Row().Style(style.Gap(7)).Children(func() {
+			for _, button := range []struct {
 				key, label string
 				cmd        playback.Command
 			}{
@@ -181,39 +299,42 @@ func (v *View) Render(c *gui.Context) {
 				{"volume", "Volume 25%", playback.Command{Kind: playback.Volume, Value: .25}},
 				{"rate", "Rate 1.5x", playback.Command{Kind: playback.Rate, Value: 1.5}},
 			} {
-				if gui.Button(c.Key(b.key), b.label).Clicked() {
-					v.command(c, b.cmd)
-				}
+				gui.Button(button.label).Key(button.key).OnClick(func() { v.command(button.cmd) })
 			}
 		})
-		gui.Row(c).Gap(7).Children(func() {
-			if gui.Button(c.Key("cancel"), "Cancel").Clicked() {
+		gui.Row().Style(style.Gap(7)).Children(func() {
+			gui.Button("Cancel").Key("cancel").OnClick(func() {
 				if v.cancel != nil {
 					v.cancel()
 				}
-				v.Controller.Tick()
-				c.Invalidate()
-			}
-			if gui.Button(c.Key("close"), "Close media").Clicked() {
-				v.Close()
-				c.Invalidate()
-			}
-			if gui.Button(c.Key("quit"), "Quit lab").Clicked() {
+				v.refresh()
+			})
+			gui.Button("Close media").Key("close").OnClick(v.Close)
+			gui.Button("Quit lab").Key("quit").OnClick(func() {
 				v.Close()
 				if v.Quit != nil {
 					v.Quit()
 				}
-			}
+			})
 		})
-		s := v.Controller.Snapshot()
-		status, _ := json.Marshal(struct {
-			playback.Snapshot
-			Owned        bool               `json:"owned"`
-			ControlError playback.ErrorCode `json:"control_error"`
-			WindowHidden bool               `json:"window_hidden"`
-		}{s, v.Controller.Active(), v.lastError, c.WindowHidden()})
+		hidden := ctx.WindowHidden()
 		// This observable text is native sampled state, not a Play-command echo.
-		gui.Text(c, "snapshot "+string(status)).Font("Menlo").FontSize(10).TextColor(ink)
-		gui.Text(c, "Synthetic fixtures only / Windows and real service access not tested").FontSize(12).TextColor(ink)
+		gui.Text(func() string {
+			status, _ := json.Marshal(struct {
+				presentation
+				WindowHidden bool `json:"window_hidden"`
+			}{current.Get(), hidden.Get()})
+			return "snapshot " + string(status)
+		}).Style(style.Font("Menlo"), style.FontSize(10), style.TextColor(ink))
+		gui.Text("Synthetic fixtures only / Windows and real service access not tested").Style(style.FontSize(12), style.TextColor(ink))
+	})
+}
+
+func (v *View) Diagnostic(name string, read func() any) {
+	current := v.current
+	gui.Text(func() string {
+		current.Get()
+		data, _ := json.Marshal(read())
+		return name + " " + string(data)
 	})
 }

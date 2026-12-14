@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/danmaku"
 	danmakuview "my-bilibili/internal/desktop/danmaku"
@@ -28,14 +29,14 @@ func newDanmakuTextHarness(t *testing.T, text string) *harness {
 	if err := h.view.Danmaku.SetEntries(1, []danmaku.Entry{{Mode: danmaku.FixedTop, Text: text, Color: 0xffffff}}); err != nil {
 		t.Fatal(err)
 	}
-	h.ui.Frame()
+	h.refresh()
 	return h
 }
 
 func wantPopup(t *testing.T, h *harness, name string) {
 	t.Helper()
-	if h.view.partsOpen != (name == "Parts") || h.view.speedOpen != (name == "Playback speed") || h.view.danmakuOpen != (name == "Danmaku") {
-		t.Fatalf("popup %q: parts=%v speed=%v danmaku=%v", name, h.view.partsOpen, h.view.speedOpen, h.view.danmakuOpen)
+	if h.view.partsOpen.Peek() != (name == "Parts") || h.view.speedOpen.Peek() != (name == "Playback speed") || h.view.danmakuOpen.Peek() != (name == "Danmaku") {
+		t.Fatalf("popup %q: parts=%v speed=%v danmaku=%v", name, h.view.partsOpen.Peek(), h.view.speedOpen.Peek(), h.view.danmakuOpen.Peek())
 	}
 }
 
@@ -47,8 +48,10 @@ func TestDanmakuFittedBoundsAndSecondControlRow(t *testing.T) {
 		full bool
 	}{{1120, 760, false}, {800, 600, false}, {800, 600, true}, {1200, 600, true}, {800, 1000, true}} {
 		h.full, plain.full = size.full, size.full
-		h.ui.SetSize(size.w, size.h)
-		plain.ui.SetSize(size.w, size.h)
+		h.ui.Resize(float32(size.w), float32(size.h))
+		plain.ui.Resize(float32(size.w), float32(size.h))
+		h.refresh()
+		plain.refresh()
 		overlay, surface, video := rect(t, h, "Danmaku overlay"), rect(t, h, "Injected surface"), rect(t, h, "Video surface")
 		if overlay != surface || overlay.X < video.X || overlay.Y < video.Y || overlay.X+overlay.W > video.X+video.W+1 || overlay.Y+overlay.H > video.Y+video.H+1 {
 			t.Fatalf("overlay is not the fitted video: overlay=%+v surface=%+v video=%+v", overlay, surface, video)
@@ -101,17 +104,19 @@ func TestDanmakuPaintsAboveSurface(t *testing.T) {
 func checkDanmakuPaintsAboveSurface(t *testing.T, text string) {
 	t.Helper()
 	h := newDanmakuTextHarness(t, text)
-	h.view.Surface = func(c *gui.Context, w, height float32) {
-		gui.Box(c).Size(w, height).Background(gui.RGB(20, 40, 60)).Label("Injected surface")
+	h.view.Surface = func(_ *gui.Context, width, height float32) {
+		gui.Box().Style(style.Width(width), style.Height(height), style.Background(style.RGB(20, 40, 60))).Label("Injected surface")
 	}
-	h.ui.Frame()
+	h.ui.Close()
+	h.ui = gui.NewTester(h.view.Render, 1120, 760)
+	t.Cleanup(h.ui.Close)
 	shown := bytes.Clone(h.ui.Image().Pix)
 	settings := h.view.Danmaku.Settings()
 	settings.Visible = false
 	if err := h.view.Danmaku.Configure(settings); err != nil {
 		t.Fatal(err)
 	}
-	h.ui.Frame()
+	h.refresh()
 	if bytes.Equal(shown, h.ui.Image().Pix) {
 		t.Fatal("overlay pixels are hidden behind the opaque video surface")
 	}
@@ -126,7 +131,7 @@ func TestDanmakuPopupExclusivity(t *testing.T) {
 			}
 			t.Run(first+" to "+second, func(t *testing.T) {
 				h := newDanmakuHarness(t)
-				h.ui.SetSize(800, 600)
+				h.ui.Resize(800, 600)
 				click(t, h, first)
 				wantPopup(t, h, first)
 				click(t, h, second)
@@ -152,8 +157,8 @@ func TestDanmakuKeyboardMenuSwitch(t *testing.T) {
 				click(t, h, second)
 				click(t, h, second)
 				wantPopup(t, h, "")
-				h.view.partsOpen, h.view.speedOpen, h.view.danmakuOpen = first == "Parts", first == "Playback speed", first == "Danmaku"
-				h.ui.Frame()
+				h.view.setMenu(map[string]*gui.Signal[bool]{"Parts": h.view.partsOpen, "Playback speed": h.view.speedOpen, "Danmaku": h.view.danmakuOpen}[first])
+				h.refresh()
 				if !h.ui.Focused(second) {
 					t.Fatal("menu anchor did not retain keyboard focus")
 				}
@@ -169,10 +174,10 @@ func TestDanmakuKeyboardMenuSwitch(t *testing.T) {
 func TestDanmakuPopupHoldsControlsAndRefreshesActivity(t *testing.T) {
 	h := newDanmakuHarness(t)
 	h.player.state.Playback.State = playback.Playing
-	h.ui.Frame()
+	h.refresh()
 	click(t, h, "Danmaku")
 	click(t, h, "Show danmaku")
-	h.ui.Move(0, 0)
+	h.ui.MoveTo(gui.Point{})
 	h.ui.Advance(4 * time.Second)
 	if h.view.controlsHeld || h.view.seek.pressed || h.view.volume.pressed || h.view.now().Sub(h.view.lastActivity) < overlayDelay {
 		t.Fatal("test did not isolate the open-popup visibility hold")
@@ -180,12 +185,13 @@ func TestDanmakuPopupHoldsControlsAndRefreshesActivity(t *testing.T) {
 	rect(t, h, "Seek position")
 	// Keep the pointer outside the player: movement must not mask the activity
 	// recorded by a settings change through the focused checkbox.
+	activity := h.view.now()
 	h.ui.Key(0, gui.KeySpace)
-	if h.view.lastActivity != h.ui.Now() || h.view.Danmaku.State().Active != 1 {
+	if h.view.lastActivity != activity || h.view.Danmaku.State().Active != 1 {
 		t.Fatal("setting change did not refresh activity and the prepared frame")
 	}
 	h.ui.Key(0, gui.KeyEscape)
-	h.ui.ClickAt(0, 0)
+	h.ui.ClickAt(gui.Point{})
 	h.ui.Advance(4 * time.Second)
 	if _, shown := h.ui.Find("Seek position"); shown {
 		t.Fatal("closed popup kept controls visible without activity or focus")
@@ -230,7 +236,7 @@ func TestDanmakuPopupOutsidePressAndVideoInput(t *testing.T) {
 				if err := h.view.Danmaku.SetUnavailable(1); err != nil {
 					t.Fatal(err)
 				}
-				h.ui.Frame()
+				h.refresh()
 			}
 			videoClick(t, h)
 			h.ui.Advance(time.Second)
@@ -238,7 +244,7 @@ func TestDanmakuPopupOutsidePressAndVideoInput(t *testing.T) {
 			h.player.calls = nil
 			videoClick(t, h)
 			h.ui.Advance(100 * time.Millisecond)
-			videoClick(t, h)
+			secondVideoClick(t, h)
 			h.ui.Advance(time.Second)
 			wantCalls(t, h)
 			if !h.full || h.fullscreenCalls != 1 {
@@ -251,7 +257,8 @@ func TestDanmakuPopupOutsidePressAndVideoInput(t *testing.T) {
 func TestDanmakuFocusedSettingsKeysAndPersistence(t *testing.T) {
 	h := newDanmakuHarness(t)
 	h.full = true
-	h.ui.SetSize(800, 600)
+	h.ui.Resize(800, 600)
+	h.refresh()
 	click(t, h, "Danmaku")
 	click(t, h, "Show danmaku")
 	h.ui.Key(0, gui.KeySpace)
@@ -293,9 +300,9 @@ func TestDanmakuFocusedSettingsKeysAndPersistence(t *testing.T) {
 	if err := h.view.Danmaku.Reset(2); err != nil {
 		t.Fatal(err)
 	}
-	h.ui.Frame()
+	h.refresh()
 	h.full = true
-	h.ui.Frame()
+	h.refresh()
 	if h.view.Danmaku.Settings() != settings {
 		t.Fatal("part or fullscreen replacement reset process settings")
 	}
@@ -307,24 +314,25 @@ func TestDanmakuClosingRetiresPopupAndCapture(t *testing.T) {
 		h := newDanmakuHarness(t)
 		click(t, h, "Danmaku")
 		slider := rect(t, h, "Danmaku opacity")
-		h.ui.Press(slider.X+slider.W/2, slider.Y+slider.H/2)
+		h.ui.Press(slider.Center(), 0)
 		settings := h.view.Danmaku.Settings()
 		h.player.state.Closing = closing
 		if !closing {
 			h.player.state.Playback.State = playback.Closed
 		}
-		h.ui.Frame()
+		h.refresh()
 		wantPopup(t, h, "")
 		if !access(t, h, "Danmaku").Disabled {
 			t.Fatal("closing left the settings trigger enabled")
 		}
-		h.ui.Move(slider.X+slider.W, slider.Y)
-		h.ui.Release(slider.X+slider.W, slider.Y)
+		point := gui.Point{X: slider.X + slider.W, Y: slider.Y}
+		h.ui.MoveTo(point)
+		h.ui.Release(point)
 		click(t, h, "Danmaku")
 		for _, key := range []gui.Key{gui.KeySpace, gui.KeyRight, gui.KeyF, gui.KeyEscape} {
 			h.ui.Key(0, key)
 		}
-		if h.view.Danmaku.Settings() != settings || h.view.danmakuOpen || h.full {
+		if h.view.Danmaku.Settings() != settings || h.view.danmakuOpen.Peek() || h.full {
 			t.Fatal("closing settings or capture remained active")
 		}
 		wantCalls(t, h)
@@ -335,7 +343,7 @@ func TestDanmakuClosedChildAndOptionalMount(t *testing.T) {
 	h := newDanmakuHarness(t)
 	click(t, h, "Danmaku")
 	h.view.Danmaku.Close()
-	h.ui.Frame()
+	h.refresh()
 	settings := h.view.Danmaku.Settings()
 	for _, label := range []string{"Show danmaku", "Danmaku opacity", "Danmaku text size", "Danmaku speed"} {
 		if !access(t, h, label).Disabled {
@@ -347,7 +355,7 @@ func TestDanmakuClosedChildAndOptionalMount(t *testing.T) {
 		t.Fatal("closed renderer changed settings")
 	}
 	h.view.Danmaku = nil
-	h.ui.Frame()
+	h.refresh()
 	wantPopup(t, h, "")
 	for _, label := range []string{"Danmaku", "Danmaku overlay", "Show danmaku"} {
 		if _, found := h.ui.Find(label); found {

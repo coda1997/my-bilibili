@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	_ "github.com/egoist/mygo/plugins/automation"
+	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/account"
 )
@@ -21,6 +22,7 @@ type fixture struct {
 	material                         account.Material
 	failSave, failVerify, failDelete bool
 	dark, large                      bool // UI-thread-only presentation switches
+	state                            *gui.Signal[receipt]
 }
 
 func compose(o options) (backend, error) {
@@ -28,7 +30,7 @@ func compose(o options) (backend, error) {
 		return backend{}, account.Invalid
 	}
 	f := &fixture{mode: account.PollWaiting}
-	return backend{gateway: f, store: f, close: func() {}, before: f.theme, after: f.render}, nil
+	return backend{gateway: f, store: f, close: func() {}, before: f.theme, after: f.render, updated: f.update}, nil
 }
 func (f *fixture) Begin(context.Context) (account.Attempt, error) {
 	f.mu.Lock()
@@ -104,8 +106,14 @@ func (f *fixture) theme(c *gui.Context) {
 	}
 	c.SetTheme(&theme)
 }
+func (f *fixture) update(state account.State) {
+	if f.state != nil {
+		f.state.Set(safeReceipt("synthetic-state", state))
+	}
+}
 func (f *fixture) render(c *gui.Context, a *application) {
-	gui.Column(c.Key("synthetic-controls")).Absolute().Left(-20000).Top(-20000).Children(func() {
+	offscreen := style.Of(style.Position(style.Absolute), style.Left(-20000), style.Top(-20000))
+	gui.Column().Key("synthetic-controls").Style(offscreen).Children(func() {
 		for _, control := range []struct {
 			key string
 			fn  func()
@@ -116,25 +124,28 @@ func (f *fixture) render(c *gui.Context, a *application) {
 			{"test-save-failure", func() { f.mu.Lock(); f.failSave = true; f.mu.Unlock() }},
 			{"test-verify-failure", func() { f.mu.Lock(); f.failVerify = true; f.mu.Unlock() }},
 			{"test-delete-failure", func() { f.mu.Lock(); f.failDelete = true; f.mu.Unlock() }},
-			{"test-dark", func() { f.dark = true }},
-			{"test-light", func() { f.dark = false }},
-			{"test-large", func() { f.large = true }},
-			{"test-normal-size", func() { f.large = false }},
+			{"test-dark", func() { f.dark = true; f.theme(c) }},
+			{"test-light", func() { f.dark = false; f.theme(c) }},
+			{"test-large", func() { f.large = true; f.theme(c) }},
+			{"test-normal-size", func() { f.large = false; f.theme(c) }},
 			{"test-small-window", func() { a.window.SetContentSize(400, 560) }},
 			{"test-close", func() { a.window.Close() }},
 		} {
-			if gui.Button(c.Key(control.key), control.key).Clicked() {
-				control.fn()
-				c.Invalidate()
-			}
+			gui.Button(control.key).Key(control.key).OnClick(control.fn)
 		}
 	})
-	themeName := "light"
-	if f.dark {
-		themeName = "dark"
-	}
-	gui.Text(c.Key("synthetic-theme"), themeName).Absolute().Left(-20000).Top(-20000).Size(1, 1)
-	encoded, _ := json.Marshal(safeReceipt("synthetic-state", a.manager.Snapshot()))
-	gui.Text(c.Key("synthetic-state"), string(encoded)).Absolute().Left(-20000).Top(-20000).Size(1, 1)
-	gui.Text(c.Key("synthetic-only-banner"), "仅用于界面验证 · 示例二维码").Absolute().Right(8).Top(4).FontSize(11)
+	gui.Text(func() string {
+		if c.Theme().Dark {
+			return "dark"
+		}
+		return "light"
+	}).Key("synthetic-theme").Style(offscreen, style.Size(1))
+	state := gui.NewSignal(safeReceipt("synthetic-state", a.manager.Snapshot()))
+	f.state = state
+	gui.OnCleanup(func() { f.state = nil })
+	gui.Text(func() string {
+		encoded, _ := json.Marshal(state.Get())
+		return string(encoded)
+	}).Key("synthetic-state").Style(offscreen, style.Size(1))
+	gui.Text("仅用于界面验证 · 示例二维码").Key("synthetic-only-banner").Style(style.Position(style.Absolute), style.Right(8), style.Top(4), style.FontSize(11))
 }

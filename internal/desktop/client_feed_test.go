@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/catalog"
 )
 
@@ -86,35 +87,35 @@ func TestLiveRecommendationReplacementViewportFocusAndBack(t *testing.T) {
 			}
 			set()
 			grid := rect(t, h.harness, "推荐视频列表")
-			h.ui.Scroll(grid.X+60, grid.Y+80, 0, 350)
+			h.ui.Scroll(gui.Point{X: grid.X + 60, Y: grid.Y + 80}, 0, 350)
 			h.ui.Frame()
-			offset := h.client.feed.scroll.Y
+			offset := h.client.feed.scroll.Y()
 			before := slices.Clone(h.client.feed.cards)
 			click(t, h.harness, "换一换")
 			state.Refreshing = true
 			set()
-			if !access(t, h.harness, "换一换").Disabled || h.client.feed.scroll.Y != offset {
+			if !access(t, h.harness, "换一换").Disabled || h.client.feed.scroll.Y() != offset {
 				t.Fatal("pending refresh lost viewport")
 			}
 			state.Refreshing, state.Phase, state.Error, state.Retryable, state.LifecycleRevision = false, catalog.RecommendationFailed, catalog.Network, true, 2
 			set()
-			if h.client.feed.scroll.Y != offset || !slices.Equal(before, h.client.feed.cards) || !h.ui.HasText(contentMessage(catalog.Network)) {
+			if h.client.feed.scroll.Y() != offset || !slices.Equal(before, h.client.feed.cards) || !h.ui.HasText(contentMessage(catalog.Network)) {
 				t.Fatal("refresh error replaced batch/viewport")
 			}
 			state.Phase, state.Error, state.Retryable, state.Videos, state.LifecycleRevision = catalog.RecommendationReady, catalog.None, false, liveGridCards(13), 3
 			set()
 			h.ui.Frame()
-			if h.client.feed.scroll.Y != 0 || h.client.feed.cards[0].ID != "BV0000000013" || len(h.client.feed.cards) != 12 || !h.ui.Focused("换一换") || refreshes != 1 {
-				t.Fatal("replacement did not reset/replace/focus", h.client.feed.scroll.Y, h.ui.Focused("换一换"))
+			if h.client.feed.scroll.Y() != 0 || h.client.feed.cards[0].ID != "BV0000000013" || len(h.client.feed.cards) != 12 || !h.ui.Focused("换一换") || refreshes != 1 {
+				t.Fatal("replacement did not reset/replace/focus", h.client.feed.scroll.Y(), h.ui.Focused("换一换"))
 			}
 			grid = rect(t, h.harness, "推荐视频列表")
-			h.ui.Scroll(grid.X+60, grid.Y+80, 0, 350)
+			h.ui.Scroll(gui.Point{X: grid.X + 60, Y: grid.Y + 80}, 0, 350)
 			h.ui.Frame()
 			mark := h.client.feed.bookmark()
 			n := h.client.feed.index(mark.anchor) + 13
 			label := fmt.Sprintf("推荐 %02d · 作者 · 00:30", n)
 			card := rect(t, h.harness, label)
-			h.ui.ClickAt(card.X+20, card.Y+card.H/2)
+			h.ui.ClickAt(gui.Point{X: card.X + 20, Y: card.Y + card.H/2})
 			// Route exit changes lifecycle revision but does not commit a new batch.
 			state.LifecycleRevision++
 			set()
@@ -129,10 +130,10 @@ func TestLiveRecommendationReplacementViewportFocusAndBack(t *testing.T) {
 			}
 			// A pointer captured on an old batch control cannot activate its successor.
 			r := rect(t, h.harness, "换一换")
-			h.ui.Press(r.X+10, r.Y+10)
+			h.ui.Press(gui.Point{X: r.X + 10, Y: r.Y + 10}, 0)
 			state.LifecycleRevision++
 			set()
-			h.ui.Release(r.X+10, r.Y+10)
+			h.ui.Release(gui.Point{X: r.X + 10, Y: r.Y + 10})
 			h.ui.Frame()
 			if refreshes != 1 {
 				t.Fatal("old control capture activated replacement")
@@ -150,9 +151,9 @@ func TestCanceledRecommendationReplacementRetainsViewportAcrossRouteReturn(t *te
 	}
 	set()
 	grid := rect(t, h.harness, "推荐视频列表")
-	h.ui.Scroll(grid.X+60, grid.Y+80, 0, 350)
+	h.ui.Scroll(gui.Point{X: grid.X + 60, Y: grid.Y + 80}, 0, 350)
 	h.ui.Frame()
-	offset := h.client.feed.scroll.Y
+	offset := h.client.feed.scroll.Y()
 	click(t, h.harness, "换一换")
 	state.Generation, state.Refreshing = 2, true
 	set()
@@ -161,7 +162,7 @@ func TestCanceledRecommendationReplacementRetainsViewportAcrossRouteReturn(t *te
 	set()
 	h.client.ShowRecommendations()
 	h.ui.Frame()
-	if h.client.feed.scroll.Y != offset {
-		t.Fatal("canceled replacement was treated as a committed batch", offset, h.client.feed.scroll.Y)
+	if h.client.feed.scroll.Y() != offset {
+		t.Fatal("canceled replacement was treated as a committed batch", offset, h.client.feed.scroll.Y())
 	}
 }

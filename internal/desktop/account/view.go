@@ -6,6 +6,7 @@ import (
 	"image"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"github.com/skip2/go-qrcode"
 	domain "my-bilibili/internal/account"
@@ -29,6 +30,23 @@ type View struct {
 	phase           domain.Phase
 	actionError     domain.Code
 	confirmLogout   bool
+	context         *gui.Context
+	width           float32
+	current         *gui.Signal[presentation]
+}
+
+type actionState struct {
+	domain.State
+	confirmLogout bool
+}
+
+type presentation struct {
+	visible              bool
+	heading, body        string
+	bitmap               *gui.Bitmap
+	expires              time.Time
+	qrError, actionError domain.Code
+	actions              actionState
 }
 
 func New(controller domain.Controller, requestClose func(bool)) *View {
@@ -71,9 +89,8 @@ func (v *View) syncQR(s domain.State, now time.Time, limit int) bool {
 	v.bitmap = gui.NewBitmap(img).Pixelated()
 	return false
 }
-func (v *View) action(c *gui.Context, fn func() error) {
+func (v *View) action(fn func() error) {
 	v.actionError = actionCode(fn())
-	c.Invalidate()
 }
 func actionCode(err error) domain.Code {
 	if err == nil {
@@ -160,14 +177,9 @@ func safeError(code domain.Code) string {
 		return "操作未完成，请重试。"
 	}
 }
-func (v *View) Render(c *gui.Context) {
-	width, _ := c.Size()
-	v.RenderSized(c, width)
-}
-
-func (v *View) RenderSized(c *gui.Context, width float32) {
+func (v *View) snapshot() presentation {
 	if !v.visible {
-		return
+		return presentation{}
 	}
 	s := v.controller.Snapshot()
 	if v.phase != s.Phase || v.stateGeneration != s.Generation {
@@ -176,8 +188,13 @@ func (v *View) RenderSized(c *gui.Context, width float32) {
 		v.phase = s.Phase
 		v.stateGeneration = s.Generation
 	}
-	width = max(float32(1), width-48)
-	expired := v.syncQR(s, c.Now(), int(min(float32(320), width)))
+	expired := v.syncQR(s, v.context.Now(), int(min(float32(320), v.width)))
+	s.QR = domain.QR{}
+	var expires time.Time
+	if !expired && (s.Phase == domain.Waiting || s.Phase == domain.Scanned) {
+		expires = s.ExpiresAt
+	}
+	s.ExpiresAt = time.Time{}
 	heading, body := status(s)
 	if v.embedded {
 		switch s.Phase {
@@ -194,46 +211,89 @@ func (v *View) RenderSized(c *gui.Context, width float32) {
 	if s.CloseRequested && s.Busy {
 		body += " 操作结束后会关闭窗口。"
 	}
-	theme := c.Theme()
-	gui.Scroll(c.Key("login-scroll")).Fill().Padding(24).Gap(16).Background(theme.Background).Children(func() {
-		gui.Column(c).Width(width).Gap(8).Children(func() {
-			gui.Text(c, "My Bilibili").FontSize(20).TextColor(theme.Text)
-			gui.Text(c.Key("login-status"), heading).Width(width).FontSize(18).TextColor(theme.Text)
-			gui.Text(c.Key("login-explanation"), body).Width(width).FontSize(13).TextColor(theme.TextMuted)
-		})
-		if v.bitmap != nil {
-			size, _ := v.bitmap.Size()
-			gui.Row(c).Width(width).Justify(gui.Center).Children(func() {
-				gui.Box(c.Key("login-qr")).Size(float32(size), float32(size)).Background(gui.RGB(255, 255, 255)).Role(gui.RoleImage).Label("扫码登录二维码").Children(func() { gui.Image(c, v.bitmap).Size(float32(size), float32(size)) })
-			})
+	return presentation{
+		visible: true, heading: heading, body: body, bitmap: v.bitmap, expires: expires,
+		qrError: v.qrError, actionError: v.actionError, actions: actionState{State: s, confirmLogout: v.confirmLogout},
+	}
+}
+
+func (v *View) Refresh() {
+	if v.current != nil {
+		v.current.Set(v.snapshot())
+	}
+}
+
+func (v *View) Render() {
+	ctx := gui.Current()
+	gui.DynamicOn(func() float32 { return ctx.Size().Get().Width }, func(width float32) { v.RenderSized(ctx, width) })
+}
+
+func (v *View) RenderSized(c *gui.Context, width float32) {
+	width = max(float32(1), width-48)
+	v.context, v.width = c, width
+	current := gui.NewSignal(v.snapshot())
+	v.current = current
+	gui.OnCleanup(func() {
+		if v.current == current {
+			v.current, v.context = nil, nil
+			v.clearQR()
 		}
-		if v.qrError != domain.None {
-			gui.Text(c.Key("login-qr-error"), "二维码暂时无法显示，请取消后重试。").Width(width).FontSize(13).TextColor(theme.Danger)
-		}
-		if text := safeError(s.Error); text != "" {
-			gui.Text(c.Key("login-error"), text).Width(width).FontSize(13).TextColor(theme.Danger)
-		}
-		if text := safeError(v.actionError); text != "" {
-			gui.Text(c.Key("login-action-error"), text).Width(width).FontSize(13).TextColor(theme.Danger)
-		}
-		gui.Column(c.Key("login-actions")).Width(width).Gap(10).Children(func() { v.actions(c, s, width) })
-		gui.Text(c, "登录仅保存在这台 Mac 的钥匙串中。会话失效时需要重新登录。").Width(width).FontSize(13).TextColor(theme.TextMuted)
 	})
-	if s.Phase != domain.Done {
-		c.After(100 * time.Millisecond)
-	}
+	gui.Watch(func() time.Time { return current.Get().expires }, func(expires, _ time.Time) {
+		if !expires.IsZero() {
+			gui.OnCleanup(c.After(expires.Sub(c.Now()), v.Refresh))
+		}
+	})
+	gui.Show(func() bool { return current.Get().visible }, func() {
+		gui.ScrollView().Key("login-scroll").Style(style.Size(style.Fill), style.Padding(24), style.Gap(16), style.Background(style.Palette.Background)).Children(func() {
+			gui.Column().Style(style.Width(width), style.Gap(8)).Children(func() {
+				gui.Text("My Bilibili").Style(style.FontSize(20), style.TextColor(style.Palette.Text))
+				gui.Text(func() string { return current.Get().heading }).Key("login-status").Style(style.Width(width), style.FontSize(18), style.TextColor(style.Palette.Text))
+				gui.Text(func() string { return current.Get().body }).Key("login-explanation").Style(style.Width(width), style.FontSize(13), style.TextColor(style.Palette.TextMuted))
+			})
+			gui.DynamicOn(func() *gui.Bitmap { return current.Get().bitmap }, func(bitmap *gui.Bitmap) {
+				if bitmap == nil {
+					return
+				}
+				size, _ := bitmap.Size()
+				gui.Row().Style(style.Width(width), style.Justify(style.Center)).Children(func() {
+					gui.Box().Key("login-qr").Style(style.Size(float32(size)), style.Background(style.RGB(255, 255, 255))).Role(gui.RoleImage).Label("扫码登录二维码").Children(func() {
+						gui.Image(bitmap).Style(style.Size(float32(size)))
+					})
+				})
+			})
+			errorStyle := style.Of(style.Width(width), style.FontSize(13), style.TextColor(style.Palette.Danger))
+			gui.Show(func() bool { return current.Get().qrError != domain.None }, func() {
+				gui.Text("二维码暂时无法显示，请取消后重试。").Key("login-qr-error").Style(errorStyle)
+			})
+			gui.Show(func() bool { return current.Get().actions.Error != domain.None }, func() {
+				gui.Text(func() string { return safeError(current.Get().actions.Error) }).Key("login-error").Style(errorStyle)
+			})
+			gui.Show(func() bool { return current.Get().actionError != domain.None }, func() {
+				gui.Text(func() string { return safeError(current.Get().actionError) }).Key("login-action-error").Style(errorStyle)
+			})
+			gui.Column().Key("login-actions").Style(style.Width(width), style.Gap(10)).Children(func() {
+				gui.DynamicOn(func() actionState { return current.Get().actions }, func(state actionState) { v.actions(state, width) })
+			})
+			gui.Text("登录仅保存在这台 Mac 的钥匙串中。会话失效时需要重新登录。").Style(style.Width(width), style.FontSize(13), style.TextColor(style.Palette.TextMuted))
+		})
+	})
 }
-func (v *View) button(c *gui.Context, key, label string, disabled bool, fn func()) {
-	if gui.Button(c.Key(key), label).Height(36).MinWidth(180).Disabled(disabled).Clicked() {
-		fn()
-	}
+
+func (v *View) button(key, label string, disabled bool, fn func()) {
+	gui.Button(label).Key(key).Style(style.Height(36), style.MinWidth(180)).Disabled(disabled).OnClick(func() {
+		if v.visible {
+			fn()
+			v.Refresh()
+		}
+	})
 }
-func (v *View) actions(c *gui.Context, s domain.State, width float32) {
-	act := func(key, label string, fn func() error) { v.button(c, key, label, s.Busy, func() { v.action(c, fn) }) }
-	if v.confirmLogout {
-		gui.Text(c, "退出会移除已保存的登录，下次需要重新扫码。是否继续？").Width(width).FontSize(13).TextColor(c.Theme().Text)
-		v.button(c, "cancel-logout", "取消退出", false, func() { v.confirmLogout = false; c.Invalidate() })
-		v.button(c, "confirm-logout", "确认退出登录", s.Busy, func() { v.confirmLogout = false; v.action(c, v.controller.Logout) })
+func (v *View) actions(s actionState, width float32) {
+	act := func(key, label string, fn func() error) { v.button(key, label, s.Busy, func() { v.action(fn) }) }
+	if s.confirmLogout {
+		gui.Text("退出会移除已保存的登录，下次需要重新扫码。是否继续？").Style(style.Width(width), style.FontSize(13), style.TextColor(style.Palette.Text))
+		v.button("cancel-logout", "取消退出", false, func() { v.confirmLogout = false })
+		v.button("confirm-logout", "确认退出登录", s.Busy, func() { v.confirmLogout = false; v.action(v.controller.Logout) })
 		return
 	}
 	switch s.Phase {
@@ -248,29 +308,29 @@ func (v *View) actions(c *gui.Context, s domain.State, width float32) {
 			act("begin-login", "重新生成二维码", v.controller.Begin)
 		}
 	case domain.Generating, domain.Waiting, domain.Scanned:
-		v.button(c, "cancel-login", "取消本次登录", false, func() { v.clearQR(); v.action(c, v.controller.Cancel) })
+		v.button("cancel-login", "取消本次登录", false, func() { v.clearQR(); v.action(v.controller.Cancel) })
 	case domain.Verifying:
 		if !s.Unsaved {
-			v.button(c, "cancel-verify", "取消检查", false, func() { v.action(c, v.controller.Cancel) })
+			v.button("cancel-verify", "取消检查", false, func() { v.action(v.controller.Cancel) })
 		}
 	case domain.SaveFailed:
 		act("retry-save", "重试保存", v.controller.RetrySave)
 		if !v.embedded {
-			v.button(c, "discard-close", "放弃并关闭", s.Busy, func() { v.clearQR(); v.requestClose(true) })
+			v.button("discard-close", "放弃并关闭", s.Busy, func() { v.clearQR(); v.requestClose(true) })
 			return
 		}
-		v.button(c, "discard-attempt", "放弃本次登录", s.Busy || !s.Unsaved, func() { v.clearQR(); v.action(c, v.discardUnsaved) })
+		v.button("discard-attempt", "放弃本次登录", s.Busy || !s.Unsaved, func() { v.clearQR(); v.action(v.discardUnsaved) })
 	case domain.VerifyFailed:
 		act("retry-verify", "重新检查登录", v.controller.RetryVerify)
 	case domain.DeleteFailed:
 		act("retry-logout", "重试退出", v.controller.Logout)
 		if !v.embedded {
-			v.button(c, "retained-close", "保留登录并关闭", s.Busy, func() { v.clearQR(); v.requestClose(true) })
+			v.button("retained-close", "保留登录并关闭", s.Busy, func() { v.clearQR(); v.requestClose(true) })
 			return
 		}
 	}
 	if s.Stored && !s.Busy && (s.Phase == domain.SignedIn || s.Phase == domain.VerifyFailed || s.Phase == domain.Expired) {
-		v.button(c, "logout", "退出登录…", false, func() { v.confirmLogout = true; c.Invalidate() })
+		v.button("logout", "退出登录…", false, func() { v.confirmLogout = true })
 	}
 	if s.Phase != domain.Done {
 		label := "关闭窗口"
@@ -280,13 +340,12 @@ func (v *View) actions(c *gui.Context, s domain.State, width float32) {
 		if s.Phase == domain.SignedIn {
 			label = "完成"
 		}
-		v.button(c, "close-login", label, false, func() {
+		v.button("close-login", label, false, func() {
 			if v.embedded {
 				_ = v.Hide() // The safe cancellation result remains in actionError.
 				if v.dismiss != nil {
 					v.dismiss()
 				}
-				c.Invalidate()
 				return
 			}
 			v.clearQR()

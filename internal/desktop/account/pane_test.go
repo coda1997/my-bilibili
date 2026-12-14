@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	gui "github.com/egoist/mygo/ui"
 	domain "my-bilibili/internal/account"
@@ -37,16 +38,18 @@ type paneHarness struct {
 	dismissedAfterHide bool
 }
 
-func pane(s domain.State) *paneHarness {
+func pane(test *testing.T, s domain.State) *paneHarness {
+	test.Helper()
 	h := &paneHarness{controller: &paneController{fakeController: &fakeController{state: s}}}
 	h.view = NewPane(h.controller, func() {
 		h.dismisses++
 		h.dismissedAfterHide = !h.view.Visible() && h.view.bitmap == nil && h.view.qr.Empty()
 	})
 	h.ui = gui.NewTester(h.view.Render, 440, 640)
+	test.Cleanup(h.ui.Close)
 	return h
 }
-func (h *paneHarness) show() { h.view.Show(); h.ui.Frame() }
+func (h *paneHarness) show() { h.view.Show(); h.view.Refresh(); h.ui.Frame() }
 func paneClick(t *testing.T, h *paneHarness, label string) {
 	t.Helper()
 	if h.ui.Click(label) != nil {
@@ -60,7 +63,7 @@ func safePane(t *testing.T, h *paneHarness) {
 }
 
 func TestPaneConstructionShowAndHiddenRenderArePure(t *testing.T) {
-	h := pane(domain.State{Phase: domain.Waiting, QR: domain.NewQR(privateQR), Generation: 1, Busy: true})
+	h := pane(t, domain.State{Phase: domain.Waiting, QR: domain.NewQR(privateQR), Generation: 1, Busy: true})
 	if h.view.Visible() || h.controller.reads != 0 || len(h.controller.calls) != 0 || len(h.ui.Texts()) != 0 {
 		t.Fatal("constructing hidden pane observed or changed account")
 	}
@@ -71,6 +74,7 @@ func TestPaneConstructionShowAndHiddenRenderArePure(t *testing.T) {
 	if h.controller.reads != 0 || len(h.controller.calls) != 0 {
 		t.Fatal("Show started account work")
 	}
+	h.view.Refresh()
 	h.ui.Frame()
 	if h.view.bitmap == nil || !h.view.Visible() {
 		t.Fatal("shown QR missing")
@@ -88,6 +92,7 @@ func TestPaneConstructionShowAndHiddenRenderArePure(t *testing.T) {
 	}
 	reads := h.controller.reads
 	h.controller.state = domain.State{Phase: domain.Waiting, QR: domain.NewQR(privateQR), Generation: 2, Busy: true}
+	h.view.Refresh()
 	h.ui.Frame()
 	if len(h.ui.Texts()) != 0 || h.controller.reads != reads || h.view.bitmap != nil || !h.view.qr.Empty() {
 		t.Fatal("late QR was retained/rendered while hidden")
@@ -102,9 +107,39 @@ func TestPaneConstructionShowAndHiddenRenderArePure(t *testing.T) {
 	}
 }
 
+func TestUnmountDropsChallengeAndRetiresExpiry(test *testing.T) {
+	controller := &paneController{fakeController: &fakeController{state: domain.State{Phase: domain.Waiting, QR: domain.NewQR(privateQR), Busy: true}}}
+	view := NewPane(controller, nil)
+	view.Show()
+	view.Refresh()
+	if controller.reads != 0 {
+		test.Fatal("unmounted refresh read the controller")
+	}
+	visible := gui.NewSignal(true)
+	screen := gui.NewTester(func() { gui.Show(visible, view.Render) }, 440, 640)
+	test.Cleanup(screen.Close)
+	controller.state.ExpiresAt = view.context.Now().Add(time.Second)
+	view.Refresh()
+	screen.Frame()
+	if view.bitmap == nil || view.qr.Empty() {
+		test.Fatal("active challenge missing")
+	}
+	visible.Set(false)
+	screen.Frame()
+	if view.bitmap != nil || !view.qr.Empty() || view.current != nil || view.context != nil {
+		test.Fatal("unmounted view retained challenge or window")
+	}
+	reads := controller.reads
+	view.Refresh()
+	screen.Advance(2 * time.Second)
+	if controller.reads != reads || len(controller.calls) != 0 || len(screen.Texts()) != 0 {
+		test.Fatal("unmounted expiry callback touched the controller or screen")
+	}
+}
+
 func TestHideCancelsOnlyActiveQRPhases(t *testing.T) {
 	for _, phase := range []domain.Phase{domain.Initial, domain.Restoring, domain.Generating, domain.Waiting, domain.Scanned, domain.Saving, domain.SaveFailed, domain.Verifying, domain.VerifyFailed, domain.SignedIn, domain.Expired, domain.SigningOut, domain.DeleteFailed, domain.Canceling, domain.Closing, domain.Done} {
-		h := pane(domain.State{Phase: domain.Waiting, QR: domain.NewQR(privateQR), Generation: 1, Busy: true})
+		h := pane(t, domain.State{Phase: domain.Waiting, QR: domain.NewQR(privateQR), Generation: 1, Busy: true})
 		h.show()
 		h.view.confirmLogout = true
 		h.controller.state = domain.State{Phase: phase, Stored: true, Unsaved: phase == domain.Saving || phase == domain.SaveFailed, Busy: true}
@@ -134,7 +169,7 @@ func TestPaneDismissButtonsPreserveReusableController(t *testing.T) {
 		{domain.State{Phase: domain.SaveFailed, Unsaved: true}, "关闭面板", nil},
 		{domain.State{Phase: domain.DeleteFailed, Stored: true}, "关闭面板", nil},
 	} {
-		h := pane(item.state)
+		h := pane(t, item.state)
 		h.show()
 		paneClick(t, h, item.label)
 		if h.view.Visible() || h.dismisses != 1 || !h.dismissedAfterHide || h.controller.closes != 0 || !reflect.DeepEqual(h.controller.calls, item.want) {
@@ -153,7 +188,7 @@ func TestPaneDismissButtonsPreserveReusableController(t *testing.T) {
 
 func TestPaneDiscardIsExplicitIdleAndDoesNotClose(t *testing.T) {
 	for _, stored := range []bool{false, true} {
-		h := pane(domain.State{Phase: domain.SaveFailed, Unsaved: true, Stored: stored})
+		h := pane(t, domain.State{Phase: domain.SaveFailed, Unsaved: true, Stored: stored})
 		h.show()
 		if len(h.controller.calls) != 0 {
 			t.Fatal("render discarded credentials")
@@ -168,14 +203,14 @@ func TestPaneDiscardIsExplicitIdleAndDoesNotClose(t *testing.T) {
 		}
 	}
 	for _, state := range []domain.State{{Phase: domain.SaveFailed, Unsaved: true, Busy: true}, {Phase: domain.SaveFailed, Unsaved: false}} {
-		h := pane(state)
+		h := pane(t, state)
 		h.show()
 		paneClick(t, h, "放弃本次登录")
 		if len(h.controller.calls) != 0 {
 			t.Fatal("busy or absent unsaved attempt was discarded")
 		}
 	}
-	h := pane(domain.State{Phase: domain.SaveFailed, Unsaved: true})
+	h := pane(t, domain.State{Phase: domain.SaveFailed, Unsaved: true})
 	h.controller.err = domain.Busy
 	h.show()
 	paneClick(t, h, "放弃本次登录")
@@ -186,8 +221,8 @@ func TestPaneDiscardIsExplicitIdleAndDoesNotClose(t *testing.T) {
 
 func TestUnconfirmedSaveCopyDoesNotClaimAbsentPersistence(t *testing.T) {
 	s := domain.State{Phase: domain.SaveFailed, Unsaved: true, Error: domain.Storage}
-	standalone := harness(s)
-	embedded := pane(s)
+	standalone := harness(t, s)
+	embedded := pane(t, s)
 	embedded.show()
 	for _, ui := range []*gui.Tester{standalone.ui, embedded.ui} {
 		text := strings.Join(ui.Texts(), " ")
@@ -205,7 +240,7 @@ func TestHideErrorsAreSafeAndConfirmationIsRetired(t *testing.T) {
 		err  error
 		want domain.Code
 	}{{errors.New("PRIVATE_CONTROLLER_ERROR"), domain.Invalid}, {domain.Code("PRIVATE_CONTROLLER_ERROR"), domain.Invalid}, {domain.Busy, domain.Busy}} {
-		h := pane(domain.State{Phase: domain.Waiting, QR: domain.NewQR(privateQR), Generation: 1, Busy: true})
+		h := pane(t, domain.State{Phase: domain.Waiting, QR: domain.NewQR(privateQR), Generation: 1, Busy: true})
 		h.show()
 		h.controller.err = item.err
 		if h.view.Hide() != item.want || h.view.actionError != item.want || h.view.Visible() || h.view.bitmap != nil || h.controller.closes != 0 {
@@ -214,7 +249,7 @@ func TestHideErrorsAreSafeAndConfirmationIsRetired(t *testing.T) {
 		h.show()
 		safePane(t, h)
 	}
-	h := pane(domain.State{Phase: domain.SignedIn, Stored: true, Generation: 7})
+	h := pane(t, domain.State{Phase: domain.SignedIn, Stored: true, Generation: 7})
 	h.show()
 	paneClick(t, h, "退出登录…")
 	if !h.view.confirmLogout {
@@ -231,7 +266,7 @@ func TestHideErrorsAreSafeAndConfirmationIsRetired(t *testing.T) {
 
 func TestPaneUsesControllerPortAndCannotBypassMutationRefusal(t *testing.T) {
 	// This is a test-only refusal port, not a production verification mode.
-	h := pane(domain.State{Phase: domain.SignedOut})
+	h := pane(t, domain.State{Phase: domain.SignedOut})
 	h.controller.err = domain.Invalid
 	h.show()
 	paneClick(t, h, "开始扫码登录")
@@ -243,12 +278,12 @@ func TestPaneUsesControllerPortAndCannotBypassMutationRefusal(t *testing.T) {
 
 func TestPaneKeyboardAndHiddenActions(t *testing.T) {
 	for _, dark := range []bool{false, true} {
-		h := pane(domain.State{Phase: domain.SignedOut})
+		h := pane(t, domain.State{Phase: domain.SignedOut})
 		h.show()
 		h.ui.SetDark(dark)
 		for _, size := range [][2]int{{320, 560}, {440, 640}, {800, 600}} {
-			h.ui.SetSize(size[0], size[1])
-			access, ok := h.ui.Access("开始扫码登录")
+			h.ui.Resize(float32(size[0]), float32(size[1]))
+			access, ok := h.ui.AccessNamed("开始扫码登录")
 			if !ok || !access.Focusable || access.Bounds.X < 0 || access.Bounds.X+access.Bounds.W > float32(size[0]) {
 				t.Fatal("pane action did not fit or accept focus")
 			}

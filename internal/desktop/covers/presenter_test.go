@@ -103,7 +103,8 @@ func TestPureConstructionStateRenderAndExplicitTick(t *testing.T) {
 	if err := p.SetVisible([]string{"opaque-one"}); err != nil {
 		t.Fatal(err)
 	}
-	ui := gui.NewTester(func(c *gui.Context) { p.Render(c, "opaque-one", 80, 45) }, 120, 80)
+	ui := gui.NewTester(func() { p.Render(gui.Current(), "opaque-one", 80, 45) }, 120, 80)
+	t.Cleanup(ui.Close)
 	for range 10 {
 		ui.Frame()
 		p.State()
@@ -175,13 +176,27 @@ func TestBoundedAdmissionNoRepaintRefetchAndEvictBeforeAdd(t *testing.T) {
 		t.Fatalf("initial admission %+v calls %d", state, source.count())
 	}
 	ids[0] = "cover-0"
-	ui := gui.NewTester(func(c *gui.Context) {
-		gui.Column(c).Children(func() {
+	ui := gui.NewTester(func() {
+		gui.Column().Children(func() {
 			for _, id := range ids {
-				p.Render(c, id, 12, 8)
+				p.Render(gui.Current(), id, 12, 8)
 			}
 		})
 	}, 100, 220)
+	t.Cleanup(ui.Close)
+	countImages := func() int {
+		ui.Frame()
+		count := 0
+		for _, item := range ui.AccessAll() {
+			if item.Role == gui.RoleImage && item.Name == "视频封面" {
+				count++
+			}
+		}
+		return count
+	}
+	if countImages() != 12 {
+		t.Fatal("mounted cards did not show the cached images")
+	}
 	generation := p.State().Generation
 	for range 100 {
 		p.SetVisible(ids)
@@ -200,10 +215,16 @@ func TestBoundedAdmissionNoRepaintRefetchAndEvictBeforeAdd(t *testing.T) {
 	if _, ok := p.cache["cover-11"]; ok {
 		t.Fatal("retained displaced entry")
 	}
+	if countImages() != 11 {
+		t.Fatal("evicted cover remained mounted")
+	}
 	p.SetVisible(ids[:12])
 	settle(t, p)
 	if source.count() != 14 {
 		t.Fatal("genuine re-entry did not allow loading")
+	}
+	if countImages() != 12 {
+		t.Fatal("reloaded cover did not replace its placeholder")
 	}
 }
 

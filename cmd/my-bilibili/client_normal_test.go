@@ -117,7 +117,7 @@ func TestNormalRecommendationCompositionUsesGuestAdapterAndVisiblePublicCovers(t
 			if coldCalls != 3 {
 				t.Fatal("cold load made extra calls or fetched hidden covers", coldCalls)
 			}
-			ui := gui.NewTester(a.render, 800, 600)
+			ui := gui.NewTester(a.testView, 800, 600)
 			ui.Frame()
 			if picture == "http://i0.hdslb.com/bfs/archive/synthetic.png" {
 				if len(c.coverDemand) != 1 {
@@ -172,7 +172,7 @@ func TestNormalReadonlyVerifierDoesNotConstructRecommendations(t *testing.T) {
 	a := &clientApplication{core: c, backend: b}
 	a.wireShell()
 	a.syncViews()
-	ui := gui.NewTester(a.render, 800, 600)
+	ui := gui.NewTester(a.testView, 800, 600)
 	ui.Frame()
 	if c.group.feed != nil || a.shell.RecommendationsVisible() || c.config.metrics.api.snapshot().calls != 0 || c.config.metrics.cover.snapshot().calls != 0 {
 		t.Fatal("P0 verifier admitted feed or cover work")

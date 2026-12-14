@@ -108,7 +108,7 @@ func TestClientFeedRouteRevisionsReplacementRetryAndReturn(t *testing.T) {
 	if h.core.refreshFeed(scope, failed.LifecycleRevision) != catalog.Invalid {
 		t.Fatal("prior route control admitted")
 	}
-	ui := gui.NewTester(a.render, 800, 600)
+	ui := gui.NewTester(a.testView, 800, 600)
 	ui.Frame()
 	data, _ := json.Marshal(a.clientObservation())
 	if o, err := previewbundle.ParseClientObservation(data); err != nil || o.FeedCalls != 3 || o.FeedPhase != "ready" || o.FeedCount != 1 {
@@ -208,7 +208,7 @@ func TestClientFeedEligibilityRequiresConfirmedGuestAndSignedInNotice(t *testing
 	a := &clientApplication{core: h.core}
 	a.wireShell()
 	a.syncViews()
-	ui := gui.NewTester(a.render, 800, 600)
+	ui := gui.NewTester(a.testView, 800, 600)
 	ui.Frame()
 	if !a.shell.RecommendationsVisible() || !ui.HasText("已登录账号的首页推荐尚未开放") || len(a.shell.VisibleCoverIDs()) != 0 || h.core.group.feed.Metrics().Calls != 0 || h.core.config.metrics.cover.snapshot().calls != 0 {
 		t.Fatal("signed-in notice or request isolation")
@@ -232,6 +232,39 @@ func (feedWaitingAttempt) Poll(ctx context.Context) (account.PollResult, error) 
 	return account.PollResult{}, ctx.Err()
 }
 func (feedWaitingAttempt) Close() {}
+
+func TestClientFeedReturnBeforeNextTickHidesSignedOutCards(t *testing.T) {
+	harness := newCoreHarness(t, false)
+	source := configureHeldFeed(harness)
+	defer close(source.replies)
+	harness.core.account = account.NewWithPublisher(&feedWaitingGateway{}, harness.accountStore, harness.core.config.service)
+	startCore(t, harness)
+	client := shellForCore(harness)
+	receiveFeedCall(t, source)
+	source.replies <- feedReply{cards: feedCards("BV0000000001")}
+	waitCore(t, harness.core, func() bool { return harness.core.group.feed.State().Phase == catalog.RecommendationReady })
+	client.syncViews()
+	ui := gui.NewTester(client.render, 800, 600)
+	defer ui.Close()
+	ui.Frame()
+	if !ui.HasText("合成推荐") || !ui.HasText("换一换") || len(client.shell.VisibleCoverIDs()) != 1 {
+		t.Fatal("guest feed did not mount")
+	}
+	client.shell.ShowAccount()
+	ui.Frame()
+	controller := clientAccountController{harness.core}
+	if err := controller.Begin(); err != nil {
+		t.Fatal(err)
+	}
+	client.shell.DismissAccount()
+	ui.Frame()
+	if !controller.Snapshot().Busy || !client.shell.RecommendationsVisible() || !ui.HasText(harness.core.feedNotice()) {
+		t.Fatal("return during login did not show the pending account notice")
+	}
+	if ui.HasText("合成推荐") || ui.HasText("换一换") || len(client.shell.VisibleCoverIDs()) != 0 {
+		t.Fatal("return to recommendations displayed the guest feed before the next tick")
+	}
+}
 
 func TestClientFeedEligibilityLossClearsOldBatchAndPreservesScopeRestriction(t *testing.T) {
 	for _, blocked := range []bool{false, true} {
@@ -320,7 +353,7 @@ func TestClientFeedUnresolvedAccountPhasesMakeNoRequests(t *testing.T) {
 				return h.core.account.Snapshot().Phase == phase && !h.core.account.Snapshot().Busy && h.core.group != nil && !h.core.group.retiring && !h.core.group.scope.State().Closed
 			})
 			a := shellForCore(h)
-			ui := gui.NewTester(a.render, 800, 600)
+			ui := gui.NewTester(a.testView, 800, 600)
 			ui.Frame()
 			if !a.shell.RecommendationsVisible() || h.core.feedEligible() || h.core.group.feed.Metrics().Calls != 0 || len(a.shell.VisibleCoverIDs()) != 0 || h.core.config.metrics.cover.snapshot().calls != 0 {
 				t.Fatal("ineligible account requested feed/cover", phase)
@@ -355,7 +388,7 @@ func TestClientRecommendationCoverScopeSwapWaitsAndDropsLatePixels(t *testing.T)
 	s.replies <- feedReply{cards: feedCards("BV0000000001")}
 	waitCore(t, h.core, func() bool { return h.core.group.feed.State().Phase == catalog.RecommendationReady })
 	a.syncViews()
-	ui := gui.NewTester(a.render, 800, 600)
+	ui := gui.NewTester(a.testView, 800, 600)
 	ui.Frame()
 	old := h.core.group
 	waitCore(t, h.core, func() bool { return len(cover.entered) > 0 })

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/account"
 	"my-bilibili/internal/catalog"
@@ -39,7 +40,7 @@ const (
 
 // Client mounts the feature views on the UI thread. It never starts or closes
 // their controllers, performs I/O, or owns the native window. Show methods are
-// explicit transitions; their caller invalidates the window when used externally.
+// explicit transitions.
 type Client struct {
 	Catalog                    *catalogview.View
 	History                    *historyview.View
@@ -55,10 +56,13 @@ type Client struct {
 	sidebarHidden           bool
 	mountedFullscreen       bool
 	mounted                 *View
-	playerEpoch             uint64
+	paneEpoch               uint64
 	paneNotice              bool
 	navigationError         catalog.Code
-	query                   string
+	query                   *gui.Signal[string]
+	presentation            *gui.Signal[clientPresentation]
+	status                  func() ClientStatus
+	nextFrame               *gui.FrameLoop
 	focusField, focusRoute  bool
 	openFromField           bool
 	scope, sequence         uint64
@@ -67,6 +71,27 @@ type Client struct {
 	openError               catalog.Code
 	canRetry, suspendFailed bool
 	feed                    recommendationGrid
+}
+
+type clientPane struct {
+	tab                                  clientRoute
+	navigation                           NavigationID
+	player                               *View
+	epoch                                uint64
+	catalog                              *catalogview.View
+	history                              *historyview.View
+	account                              *accountview.View
+	openError                            catalog.Code
+	canRetry, closing, full, hideSidebar bool
+	recommendations                      bool
+}
+
+type clientPresentation struct {
+	ClientStatus
+	pane                          clientPane
+	inputDisabled, backDisabled   bool
+	keep, paneNotice, suspendFail bool
+	navigationError               catalog.Code
 }
 
 func (v *Client) ShowCatalog() { v.browse(catalogTab) }
@@ -113,6 +138,8 @@ func (v *Client) show(tab clientRoute) {
 	}
 	v.focusField, v.focusRoute = false, false
 	v.tab = tab
+	v.paneEpoch++
+	v.invalidate()
 	if v.RecommendationRouteChanged != nil {
 		v.RecommendationRouteChanged(tab == feedTab)
 	}
@@ -125,7 +152,7 @@ func (v *Client) detachPlayer() {
 			player.SetFullscreen(false)
 		}
 	}
-	v.playerEpoch++
+	v.paneEpoch++
 	v.mounted = nil
 }
 
@@ -138,56 +165,144 @@ func (v *Client) PlayerVisible() bool {
 	return v.tab == playerTab
 }
 
-func (v *Client) Render(c *gui.Context, s ClientStatus) {
-	v.mounted = nil
-	player := v.player
-	width, height := c.Size()
-	if v.tab == playerTab && player != nil && player.Fullscreen() {
-		v.paintPlayer(c, player, width, height, true, true)
+func (v *Client) snapshot() clientPresentation {
+	status := v.status()
+	pane := clientPane{
+		tab: v.tab, navigation: v.navigation, player: v.player, epoch: v.paneEpoch,
+		openError: v.openError, canRetry: v.canRetry && v.RetryOpen != nil,
+		closing: status.Closing, hideSidebar: v.sidebarHidden, recommendations: v.feed.available,
+	}
+	switch v.tab {
+	case accountTab:
+		pane.account = v.Account
+	case historyTab:
+		pane.history = v.History
+	case playerTab:
+		pane.full = v.player != nil && v.player.Fullscreen()
+	case catalogTab:
+		pane.catalog = v.Catalog
+	}
+	return clientPresentation{
+		ClientStatus: status, pane: pane, navigationError: v.navigationError,
+		inputDisabled: status.Closing || v.Catalog == nil || !v.Catalog.AcceptsInput(),
+		backDisabled:  status.Closing || v.Leave == nil || !v.matches(v.navigation),
+		keep:          status.Closing && status.AccountPhase == account.DeleteFailed && !status.AccountBusy && v.KeepAccountAndClose != nil,
+		paneNotice:    v.paneNotice, suspendFail: v.suspendFailed && v.tab == playerTab,
+	}
+}
+
+func (v *Client) invalidate() {
+	if v.nextFrame != nil {
+		v.nextFrame.Start()
+	}
+}
+
+func (v *Client) Refresh() {
+	if v.presentation == nil {
 		return
 	}
-	gui.Column(c.Key("client-shell")).Size(width, height).Background(c.Theme().Background).Children(func() {
-		toolbarFocused := v.toolbar(c, s, width)
-		bodyHeight := max(height-52-v.banner(c, s, width), 1)
-		gui.Row(c.Key("client-body")).Size(width, bodyHeight).Children(func() {
-			sidebarWidth, sidebarFocused := v.sidebar(c, s, bodyHeight)
-			content := max(width-sidebarWidth, 1)
-			switch v.tab {
-			case accountTab:
-				if v.Account != nil {
-					v.Account.RenderSized(c, content)
-				} else {
-					clientPlaceholder(c, content, bodyHeight, "账号面板暂不可用。")
-				}
-			case historyTab:
-				if v.History != nil {
-					v.renderHistory(c, content, bodyHeight, s.Closing)
-				} else {
-					clientPlaceholder(c, content, bodyHeight, "历史记录面板暂不可用。")
-				}
-			case playerTab:
-				v.renderDetail(c, s, content, bodyHeight, !toolbarFocused && !sidebarFocused)
-			case feedTab:
-				v.feed.render(c, content, bodyHeight, s.Closing)
-			default:
-				if v.Catalog != nil {
-					v.Catalog.Render(c, content, bodyHeight)
-				} else {
-					clientPlaceholder(c, content, bodyHeight, "发现页面正在准备…")
-				}
-			}
+	v.presentation.Set(v.snapshot())
+	switch v.tab {
+	case accountTab:
+		if v.Account != nil {
+			v.Account.Refresh()
+		}
+	case historyTab:
+		if v.History != nil {
+			v.History.Refresh()
+		}
+	case playerTab:
+		if v.PlayerVisible() {
+			v.mounted.Refresh()
+		}
+	case catalogTab:
+		if v.Catalog != nil {
+			v.Catalog.Refresh()
+		}
+	case feedTab:
+		v.feed.publish()
+	}
+}
+
+func (v *Client) Render(status func() ClientStatus) {
+	context := gui.Current()
+	v.status = status
+	v.query = gui.NewSignal("")
+	v.presentation = gui.NewSignal(v.snapshot())
+	v.nextFrame = gui.OnFrame(func(gui.Frame) bool {
+		v.Refresh()
+		return false
+	})
+	gui.OnCleanup(func() {
+		v.mounted, v.presentation, v.nextFrame, v.status = nil, nil, nil, nil
+	})
+	type layout struct {
+		clientPane
+		width, height float32
+	}
+	gui.DynamicOn(func() bool { return v.presentation.Get().pane.full }, func(full bool) {
+		if full {
+			gui.DynamicOn(func() layout {
+				pane, size := v.presentation.Get().pane, context.Size().Get()
+				return layout{pane, size.Width, size.Height}
+			}, func(body layout) {
+				v.paintPlayer(context, body.player, body.width, body.height, true, func() bool { return true })
+			})
+			return
+		}
+		gui.Column().Key("client-shell").Style(style.Size(style.Fill), style.Background(style.Palette.Background)).Children(func() {
+			toolbar := v.toolbar()
+			gui.DynamicOn(v.presentation.Get, v.banner)
+			gui.DynamicOn(func() layout {
+				frame, size := v.presentation.Get(), context.Size().Get()
+				return layout{frame.pane, size.Width, max(size.Height-52-frame.bannerHeight(), 1)}
+			}, func(body layout) {
+				gui.Row().Key("client-body").Style(style.Width(body.width), style.Height(body.height)).Children(func() {
+					sidebar, sidebarWidth := v.sidebar(body.clientPane, body.height)
+					v.renderPane(context, body.clientPane, max(body.width-sidebarWidth, 1), body.height, func() bool {
+						return !toolbar.FocusWithin() && !sidebar.FocusWithin()
+					})
+				})
+			})
 		})
 	})
 }
 
-func (v *Client) paintPlayer(c *gui.Context, player *View, width, height float32, full, shortcuts bool) {
+func (v *Client) renderPane(context *gui.Context, pane clientPane, width, height float32, shortcuts func() bool) {
+	switch pane.tab {
+	case accountTab:
+		if pane.account != nil {
+			pane.account.RenderSized(context, width)
+		} else {
+			clientPlaceholder(width, height, "账号面板暂不可用。")
+		}
+	case historyTab:
+		if pane.history != nil {
+			v.renderHistory(context, width, height, pane.closing)
+		} else {
+			clientPlaceholder(width, height, "历史记录面板暂不可用。")
+		}
+	case playerTab:
+		v.renderDetail(context, pane, width, height, shortcuts)
+	case feedTab:
+		v.feed.render(context, width, height, pane.closing)
+	default:
+		if pane.catalog != nil {
+			pane.catalog.Render(context, width, height)
+		} else {
+			clientPlaceholder(width, height, "发现页面正在准备…")
+		}
+	}
+}
+
+func (v *Client) paintPlayer(c *gui.Context, player *View, width, height float32, full bool, shortcuts func() bool) {
 	if player == nil || player != v.player || v.tab != playerTab {
 		return
 	}
 	tab := v.tab
 	// A new video may restart native generation numbering. Retire GUI capture
 	// by view identity as well, while retaining the public child control keys.
-	gui.Box(c.Key(fmt.Sprintf("client-player-mount-%d", v.playerEpoch))).Size(width, height).Children(func() {
+	gui.Box().Key(fmt.Sprintf("client-player-mount-%d", v.paneEpoch)).Style(style.Width(width), style.Height(height)).Children(func() {
 		player.render(c, max(width, 1), max(height, 1), shortcuts)
 	})
 	if player == v.player && tab == v.tab && player.Fullscreen() == full {
@@ -195,56 +310,69 @@ func (v *Client) paintPlayer(c *gui.Context, player *View, width, height float32
 	}
 }
 
-func clientPlaceholder(c *gui.Context, width, height float32, text string) {
-	gui.Column(c).Size(width, height).Padding(24).Children(func() {
-		gui.Text(c, text).Width(max(width-48, 1)).FontSize(15).TextColor(c.Theme().TextMuted)
+func clientPlaceholder(width, height float32, text string) {
+	gui.Column().Style(style.Width(width), style.Height(height), style.Padding(24)).Children(func() {
+		gui.Text(text).Style(style.Width(max(width-48, 1)), style.FontSize(15), style.TextColor(style.Palette.TextMuted))
 	})
 }
 
-func (v *Client) banner(c *gui.Context, s ClientStatus, width float32) float32 {
+func (frame clientPresentation) notices() []string {
 	messages := []string{}
-	if s.Closing {
+	if frame.Closing {
 		messages = append(messages, "正在关闭应用，请等待当前操作完成。")
-	} else if s.Switching {
+	} else if frame.Switching {
 		messages = append(messages, "正在切换视频，请稍候。")
 	}
-	if s.Error != catalog.None {
-		messages = append(messages, contentMessage(s.Error))
+	if frame.Error != catalog.None {
+		messages = append(messages, contentMessage(frame.Error))
 	}
-	if v.navigationError != catalog.None {
-		messages = append(messages, contentMessage(v.navigationError))
+	if frame.navigationError != catalog.None {
+		messages = append(messages, contentMessage(frame.navigationError))
 	}
-	if s.AccountError != account.None {
-		messages = append(messages, accountMessage(s.AccountError))
+	if frame.AccountError != account.None {
+		messages = append(messages, accountMessage(frame.AccountError))
 	}
-	if text := historyMessage(s); text != "" {
+	if text := historyMessage(frame.ClientStatus); text != "" {
 		messages = append(messages, text)
 	}
-	if v.paneNotice {
+	if frame.paneNotice {
 		messages = append(messages, "账号面板已收起，但取消登录未完成，请在账号页检查。")
 	}
-	if v.suspendFailed && v.tab == playerTab {
+	if frame.suspendFail {
 		messages = append(messages, "暂停尚未确认，播放器保持可见。")
 	}
-	keep := s.Closing && s.AccountPhase == account.DeleteFailed && !s.AccountBusy && v.KeepAccountAndClose != nil
-	rows := len(messages)
-	if keep {
+	return messages
+}
+
+func (frame clientPresentation) bannerHeight() float32 {
+	rows := len(frame.notices())
+	if frame.keep {
 		rows++
 	}
 	if rows == 0 {
 		return 0
 	}
-	height := float32(rows*32 + (rows-1)*6 + 8)
-	gui.Column(c.Key("client-notices")).Width(width).Height(height).PaddingX(12).Gap(6).Children(func() {
-		for i, message := range messages {
-			gui.Text(c.Key(fmt.Sprintf("client-notice-%d", i)), message).Width(max(width-24, 1)).Height(32).MaxLines(2).FontSize(12).TextColor(c.Theme().Text)
+	return float32(rows*32 + (rows-1)*6 + 8)
+}
+
+func (v *Client) banner(frame clientPresentation) {
+	height := frame.bannerHeight()
+	if height == 0 {
+		return
+	}
+	gui.Column().Key("client-notices").Style(style.Width(style.Fill), style.Height(height), style.PaddingX(12), style.Gap(6)).Children(func() {
+		for index, message := range frame.notices() {
+			gui.Text(message).Key(fmt.Sprintf("client-notice-%d", index)).Style(style.Width(style.Fill), style.Height(32), style.MaxLines(2), style.FontSize(12), style.TextColor(style.Palette.Text))
 		}
-		if keep && gui.Button(c.Key("client-keep-account-close"), "保留登录并关闭").Height(32).AlignSelf(gui.Start).Clicked() {
-			v.KeepAccountAndClose()
-			c.Invalidate()
+		if frame.keep {
+			gui.Button("保留登录并关闭").Key("client-keep-account-close").Style(style.Height(32), style.AlignSelf(style.Start)).OnClick(func() {
+				if v.snapshot().keep {
+					v.KeepAccountAndClose()
+					v.invalidate()
+				}
+			})
 		}
 	})
-	return height
 }
 
 func accountLabel(s ClientStatus) string {

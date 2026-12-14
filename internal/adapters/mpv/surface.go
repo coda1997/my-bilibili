@@ -3,9 +3,11 @@ package mpv
 import (
 	"image"
 	"runtime"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
+	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/playback"
 )
@@ -85,7 +87,40 @@ func (e *engine) renderLoop(a *nativeAPI, core uintptr, stop <-chan struct{}, do
 		}
 		e.pending = true
 		e.framesMu.Unlock()
+		e.wakeSurface()
 	}
+}
+
+// The render worker only posts to the UI thread. Coalesce notifications until
+// the mounted surface can acquire the newest frame.
+type surfaceWake struct {
+	scheduled atomic.Bool
+	post      func()
+}
+
+func (e *engine) wakeSurface() {
+	if surface := e.surface.Load(); surface != nil && surface.scheduled.CompareAndSwap(false, true) {
+		surface.post()
+	}
+}
+
+// consumePending is UI-thread-only. Keep the displayed bitmap while the renderer
+// owns the back buffer and retry on a later frame.
+func (e *engine) consumePending() (retry bool) {
+	if !e.framesMu.TryLock() {
+		return true
+	}
+	if e.pending {
+		e.front = 1 - e.front
+		if e.bitmap == nil {
+			e.bitmap = gui.NewBitmap(e.frames[e.front])
+		} else {
+			e.bitmap.Update(e.frames[e.front])
+		}
+		e.pending = false
+	}
+	e.framesMu.Unlock()
+	return false
 }
 
 // Draw is UI-thread-only. It never waits for native rendering or decoding.
@@ -116,20 +151,42 @@ func drawSurface(c *gui.Context, plain playback.Engine, displayWidth, displayHei
 	if closed {
 		return
 	}
-	if e.framesMu.TryLock() {
-		if e.pending {
-			e.front = 1 - e.front
-			if e.bitmap == nil {
-				e.bitmap = gui.NewBitmap(e.frames[e.front])
-			} else {
-				e.bitmap.Update(e.frames[e.front])
-			}
-			e.pending = false
+	box := gui.Box().Style(style.Width(displayWidth), style.Height(displayHeight))
+	surface := &surfaceWake{}
+	var refresh, cancelRetry func()
+	var prepared bool
+	refresh = func() {
+		if e.surface.Load() != surface || !box.Valid() {
+			return
 		}
-		e.framesMu.Unlock()
+		e.mu.RLock()
+		closed := e.closed
+		e.mu.RUnlock()
+		if closed {
+			return
+		}
+		if prepared {
+			box.Repaint()
+			return
+		}
+		surface.scheduled.Store(false)
+		retry := e.consumePending()
+		if e.bitmap == nil {
+			if retry && surface.scheduled.CompareAndSwap(false, true) {
+				cancelRetry = c.After(time.Second/60, refresh)
+			}
+			return
+		}
+		prepared = true
+		box.Key(key).Role(gui.RoleImage).Label(label).Draw(e.paintCallback(e.bitmap, surface))
 	}
-	if e.bitmap != nil {
-		gui.Image(c.Key(key), e.bitmap).Width(displayWidth).Height(displayHeight).
-			Fit(gui.Contain).Label(label).DrawOver(e.presentationCallback(e.bitmap))
-	}
+	surface.post = func() { c.Post(refresh) }
+	e.surface.Store(surface)
+	gui.OnCleanup(func() {
+		e.surface.CompareAndSwap(surface, nil)
+		if cancelRetry != nil {
+			cancelRetry()
+		}
+	})
+	refresh()
 }

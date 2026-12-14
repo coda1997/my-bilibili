@@ -29,7 +29,7 @@ func TestDanmakuObservationCopiesThePreparedFrameAndExcludesText(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapshot := playback.Snapshot{Generation: 1, State: playback.Paused, Position: 2 * time.Second, Duration: 30 * time.Second, Rate: 1, Volume: 1}
-	gui.NewTester(func(c *gui.Context) { view.Render(c, snapshot, 640, 360) }, 640, 360)
+	gui.NewTester(func() { view.Render(gui.Current(), snapshot, 640, 360) }, 640, 360)
 	state := view.State()
 	got := observeDanmaku(state)
 	wantJSON, err := json.Marshal(state)

@@ -74,6 +74,7 @@ type clientScope struct {
 	catalog                 *catalogapi.Client
 	browser                 *catalog.Browser
 	covers                  *covers.Presenter
+	coverView               *gui.Signal[*covers.Presenter]
 	view                    *catalogview.View
 	video                   *clientVideo
 	retiring, coverRetiring bool
@@ -88,9 +89,14 @@ type clientScope struct {
 type scopeCoverView struct{ owner *clientScope }
 
 func (v scopeCoverView) Render(c *gui.Context, id string, w, h float32) {
-	if v.owner.covers != nil {
-		v.owner.covers.Render(c, id, w, h)
+	if v.owner.coverView == nil {
+		v.owner.coverView = gui.NewSignal(v.owner.covers)
 	}
+	gui.DynamicOn(v.owner.coverView.Get, func(presenter *covers.Presenter) {
+		if presenter != nil {
+			presenter.Render(c, id, w, h)
+		}
+	})
 }
 
 // Mutable composition state and its methods belong to the UI thread. Tick
@@ -462,6 +468,9 @@ func (c *clientCore) Tick() {
 			return
 		}
 		g.covers = presenter
+		if g.coverView != nil {
+			g.coverView.Set(presenter)
+		}
 	}
 	if err := g.covers.SetVisible(c.coverDemand); err != nil {
 		c.navigationError = contentCode(err)

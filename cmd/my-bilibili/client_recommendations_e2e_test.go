@@ -23,7 +23,7 @@ func TestRecommendationSceneRealCompositionColdDemandRefreshAndEveryCardPlayBack
 	a := &clientApplication{core: c, backend: backend}
 	a.wireShell()
 	a.syncViews()
-	ui := gui.NewTester(a.render, 800, 600)
+	ui := gui.NewTester(a.testView, 800, 600)
 	ui.Frame()
 	waitCore(t, c, func() bool { return c.group.feed.State().Phase == catalog.RecommendationReady })
 	a.syncViews()
@@ -79,7 +79,7 @@ func TestRecommendationSceneRealCompositionColdDemandRefreshAndEveryCardPlayBack
 			if !ok {
 				t.Fatal("missing refresh")
 			}
-			ui.ClickAt(button.X+10, button.Y+10)
+			ui.ClickAt(gui.Point{X: button.X + 10, Y: button.Y + 10})
 			waitCore(t, c, func() bool { return !c.group.feed.State().Refreshing && c.group.feed.Metrics().Calls == 2 })
 			a.syncViews()
 			ui.Frame()
@@ -123,7 +123,7 @@ func TestRecommendationSceneScrolledKeyboardRefreshOpenPlayAndReturn(t *testing.
 			a := &clientApplication{core: c, backend: backend, interval: 500 * time.Millisecond}
 			a.wireShell()
 			a.syncViews()
-			ui := gui.NewTester(a.render, width, 600)
+			ui := gui.NewTester(a.testView, float32(width), 600)
 			ui.Frame()
 			waitCore(t, c, func() bool { return c.group.feed.State().Phase == catalog.RecommendationReady })
 			a.syncViews()
@@ -132,7 +132,7 @@ func TestRecommendationSceneScrolledKeyboardRefreshOpenPlayAndReturn(t *testing.
 			if !ok {
 				t.Fatal("grid missing")
 			}
-			ui.Scroll(grid.X+60, grid.Y+80, 0, 350)
+			ui.Scroll(gui.Point{X: grid.X + 60, Y: grid.Y + 80}, 0, 350)
 			ui.Frame()
 			initialDemand := slices.Clone(c.coverDemand)
 			// Replace the scrolled first batch, then activate the retained focus by keyboard.
@@ -151,7 +151,7 @@ func TestRecommendationSceneScrolledKeyboardRefreshOpenPlayAndReturn(t *testing.
 			a.syncViews()
 			ui.Frame()
 			grid, _ = ui.Find("推荐视频列表")
-			ui.Scroll(grid.X+60, grid.Y+80, 0, 350)
+			ui.Scroll(gui.Point{X: grid.X + 60, Y: grid.Y + 80}, 0, 350)
 			ui.Frame()
 			demand := slices.Clone(c.coverDemand)
 			var label string

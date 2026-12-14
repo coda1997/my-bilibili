@@ -6,6 +6,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/danmaku"
 	"my-bilibili/internal/playback"
@@ -45,24 +46,33 @@ type shapedText struct {
 type paintItem struct {
 	layout    *gui.TextLayout
 	x, y, top float32
-	color     gui.Color
+	color     style.Color
 }
 
 type preparedFrame struct {
 	lineHeight float32
-	shadow     gui.Color
+	shadow     style.Color
 	items      []paintItem
 }
 
-// View is constructed with New. It retains only the current active layouts,
-// never a past prepared frame or a drawing callback.
+type overlayMount struct {
+	window  *gui.Context
+	surface gui.Element
+	sample  playback.Snapshot
+	frame   preparedFrame
+	size    *gui.Signal[gui.Size]
+	failed  *gui.Signal[bool]
+}
+
 type View struct {
 	timeline                            *danmaku.Timeline
 	layouts                             map[layoutKey]shapedText
 	state                               State
 	entryError, configError, frameError danmaku.ErrorCode
 	closed                              bool
-	shape                               func(string, gui.Font) shapedText
+	shape                               func(*gui.Context, string, gui.Font) shapedText
+	mount                               *overlayMount
+	controls                            *controlBindings
 }
 
 func New() *View {
@@ -73,13 +83,22 @@ func New() *View {
 	}
 }
 
-func shapeText(text string, font gui.Font) shapedText {
-	layout := gui.ShapeText(text, font, 0)
+func shapeText(window *gui.Context, text string, font gui.Font) shapedText {
+	const lineHeight = 1.25
+	var layout *gui.TextLayout
+	if window != nil {
+		params := gui.TextLayout{}.Params
+		params.Text = text
+		params.Style.Size, params.Style.Weight = font.Size, font.Weight
+		params.Style.Lang, params.Style.LineHeight = font.Lang, lineHeight
+		layout = window.TextSystem().Layout(params)
+	} else {
+		layout = gui.ShapeText(text, style.Of(style.FontSize(font.Size), style.FontWeight(font.Weight), style.LineHeight(lineHeight)), 0)
+	}
 	if layout == nil {
 		return shapedText{}
 	}
-	w, h := layout.Size()
-	return shapedText{layout: layout, width: w, height: h}
+	return shapedText{layout: layout, width: layout.Width, height: layout.Height}
 }
 
 func (v *View) Reset(generation uint64) error {
@@ -130,6 +149,9 @@ func (v *View) Configure(settings danmaku.Settings) error {
 	v.configError = danmaku.NoError
 	if settings != previous {
 		v.retire()
+		if v.controls != nil {
+			v.controls.update(settings)
+		}
 	} else {
 		v.setError()
 	}
@@ -141,6 +163,10 @@ func (v *View) Configure(settings danmaku.Settings) error {
 // zero geometry and position are valid model inputs, so Frame cannot fail.
 func (v *View) retire() {
 	v.layouts = nil
+	if v.mount != nil {
+		v.mount.frame = preparedFrame{}
+		v.mount.surface.Repaint()
+	}
 	frame, _ := v.timeline.Frame(playback.Snapshot{}, 0, 0)
 	v.state = frameState(frame)
 	v.setError()
@@ -185,15 +211,19 @@ func (v *View) prepare(snapshot playback.Snapshot, width, height float32) prepar
 
 	prepared := preparedFrame{
 		lineHeight: float32(frame.LineHeight),
-		shadow:     gui.RGBA(0, 0, 0, float32(frame.Settings.Opacity)),
+		shadow:     style.RGBA(0, 0, 0, float32(frame.Settings.Opacity)),
 		items:      make([]paintItem, 0, len(frame.Items)),
 	}
 	active := make(map[layoutKey]shapedText, len(frame.Items))
+	var window *gui.Context
+	if v.mount != nil {
+		window = v.mount.window
+	}
 	for _, item := range frame.Items {
 		key := layoutKey{frame.Generation, frame.Revision, item.Index, frame.Settings.FontSize}
 		text, ok := v.layouts[key]
 		if !ok {
-			text = v.shape(item.Text, gui.Font{Size: float32(frame.Settings.FontSize), Weight: 600, Lang: "zh-Hans", LineHeight: 1.25})
+			text = v.shape(window, item.Text, gui.Font{Size: float32(frame.Settings.FontSize), Weight: 600, Lang: "zh-Hans"})
 			if text.layout == nil || !positive(text.width) || !positive(text.height) {
 				v.frameError = danmaku.Unavailable
 				continue
@@ -215,11 +245,9 @@ func (v *View) prepare(snapshot playback.Snapshot, width, height float32) prepar
 		})
 		prepared.items = append(prepared.items, paintItem{
 			layout: text.layout, x: float32(x), y: float32(y), top: float32(item.Top),
-			color: gui.RGBA(uint8(item.Color>>16), uint8(item.Color>>8), uint8(item.Color), float32(frame.Settings.Opacity)),
+			color: style.RGBA(uint8(item.Color>>16), uint8(item.Color>>8), uint8(item.Color), float32(frame.Settings.Opacity)),
 		})
 	}
-	// Replacing the map evicts every inactive layout. The outgoing callback can
-	// hold its immutable <=16 layouts until mygo retires that frame.
 	v.layouts = active
 	v.state.Active, v.state.Layouts = len(prepared.items), len(active)
 	v.setError()
@@ -238,8 +266,8 @@ func (v *View) draw(frame preparedFrame) func(*gui.Painter, gui.Rect) {
 				lane := gui.Rect{X: rect.X, Y: rect.Y + item.top, W: rect.W, H: frame.lineHeight}
 				p.Clip(lane, 0, func() {
 					x, y := rect.X+item.x, rect.Y+item.y
-					p.TextLayout(item.layout, x+1, y+1, frame.shadow)
-					p.TextLayout(item.layout, x, y, item.color)
+					p.Text(item.layout, x+1, y+1, frame.shadow)
+					p.Text(item.layout, x, y, item.color)
 				})
 			}
 		})
@@ -247,14 +275,42 @@ func (v *View) draw(frame preparedFrame) func(*gui.Painter, gui.Rect) {
 }
 
 func (v *View) Render(c *gui.Context, snapshot playback.Snapshot, width, height float32) {
-	frame := v.prepare(snapshot, width, height)
-	gui.Box(c.Key("danmaku-surface")).Absolute().Left(0).Top(0).
-		Size(float32(v.state.Width), float32(v.state.Height)).PassThrough().
-		Label("Danmaku overlay").Draw(v.draw(frame))
-	if v.state.Error != danmaku.NoError {
-		gui.Text(c.Key("danmaku-error"), "Danmaku unavailable").Absolute().Left(8).Top(8).
-			FontSize(13).TextColor(gui.RGB(255, 230, 238)).PassThrough()
+	mount := &overlayMount{window: c, sample: snapshot}
+	v.mount = mount
+	mount.frame = v.prepare(snapshot, width, height)
+	mount.size = gui.NewSignal(gui.Size{Width: float32(v.state.Width), Height: float32(v.state.Height)})
+	mount.failed = gui.NewSignal(v.state.Error != danmaku.NoError)
+	mount.surface = gui.Box().Key("danmaku-surface").Style(style.Position(style.Absolute), style.Left(0), style.Top(0),
+		style.Width(func() float32 { return mount.size.Get().Width }), style.Height(func() float32 { return mount.size.Get().Height })).
+		PassThrough(true).Label("Danmaku overlay").Draw(func(painter *gui.Painter, bounds gui.Rect) {
+		v.draw(mount.frame)(painter, bounds)
+	})
+	gui.Show(mount.failed, func() {
+		gui.Text("Danmaku unavailable").Key("danmaku-error").Style(style.Position(style.Absolute), style.Left(8), style.Top(8),
+			style.FontSize(13), style.TextColor(style.RGB(255, 230, 238))).PassThrough(true)
+	})
+	gui.OnCleanup(func() {
+		mount.frame = preparedFrame{}
+		if v.mount == mount {
+			v.mount = nil
+		}
+	})
+}
+
+func (v *View) Refresh(snapshot playback.Snapshot, width, height float32) {
+	mount := v.mount
+	if mount == nil {
+		return
 	}
+	if mount.sample == snapshot && float32(v.state.Width) == width && float32(v.state.Height) == height &&
+		v.state.Error == danmaku.NoError && !mount.failed.Peek() {
+		return
+	}
+	mount.sample = snapshot
+	mount.frame = v.prepare(snapshot, width, height)
+	mount.size.Set(gui.Size{Width: float32(v.state.Width), Height: float32(v.state.Height)})
+	mount.failed.Set(v.state.Error != danmaku.NoError)
+	mount.surface.Repaint()
 }
 
 func (v *View) State() State {
@@ -268,6 +324,9 @@ func (v *View) Close() {
 		return
 	}
 	v.closed = true
+	if v.controls != nil {
+		v.controls.closed.Set(true)
+	}
 	v.timeline.Close()
 	v.entryError, v.configError, v.frameError = danmaku.NoError, danmaku.NoError, danmaku.NoError
 	v.retire()

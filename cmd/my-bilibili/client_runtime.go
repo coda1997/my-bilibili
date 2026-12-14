@@ -23,7 +23,7 @@ type clientBackend struct {
 	config  clientConfig
 	verify  *verificationRun
 	setup   func(*clientApplication)
-	render  func(*gui.Context, *clientApplication)
+	render  func(*clientApplication)
 	tick    func(*clientApplication, time.Time)
 	closed  func(*clientApplication)
 	pending func() int
@@ -47,7 +47,6 @@ type clientApplication struct {
 	report                         verificationReport
 	reported                       bool
 	verifyCovers                   []string
-	detailCover                    string
 }
 
 func runClient(resources string, options clientOptions) error {
@@ -87,8 +86,8 @@ func runClient(resources string, options clientOptions) error {
 			return
 		}
 		a.window = mygo.NewWindow(mygo.WindowOptions{Title: "My Bilibili", Width: 1120, Height: 760, MinWidth: 800, MinHeight: 600, Content: gui.View(a.render)})
-		a.window.OnEnterFullScreen(a.window.Invalidate)
-		a.window.OnLeaveFullScreen(a.window.Invalidate)
+		a.window.OnEnterFullScreen(a.refresh)
+		a.window.OnLeaveFullScreen(a.refresh)
 		a.window.OnClose(func(e *mygo.CloseEvent) {
 			if !a.closeQueued {
 				e.PreventDefault()
@@ -190,9 +189,7 @@ func (a *clientApplication) requestClose(discard bool) {
 	}
 	a.core.RequestClose(discard)
 	a.syncViews()
-	if a.window != nil {
-		a.window.Invalidate()
-	}
+	a.refresh()
 }
 
 func (a *clientApplication) tick() {
@@ -203,6 +200,7 @@ func (a *clientApplication) tick() {
 	if a.backend.tick != nil {
 		a.backend.tick(a, now)
 	}
+	a.coverDemand()
 	a.core.Tick()
 	a.syncViews()
 	a.advanceSuspension(now)
@@ -219,6 +217,7 @@ func (a *clientApplication) tick() {
 			a.window.Show()
 		}
 	}
+	a.shell.Refresh()
 	if a.core.closed && a.finalJoin == nil && (a.backend.pending == nil || a.backend.pending() == 0) {
 		a.shell.History.Close()
 		_ = a.shell.Account.Hide()
@@ -250,7 +249,7 @@ func (a *clientApplication) syncViews() {
 	if a.core.closing || g == nil || g.retiring || g.scope.State().Closed {
 		if a.scope != nil || a.core.closing {
 			if a.core.config.newFeed != nil {
-				a.shell.SetRecommendationFeed(0, catalog.RecommendationState{}, false, a.core.feedNotice(), nil, nil, nil, nil)
+				a.publishFeed()
 			} else {
 				a.shell.SetRecommendations(nil, nil, nil)
 			}
@@ -298,10 +297,7 @@ func (a *clientApplication) syncViews() {
 		v.player.RealContent, v.player.DoubleClickInterval = true, a.interval
 		v.player.Surface = func(c *gui.Context, w, h float32) { mpv.DrawTargetSized(c, v.session.Engine(), w, h) }
 		v.player.Cover = func(c *gui.Context, id string) {
-			a.detailCover = id
-			if g.covers != nil {
-				g.covers.Render(c, id, 80, 45)
-			}
+			scopeCoverView{g}.Render(c, id, 80, 45)
 		}
 		v.player.Fullscreen = func() bool { return a.window != nil && a.window.IsFullScreen() }
 		v.player.SetFullscreen = func(enabled bool) {
@@ -320,19 +316,27 @@ func (a *clientApplication) syncViews() {
 	a.shell.Mount(v.navigation, v.player)
 }
 
-func (a *clientApplication) render(c *gui.Context) {
-	a.detailCover = ""
+func (a *clientApplication) render() {
 	if g := a.core.group; !a.core.closing && g != nil && !g.retiring && g.feed != nil {
 		a.syncFeed()
 	}
-	accountState, historyState := a.core.account.Snapshot(), a.core.history.State()
-	a.shell.Render(c, desktop.ClientStatus{AccountPhase: accountState.Phase, AccountError: accountState.Error, AccountBusy: accountState.Busy, Stored: accountState.Stored,
-		HistoryPhase: historyState.Phase, HistoryError: historyState.Error, HistoryDirty: historyState.Dirty, Switching: a.core.pending != nil, Closing: a.core.closing,
-		Error: a.core.shellError()})
+	a.shell.Render(a.status)
 	a.coverDemand()
 	if a.backend.render != nil {
-		a.backend.render(c, a)
+		a.backend.render(a)
 	}
+}
+
+func (a *clientApplication) status() desktop.ClientStatus {
+	accountState, historyState := a.core.account.Snapshot(), a.core.history.State()
+	return desktop.ClientStatus{AccountPhase: accountState.Phase, AccountError: accountState.Error, AccountBusy: accountState.Busy, Stored: accountState.Stored,
+		HistoryPhase: historyState.Phase, HistoryError: historyState.Error, HistoryDirty: historyState.Dirty, Switching: a.core.pending != nil, Closing: a.core.closing,
+		Error: a.core.shellError()}
+}
+
+func (a *clientApplication) refresh() {
+	a.shell.Refresh()
+	a.coverDemand()
 }
 
 func (a *clientApplication) coverDemand() {
@@ -351,8 +355,11 @@ func (a *clientApplication) coverDemand() {
 		return
 	}
 	ids := []string{}
-	if a.detailCover != "" {
-		ids = append(ids, a.detailCover)
+	if a.mounted != nil && a.shell.PlayerVisible() && !a.mounted.player.Fullscreen() {
+		state := a.mounted.session.State()
+		if state.DetailPhase == app.DetailReady && state.Video.CoverID != "" {
+			ids = append(ids, state.Video.CoverID)
+		}
 	}
 	for _, id := range a.shell.VisibleCoverIDs() {
 		if !slices.Contains(ids, id) && len(ids) < 20 {

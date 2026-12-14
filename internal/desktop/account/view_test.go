@@ -45,11 +45,17 @@ type viewHarness struct {
 	closes     []bool
 }
 
-func harness(s domain.State) *viewHarness {
+func harness(test *testing.T, s domain.State) *viewHarness {
+	test.Helper()
 	h := &viewHarness{controller: &fakeController{state: s}}
 	h.view = New(h.controller, func(discard bool) { h.closes = append(h.closes, discard) })
 	h.ui = gui.NewTester(h.view.Render, 440, 640)
+	test.Cleanup(h.ui.Close)
 	return h
+}
+func (h *viewHarness) refresh() {
+	h.view.Refresh()
+	h.ui.Frame()
 }
 func click(t *testing.T, h *viewHarness, label string) {
 	t.Helper()
@@ -121,37 +127,37 @@ func TestQRImageQuietZoneAndIntegerPixels(t *testing.T) {
 	}
 }
 func TestQRCacheLifecycleAndExpiry(t *testing.T) {
-	h := harness(domain.State{Phase: domain.Waiting, QR: domain.NewQR(privateQR), Generation: 1, Busy: true})
+	h := harness(t, domain.State{Phase: domain.Waiting, QR: domain.NewQR(privateQR), Generation: 1, Busy: true})
 	if h.view.bitmap == nil {
 		t.Fatal("waiting QR absent")
 	}
 	first := h.view.bitmap
-	h.ui.Frame()
+	h.refresh()
 	if h.view.bitmap != first {
 		t.Fatal("unchanged QR reencoded")
 	}
 	h.controller.state.Phase = domain.Scanned
-	h.ui.Frame()
-	if h.view.bitmap != first {
+	h.refresh()
+	if h.view.bitmap != first || !h.ui.HasText("已扫描，请在手机确认") {
 		t.Fatal("scanned QR changed")
 	}
 	safeView(t, h)
 	h.controller.state.Generation = 2
-	h.ui.Frame()
+	h.refresh()
 	if h.view.bitmap == first || h.view.bitmap == nil {
 		t.Fatal("new attempt did not retire bitmap")
 	}
-	h.controller.state.ExpiresAt = h.ui.Now().Add(time.Second)
-	h.ui.Frame()
+	h.controller.state.ExpiresAt = h.view.context.Now().Add(time.Second)
+	h.refresh()
 	h.ui.Advance(2 * time.Second)
 	if h.view.bitmap != nil || !h.view.qr.Empty() || !h.ui.HasText("二维码已过期") {
 		t.Fatal("expired QR remained visible/cached")
 	}
 	for _, phase := range []domain.Phase{domain.Saving, domain.SaveFailed, domain.SignedIn, domain.Expired, domain.Failed, domain.Canceling, domain.Closing, domain.Done} {
 		h.controller.state = domain.State{Phase: domain.Waiting, QR: domain.NewQR(privateQR), Generation: 3}
-		h.ui.Frame()
+		h.refresh()
 		h.controller.state.Phase = phase
-		h.ui.Frame()
+		h.refresh()
 		if h.view.bitmap != nil || !h.view.qr.Empty() {
 			t.Fatal("terminal or non-QR phase retained challenge")
 		}
@@ -174,7 +180,7 @@ func TestNormalActionsAndSafeErrors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.call+string(tc.s.Phase), func(t *testing.T) {
-			h := harness(tc.s)
+			h := harness(t, tc.s)
 			click(t, h, tc.label)
 			if !reflect.DeepEqual(h.controller.calls, []string{tc.call}) {
 				t.Fatal("wrong action dispatched")
@@ -182,7 +188,7 @@ func TestNormalActionsAndSafeErrors(t *testing.T) {
 			safeView(t, h)
 		})
 	}
-	h := harness(domain.State{Phase: domain.SignedOut})
+	h := harness(t, domain.State{Phase: domain.SignedOut})
 	h.controller.err = errors.New("PRIVATE_CONTROLLER_ERROR")
 	click(t, h, "开始扫码登录")
 	safeView(t, h)
@@ -196,14 +202,14 @@ func TestNormalActionsAndSafeErrors(t *testing.T) {
 	}
 }
 func TestCancelClearsQRCodeWithoutNewBegin(t *testing.T) {
-	h := harness(domain.State{Phase: domain.Waiting, QR: domain.NewQR(privateQR), Generation: 1, Busy: true})
+	h := harness(t, domain.State{Phase: domain.Waiting, QR: domain.NewQR(privateQR), Generation: 1, Busy: true})
 	click(t, h, "取消本次登录")
 	if h.view.bitmap != nil || !reflect.DeepEqual(h.controller.calls, []string{"cancel"}) {
 		t.Fatal("cancel retained QR or regenerated challenge")
 	}
 }
 func TestLogoutRequiresConfirmationAndSavedClosePreserves(t *testing.T) {
-	h := harness(domain.State{Phase: domain.SignedIn, Stored: true, Generation: 7})
+	h := harness(t, domain.State{Phase: domain.SignedIn, Stored: true, Generation: 7})
 	click(t, h, "退出登录…")
 	h.ui.Frame()
 	if len(h.controller.calls) != 0 || !h.ui.HasText("确认退出登录") {
@@ -231,7 +237,7 @@ func TestUnsavedAndFailedDeleteExplicitClose(t *testing.T) {
 		{domain.State{Phase: domain.SaveFailed, Unsaved: true, CloseRequested: true}, "放弃并关闭"},
 		{domain.State{Phase: domain.DeleteFailed, Stored: true, CloseRequested: true}, "保留登录并关闭"},
 	} {
-		h := harness(tc.s)
+		h := harness(t, tc.s)
 		if len(h.closes) != 0 {
 			t.Fatal("view silently discarded state")
 		}
@@ -240,7 +246,7 @@ func TestUnsavedAndFailedDeleteExplicitClose(t *testing.T) {
 			t.Fatal("explicit close altered stored credentials")
 		}
 	}
-	h := harness(domain.State{Phase: domain.Saving, Busy: true, Unsaved: true})
+	h := harness(t, domain.State{Phase: domain.Saving, Busy: true, Unsaved: true})
 	click(t, h, "关闭窗口")
 	if !reflect.DeepEqual(h.closes, []bool{false}) || len(h.controller.calls) != 0 {
 		t.Fatal("busy close bypassed root lifecycle gate")
@@ -248,11 +254,11 @@ func TestUnsavedAndFailedDeleteExplicitClose(t *testing.T) {
 }
 func TestThemeSizeAccessibilityAndKeyboard(t *testing.T) {
 	for _, dark := range []bool{false, true} {
-		h := harness(domain.State{Phase: domain.SignedOut})
+		h := harness(t, domain.State{Phase: domain.SignedOut})
 		h.ui.SetDark(dark)
 		for _, size := range [][2]int{{400, 560}, {440, 640}, {700, 700}} {
-			h.ui.SetSize(size[0], size[1])
-			a, ok := h.ui.Access("开始扫码登录")
+			h.ui.Resize(float32(size[0]), float32(size[1]))
+			a, ok := h.ui.AccessNamed("开始扫码登录")
 			if !ok || !a.Focusable || a.Bounds.H < 28 || a.Bounds.W < 28 || a.Bounds.X < 0 || a.Bounds.X+a.Bounds.W > float32(size[0]) {
 				t.Fatal("login action is not accessible or fits poorly")
 			}
@@ -268,18 +274,18 @@ func TestThemeSizeAccessibilityAndKeyboard(t *testing.T) {
 func TestAllSafePhasesAndBlockedActions(t *testing.T) {
 	phases := []domain.Phase{domain.Initial, domain.Restoring, domain.SignedOut, domain.Generating, domain.Waiting, domain.Scanned, domain.Saving, domain.SaveFailed, domain.Verifying, domain.VerifyFailed, domain.SignedIn, domain.Expired, domain.Failed, domain.Canceling, domain.SigningOut, domain.DeleteFailed, domain.Closing, domain.Done, domain.Phase("PRIVATE_CONTROLLER_ERROR")}
 	for _, p := range phases {
-		h := harness(domain.State{Phase: p, Error: domain.Code("PRIVATE_CONTROLLER_ERROR"), Busy: true})
+		h := harness(t, domain.State{Phase: p, Error: domain.Code("PRIVATE_CONTROLLER_ERROR"), Busy: true})
 		safeView(t, h)
 		if len(h.controller.calls) != 0 || len(h.closes) != 0 {
 			t.Fatal("render made account action")
 		}
 	}
-	h := harness(domain.State{Phase: domain.SignedIn, Stored: true, Restored: true})
+	h := harness(t, domain.State{Phase: domain.SignedIn, Stored: true, Restored: true})
 	if !h.ui.HasText("已恢复登录") {
 		t.Fatal("restore success missing")
 	}
 	h.controller.state = domain.State{Phase: domain.SaveFailed, Unsaved: true, Busy: true}
-	h.ui.Frame()
+	h.refresh()
 	if err := h.ui.Click("重试保存"); err != nil {
 		t.Fatal(err)
 	}
