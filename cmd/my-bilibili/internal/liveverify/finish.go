@@ -1,4 +1,4 @@
-package main
+package liveverify
 
 import (
 	"bytes"
@@ -26,7 +26,7 @@ func verificationResultError(code string) error {
 	return catalog.Unavailable
 }
 
-func (r *verificationRun) continuationOwned() bool {
+func (r *Run) continuationOwned() bool {
 	info, err := os.Lstat(r.continuationPath)
 	if err != nil || r.continuationIdentity == nil || !os.SameFile(info, r.continuationIdentity) {
 		return false
@@ -34,7 +34,7 @@ func (r *verificationRun) continuationOwned() bool {
 	data, err := verificationRead(r.continuationPath, verificationPlanLimit, true)
 	return err == nil && bytes.Equal(data, r.continuationData)
 }
-func (r *verificationRun) preserveContinuation() error {
+func (r *Run) preserveContinuation() error {
 	data, err := verificationRead(r.continuationPath, verificationPlanLimit, true)
 	if err == nil {
 		if bytes.Equal(data, r.continuationData) {
@@ -51,7 +51,7 @@ func (r *verificationRun) preserveContinuation() error {
 // Finish runs only after Report transfers UI ownership and the actual normal
 // app has joined its owners. It reads no history file here: the last digest was
 // captured by the Store's I/O worker before it released its real lock.
-func (r *verificationRun) Finish(report verificationReport, out io.Writer) error {
+func (r *Run) Finish(report Report, out io.Writer) error {
 	if r.finished {
 		return catalog.Closed
 	}

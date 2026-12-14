@@ -1,4 +1,4 @@
-package main
+package liveverify
 
 import (
 	"context"
@@ -17,24 +17,24 @@ func TestVerificationControllerNeedsEveryFixedActionWithoutInvokingThem(t *testi
 	if m.opens != 0 || m.searches != 0 || m.plays != 0 || m.pauses != 0 || m.closes != 0 || r.budget.snapshot().MediaOpens != 0 {
 		t.Fatal("controller construction invoked normal actions")
 	}
-	if controller, err := newVerificationController(nil, m.v.actions); err != catalog.Invalid || controller != nil {
+	if controller, err := NewController(nil, m.v.actions); err != catalog.Invalid || controller != nil {
 		t.Fatal("missing run admitted")
 	}
-	if controller, err := newVerificationController(&verificationRun{}, m.v.actions); err != catalog.Invalid || controller != nil {
+	if controller, err := NewController(&Run{}, m.v.actions); err != catalog.Invalid || controller != nil {
 		t.Fatal("missing owned setup admitted")
 	}
 	typ := reflect.TypeOf(m.v.actions)
 	for i := 0; i < typ.NumField(); i++ {
 		actions := m.v.actions
 		reflect.ValueOf(&actions).Elem().Field(i).SetZero()
-		if controller, err := newVerificationController(r, actions); err != catalog.Invalid || controller != nil {
+		if controller, err := NewController(r, actions); err != catalog.Invalid || controller != nil {
 			t.Fatal("missing fixed action admitted")
 		}
 	}
 	if _, err := r.HistoryStore(m.store); err != history.Invalid {
 		t.Fatal("one run transferred the Store twice")
 	}
-	if _, err := (&verificationRun{}).HistoryStore(nil); err != history.Invalid {
+	if _, err := (&Run{}).HistoryStore(nil); err != history.Invalid {
 		t.Fatal("nil Store transferred")
 	}
 }

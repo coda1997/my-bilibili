@@ -7,6 +7,7 @@ import (
 	"time"
 
 	gui "github.com/egoist/mygo/ui"
+	"my-bilibili/cmd/my-bilibili/internal/liveverify"
 	catalogapi "my-bilibili/internal/adapters/bilibili/catalog"
 	"my-bilibili/internal/adapters/bilibili/transport"
 	"my-bilibili/internal/app"
@@ -15,11 +16,14 @@ import (
 	catalogview "my-bilibili/internal/desktop/catalog"
 )
 
-type coverTestSource struct{ app.Source }
+type coverTestSource struct {
+	app.Source
+	coverID string
+}
 
 func (s coverTestSource) Detail(ctx context.Context) (catalog.Video, error) {
 	v, err := s.Source.Detail(ctx)
-	v.CoverID = "synthetic-detail-cover"
+	v.CoverID = s.coverID
 	return v, err
 }
 
@@ -31,6 +35,35 @@ func (coverTestBrowser) State() catalog.SearchState {
 func (coverTestBrowser) Search(string) error { return nil }
 func (coverTestBrowser) NextPage() error     { return nil }
 func (coverTestBrowser) Retry() error        { return nil }
+
+func TestClientOpenWaitsForRetiringCoverWorker(test *testing.T) {
+	harness := newCoreHarness(test, false)
+	cover := heldFeedCover{entered: make(chan context.Context, 1), release: make(chan struct{})}
+	defer close(cover.release)
+	core := harness.core
+	core.config.newCoverSource = func(*transport.Scope, catalog.CoverSource) catalog.CoverSource { return cover }
+	startCore(test, harness)
+	previous := core.group.covers
+	if err := core.SetCoverDemand([]string{"outgoing-cover"}); err != nil {
+		test.Fatal(err)
+	}
+	waitCore(test, core, func() bool { return len(cover.entered) != 0 })
+	request := <-cover.entered
+	entry := catalog.Entry{Kind: catalog.BVEntry, ID: "BV0000000001"}
+	if err := core.OpenEntry(entry); err != nil {
+		test.Fatal(err)
+	}
+	core.Tick()
+	source := harness.sources[entry.ID]
+	if request.Err() == nil || channelDone(previous.Done()) || core.group.video != nil || source.detailCalls.Load() != 0 {
+		test.Fatal("navigation did not cancel the cover and wait for its worker")
+	}
+	cover.release <- struct{}{}
+	waitCore(test, core, func() bool { return len(harness.opener.engines) != 0 })
+	if !channelDone(previous.Done()) || source.detailCalls.Load() != 1 || core.group.covers.State().Cached != 0 {
+		test.Fatal("navigation repeated the detail request or retained an old cover")
+	}
+}
 
 func TestMountedCoverFollowsPresenterReplacement(t *testing.T) {
 	harness := newCoreHarness(t, false)
@@ -98,6 +131,46 @@ func TestClientTickSkipsCoversAfterLeavingCatalog(t *testing.T) {
 	}
 }
 
+func TestClientVerificationCoversWaitForDetailAndKeepTheFirstTwoIDs(t *testing.T) {
+	h := newCoreHarness(t, false)
+	h.core.config.newSource = func(_ *transport.Scope, _ *catalogapi.Client, entry catalog.Entry) (app.Source, error) {
+		return coverTestSource{&coreSource{id: catalog.VideoID(entry.ID)}, "cover-" + entry.ID}, nil
+	}
+	startCore(t, h)
+	group := h.core.group
+	group.view.Close()
+	var err error
+	group.view, err = catalogview.New(coverTestBrowser{}, h.core.OpenEntry, scopeCoverView{group})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := shellForCore(h)
+	client.backend.verify = &liveverify.Run{}
+	ui := gui.NewTester(client.testView, 800, 600)
+	defer ui.Close()
+	ui.Frame()
+	client.coverDemand()
+	if len(client.shell.VisibleCoverIDs()) != 1 || len(h.core.coverDemand) != 0 {
+		t.Fatal("verification must skip visible search covers before opening a video")
+	}
+	for _, video := range []string{"BV0000000001", "BV0000000002", "BV0000000003", "BV0000000001"} {
+		openCore(t, h, video)
+		client.syncViews()
+		ui.Frame()
+		client.coverDemand()
+		if !client.shell.PlayerVisible() {
+			t.Fatal("expected a mounted player")
+		}
+		want := []string{"cover-" + video}
+		if video == "BV0000000003" {
+			want = nil
+		}
+		if !slices.Equal(h.core.coverDemand, want) {
+			t.Fatalf("cover demand for %s = %v, want %v", video, h.core.coverDemand, want)
+		}
+	}
+}
+
 func TestClientCoversFollowActuallyMountedPanesAcrossLayoutChanges(t *testing.T) {
 	h := newCoreHarness(t, true)
 	original := h.core.config.newSource
@@ -106,7 +179,7 @@ func TestClientCoversFollowActuallyMountedPanesAcrossLayoutChanges(t *testing.T)
 		if err != nil {
 			return nil, err
 		}
-		return coverTestSource{source}, nil
+		return coverTestSource{source, "synthetic-detail-cover"}, nil
 	}
 	startCore(t, h)
 	openCore(t, h, "BV0000000001")

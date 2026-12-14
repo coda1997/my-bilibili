@@ -1,4 +1,4 @@
-package main
+package liveverify
 
 import (
 	"bytes"
@@ -25,11 +25,11 @@ import (
 
 type verifyMachine struct {
 	t                                                               *testing.T
-	r                                                               *verificationRun
+	r                                                               *Run
 	h                                                               *verificationHistory
 	store                                                           *verifyHistorySpy
-	v                                                               *verificationController
-	s                                                               verificationSnapshot
+	v                                                               *Controller
+	s                                                               Snapshot
 	now                                                             time.Time
 	searches, opens, parts, qualities, plays, pauses, seeks, closes int
 	entry                                                           catalog.Entry
@@ -39,7 +39,7 @@ type verifyMachine struct {
 	generation                                                      uint64
 }
 
-func newVerifyMachine(t *testing.T, r *verificationRun) *verifyMachine {
+func newVerifyMachine(t *testing.T, r *Run) *verifyMachine {
 	t.Helper()
 	h, spy := verifyTestOwnedHistory(t, r)
 	if h.Acquire() != nil {
@@ -72,12 +72,12 @@ func newVerifyActionMachine(t *testing.T, fields map[string]any) *verifyMachine 
 	return verifyMachineForSnapshot(t, r, spy, nil)
 }
 
-func verifyMachineForSnapshot(t *testing.T, r *verificationRun, spy *verifyHistorySpy, records []history.Record) *verifyMachine {
+func verifyMachineForSnapshot(t *testing.T, r *Run, spy *verifyHistorySpy, records []history.Record) *verifyMachine {
 	t.Helper()
 	m := &verifyMachine{t: t, r: r, h: r.history, store: spy, now: r.started.Add(time.Millisecond)}
 	r.now = func() time.Time { return m.now }
-	m.s = verificationSnapshot{Account: account.State{Phase: account.SignedIn, Stored: true, Restored: true, SessionEpoch: 1}, Search: catalog.SearchState{Phase: catalog.SearchInitial}, History: history.State{Phase: history.Ready, Records: records}, ScopeRevision: 1, PlayerMounted: true, WindowVisible: true}
-	actions := verificationActions{Snapshot: func() verificationSnapshot { return m.s },
+	m.s = Snapshot{Account: account.State{Phase: account.SignedIn, Stored: true, Restored: true, SessionEpoch: 1}, Search: catalog.SearchState{Phase: catalog.SearchInitial}, History: history.State{Phase: history.Ready, Records: records}, ScopeRevision: 1, PlayerMounted: true, WindowVisible: true}
+	actions := Actions{Snapshot: func() Snapshot { return m.s },
 		Search: func(query string) error {
 			m.searches++
 			m.s.Search = catalog.SearchState{Phase: catalog.SearchReady, Query: query, Generation: 1, Page: 1, Results: []catalog.Summary{{ID: verifyTestVideo, Title: verifyTestPrivate}}}
@@ -114,7 +114,7 @@ func verifyMachineForSnapshot(t *testing.T, r *verificationRun, spy *verifyHisto
 		Seek:         func(at time.Duration) error { m.seeks++; m.seek = at; return nil },
 		RequestClose: func() { m.closes++ },
 	}
-	v, err := newVerificationController(r, actions)
+	v, err := NewController(r, actions)
 	if err != nil {
 		t.Fatal("machine controller constructor failed")
 	}
@@ -256,7 +256,7 @@ func (m *verifyMachine) completeFirst() {
 	}
 	m.save()
 	m.tick()
-	if !m.v.Stopped() || !m.v.complete || m.closes != 1 {
+	if !m.v.stopped || !m.v.complete || m.closes != 1 {
 		m.t.Fatal("useful saved progress did not request exactly one close")
 	}
 }
@@ -378,7 +378,7 @@ func TestVerificationPlayRequiresPictureVisibilityExpectedAudioAndProgress(t *te
 			}
 			m.now = m.r.started.Add(verificationProcessLimit)
 			m.v.Tick(m.now)
-			if !m.v.Stopped() || m.closes != 1 || m.v.failure != string(catalog.Timeout) {
+			if !m.v.stopped || m.closes != 1 || m.v.failure != string(catalog.Timeout) {
 				t.Fatal("missing native proof escaped bounded stop")
 			}
 		})
@@ -416,7 +416,7 @@ func TestVerificationOptionalIndicesAndRefusalsNeverSubstituteOrRetry(t *testing
 				}
 				m.firstProof()
 			}
-			if !m.v.Stopped() || m.closes != 1 || m.v.failure == "" || strings.Contains(m.v.failure, verifyTestPrivate) {
+			if !m.v.stopped || m.closes != 1 || m.v.failure == "" || strings.Contains(m.v.failure, verifyTestPrivate) {
 				t.Fatal("unavailable selection/refusal/obsolete state did not stop safely")
 			}
 			before := m.r.budget.snapshot().MediaOpens
@@ -486,7 +486,7 @@ func TestVerificationDanmakuSeekRequiresObservedPositionPictureAndNewProgress(t 
 			if m.seeks != 0 || m.v.danmakuLoaded {
 				t.Fatal("old window supplied a live seek or proof")
 			}
-		} else if !m.v.Stopped() || m.pauses != 0 {
+		} else if !m.v.stopped || m.pauses != 0 {
 			t.Fatal("invalid/unconfirmed seek became successful comment proof")
 		}
 	}
@@ -531,7 +531,7 @@ func TestVerificationResumeRejectsNoPictureZeroOrWrongPart(t *testing.T) {
 			if m.v.resumed || m.v.complete || m.pauses != 0 {
 				t.Fatal("resume passed without actual same-part position/picture")
 			}
-			if !m.v.Stopped() {
+			if !m.v.stopped {
 				m.now = m.r.started.Add(verificationProcessLimit)
 				m.v.Tick(m.now)
 			}
@@ -655,7 +655,7 @@ func TestVerificationPrivateSnapshotsAndErrorsCannotBecomeDiagnostics(t *testing
 	r := m.r
 	m.s.Search.Query = verifyTestPrivate
 	m.s.Player.Video.Title = verifyTestPrivate
-	for _, value := range []any{m.s, m.v, verificationReport{ref: catalog.PartRef{Video: verifyTestVideo, Part: "101"}}, r} {
+	for _, value := range []any{m.s, m.v, Report{ref: catalog.PartRef{Video: verifyTestVideo, Part: "101"}}, r} {
 		if strings.Contains(fmt.Sprintf("%#v", value), verifyTestPrivate) || strings.Contains(fmt.Sprintf("%+v", value), verifyTestVideo) {
 			t.Fatal("private controller state formatted")
 		}

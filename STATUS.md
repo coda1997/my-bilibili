@@ -3,22 +3,23 @@
 Updated 2026-12-14. **Feature work is paused for owner architecture review.**
 
 - **Merged:** macOS P0, same-window browse and return, and guest recommendations.
-- **In review:** [MyGo retained views and signals](docs/architecture.md#window-and-playback-updates)
-  and the desktop verification workflow.
+- **In review:** [MyGo retained views and signals](docs/architecture.md#window-and-playback-updates),
+  the desktop verification workflow, shared catalog failure codes and the
+  [client core](cmd/my-bilibili/client_core.go) refactor. The [read-only
+  verifier](cmd/my-bilibili/internal/liveverify) now owns its plan and checks.
 - **Stack:** Go 1.27.3, MyGo `v1.0.0-beta.13`, libmpv. Playback uses software
   decoding and rendering.
 
 ## Next actions
 
-1. Review the client architecture with the owner. Keep signed-in feed behavior
-   and playback smoothness as separate decisions.
+1. Review the client architecture with the owner.
 2. Review signed-in recommendations, cover handling and HD playback separately.
-   Check account isolation, covers and returning from playback.
+   Check account isolation, playback smoothness and returning from playback.
 3. For GPU playback, measure hardware decoding, frame transfer and actual
    display cadence with danmaku in a macOS window.
-4. After signed-in recommendations, prioritize followed updates, cloud history, watch later and
-   favorites. Select multi-part queue, read-only comments or creator pages
-   before a dedicated macOS 27 UX pass.
+4. After signed-in recommendations, prioritize followed updates, cloud history,
+   watch later and favorites. Select multi-part queue, read-only comments or
+   creator pages before a dedicated macOS 27 UX pass.
 
 ## Owner action queue
 
@@ -27,9 +28,11 @@ each need separate approval. P0, Phase 3, `0028` and `0029` are complete.
 
 ## Verification and availability
 
-**December 14, MyGo migration.** Targeted race tests passed for the desktop,
-mpv adapter, client, login and preview driver. See the [verification guide](docs/testing.md#desktop-and-platform-checks)
-for the full offline and native checks.
+**December 14, migration and client refactor.** Targeted race tests passed for
+the desktop, mpv adapter, client, login, preview driver, catalog and danmaku.
+Both the default and tagged e2e tests passed for the refactored client, the
+read-only verifier and the architecture boundaries. The PR tracks results for
+the [full offline and native checks](docs/testing.md#desktop-and-platform-checks).
 
 The [developer build](README.md#run-the-macos-developer-app) requires the local
 libmpv installation. Portable bundling, signing and notarization remain open.

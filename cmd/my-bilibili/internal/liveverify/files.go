@@ -1,4 +1,4 @@
-package main
+package liveverify
 
 import (
 	"crypto/sha256"

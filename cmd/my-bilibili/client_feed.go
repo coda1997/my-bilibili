@@ -68,10 +68,7 @@ func (c *clientCore) recommendationRoute(visible bool) {
 	c.feedRoute = visible
 	if g := c.group; g != nil && g.feed != nil && !visible {
 		g.feed.LeaveRoute()
-		c.coverDemand = nil
-		if g.covers != nil && !g.coverRetiring {
-			_ = g.covers.SetVisible(nil)
-		}
+		c.clearCoverDemand()
 	}
 	c.tickFeed()
 }

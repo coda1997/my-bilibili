@@ -47,6 +47,7 @@ from depending on `experiments/`.
 | `internal/history`; `internal/adapters/localhistory` | Track visits and progress; acquire exclusive ownership before reading or mutating the local history file and release it after the final save. |
 | `internal/desktop` | Native recommendations, discovery, history, account and player views. Render fitted video and Chinese text without owning transport data. |
 | `cmd/my-bilibili` | Compose the normal or synthetic backends, publish verified account changes, retire outgoing work and close the window after ownership ends. |
+| [`cmd/my-bilibili/internal/liveverify`](../cmd/my-bilibili/internal/liveverify) | Run the fixed `--verify-readonly` plan. Own the account restrictions, request limits, restart checks and sanitized receipts. |
 | `internal/fixture`; `internal/previewbundle` | Verified bundled media, runtime checks, developer packaging and strict evidence formats. Product code does not import the probes in `experiments/`. |
 
 A verified account publishes a service scope that can be revoked. Switching
@@ -83,7 +84,14 @@ state through signals. Navigation and input can refresh a view before the next
 tick. Painting the window does not advance the session or start network work.
 The standalone fixture player owns its own timer instead of using this pump.
 
-An account scope owns the browser, recommendation feed and cover worker.
+An [account scope](../cmd/my-bilibili/client_scope.go) owns the browser,
+recommendation feed and [cover worker](../cmd/my-bilibili/client_cover.go).
+The [client core](../cmd/my-bilibili/client_core.go) checks the scope before
+processing results. A [queued video](../cmd/my-bilibili/client_video.go) waits
+for the previous video and cover worker to finish. Each tick advances the
+active session before updating [danmaku](../cmd/my-bilibili/client_danmaku.go)
+and [history](../cmd/my-bilibili/client_history.go).
+
 The [navigation ID](../internal/desktop/client_navigation.go) pairs the scope
 revision with a visit sequence. A video session also checks the playback
 generation when replacing its engine. These checks distinguish a new account,

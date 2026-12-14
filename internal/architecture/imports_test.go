@@ -161,10 +161,11 @@ func TestProductDoesNotImportExperiments(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				pkgs := listPackagesJSON(t, target,
 					"list", "-test", "-deps", "-json", "-tags", tags,
-					"./cmd/my-bilibili", "./internal/...",
+					"./cmd/my-bilibili/...", "./internal/...",
 				)
 				seenMPV := false
 				seenMainTest := false
+				seenVerificationTest := false
 				for _, pkg := range pkgs {
 					base := baseImportPath(pkg.ImportPath)
 					if base == "my-bilibili/internal/adapters/mpv" {
@@ -173,12 +174,18 @@ func TestProductDoesNotImportExperiments(t *testing.T) {
 					if pkg.ImportPath == "my-bilibili/cmd/my-bilibili.test" {
 						seenMainTest = true
 					}
+					if pkg.ImportPath == "my-bilibili/cmd/my-bilibili/internal/liveverify.test" {
+						seenVerificationTest = true
+					}
 					if strings.HasPrefix(base, "my-bilibili/experiments/") {
 						t.Errorf("product dependency %q is under experiments/", pkg.ImportPath)
 					}
 				}
 				if !seenMainTest {
 					t.Error("dependency output omitted my-bilibili/cmd/my-bilibili.test")
+				}
+				if !seenVerificationTest {
+					t.Error("dependency output omitted my-bilibili/cmd/my-bilibili/internal/liveverify.test")
 				}
 				if target.goos == "darwin" && target.goarch == "arm64" && target.cgo == "1" && !seenMPV {
 					t.Error("dependency output omitted the libmpv adapter used by cmd/my-bilibili")

@@ -1,4 +1,4 @@
-package main
+package liveverify
 
 import (
 	"bytes"
@@ -117,7 +117,7 @@ func verificationPath(path string) bool {
 	return path != "" && len(path) <= 4096 && filepath.IsAbs(path) && filepath.Clean(path) == path && utf8.ValidString(path) && !strings.ContainsFunc(path, unicode.IsControl)
 }
 
-func validateVerificationOption(planPath string, fixture, e2e bool) error {
+func ValidateOption(planPath string, fixture, e2e bool) error {
 	if planPath == "" {
 		return nil
 	}
@@ -158,7 +158,7 @@ func parseVerificationContinuation(data []byte) (verificationContinuation, error
 // Setup owns all file access before normal native startup. UI Tick only uses
 // the copied plan and memory-only wrappers. Finish receives ownership after
 // Report and runs on the composition's final-join worker.
-type verificationRun struct {
+type Run struct {
 	plan                     verificationPlan
 	directory, runDirectory  string
 	continuationPath         string
@@ -167,6 +167,7 @@ type verificationRun struct {
 	continuationData         []byte
 	continuationIdentity     os.FileInfo
 	budget                   *verificationBudget
+	coverIDs                 []string
 	history                  *verificationHistory
 	started                  time.Time
 	now                      func() time.Time
@@ -175,12 +176,16 @@ type verificationRun struct {
 	finished                 bool
 }
 
-func (verificationRun) Format(s fmt.State, _ rune) {
+func (Run) Format(s fmt.State, _ rune) {
 	_, _ = io.WriteString(s, "[private verification run]")
 }
-func (verificationRun) MarshalJSON() ([]byte, error) { return []byte("null"), nil }
+func (Run) MarshalJSON() ([]byte, error) { return []byte("null"), nil }
 
-func prepareVerification(planPath, directory, executable string) (*verificationRun, error) {
+func Prepare(planPath string) (*Run, error) {
+	return prepareVerification(planPath, "", "")
+}
+
+func prepareVerification(planPath, directory, executable string) (*Run, error) {
 	started := time.Now()
 	if !verificationPath(planPath) {
 		return nil, catalog.Invalid
@@ -224,7 +229,7 @@ func prepareVerification(planPath, directory, executable string) (*verificationR
 	if err = os.Mkdir(parent, 0700); err != nil && !os.IsExist(err) || !verificationDirectory(parent) {
 		return nil, history.Storage
 	}
-	r := &verificationRun{plan: plan, directory: directory, runDirectory: filepath.Join(parent, plan.RunID), executableHash: executableHash, started: started, now: time.Now, writeContinuation: verificationCreate, removeContinuation: verificationRemove}
+	r := &Run{plan: plan, directory: directory, runDirectory: filepath.Join(parent, plan.RunID), executableHash: executableHash, started: started, now: time.Now, writeContinuation: verificationCreate, removeContinuation: verificationRemove}
 	sum := sha256.Sum256(data)
 	r.planHash = hex.EncodeToString(sum[:])
 	r.continuationPath = filepath.Join(r.runDirectory, "continuation.json")
@@ -262,6 +267,5 @@ func prepareVerification(planPath, directory, executable string) (*verificationR
 	return r, nil
 }
 
-func (r *verificationRun) Plan() verificationPlan   { return r.plan }
-func (r *verificationRun) HistoryDirectory() string { return r.directory }
-func (r *verificationRun) Stop()                    { r.budget.stop() }
+func (r *Run) HistoryDirectory() string { return r.directory }
+func (r *Run) Stop()                    { r.budget.stop() }

@@ -1,4 +1,6 @@
-package main
+// Package liveverify runs the client's fixed, read-only verification plan
+// through UI actions and emits a bounded receipt after the window closes.
+package liveverify
 
 import (
 	"context"
@@ -17,7 +19,7 @@ import (
 	"my-bilibili/internal/previewbundle"
 )
 
-type verificationSnapshot struct {
+type Snapshot struct {
 	Account                                                 account.State
 	Search                                                  catalog.SearchState
 	Player                                                  app.State
@@ -37,13 +39,13 @@ type verificationSnapshot struct {
 	Error                                                   catalog.Code
 }
 
-func (verificationSnapshot) Format(s fmt.State, _ rune) {
+func (Snapshot) Format(s fmt.State, _ rune) {
 	_, _ = io.WriteString(s, "[private verification snapshot]")
 }
-func (verificationSnapshot) MarshalJSON() ([]byte, error) { return []byte("null"), nil }
+func (Snapshot) MarshalJSON() ([]byte, error) { return []byte("null"), nil }
 
-type verificationActions struct {
-	Snapshot      func() verificationSnapshot
+type Actions struct {
+	Snapshot      func() Snapshot
 	Search        func(string) error
 	Open          func(catalog.Entry, app.Options) error
 	SelectPart    func(catalog.PartID) error
@@ -55,9 +57,9 @@ type verificationActions struct {
 
 // Only UI Tick owns the controller. Report transfers a copied bounded result
 // to the existing off-UI finalizer; it never runs file work or joins an owner.
-type verificationController struct {
-	run                                                                               *verificationRun
-	actions                                                                           verificationActions
+type Controller struct {
+	run                                                                               *Run
+	actions                                                                           Actions
 	phase, stage                                                                      string
 	stopped, reported, complete                                                       bool
 	failure                                                                           string
@@ -76,18 +78,17 @@ type verificationController struct {
 	seekSubmitted                                                                     time.Time
 }
 
-func (verificationController) Format(s fmt.State, _ rune) {
+func (Controller) Format(s fmt.State, _ rune) {
 	_, _ = io.WriteString(s, "[private verification controller]")
 }
-func (verificationController) MarshalJSON() ([]byte, error) { return []byte("null"), nil }
+func (Controller) MarshalJSON() ([]byte, error) { return []byte("null"), nil }
 
-func newVerificationController(run *verificationRun, actions verificationActions) (*verificationController, error) {
+func NewController(run *Run, actions Actions) (*Controller, error) {
 	if run == nil || run.budget == nil || run.history == nil || actions.Snapshot == nil || actions.Search == nil || actions.Open == nil || actions.SelectPart == nil || actions.SelectQuality == nil || actions.Play == nil || actions.Pause == nil || actions.Seek == nil || actions.RequestClose == nil {
 		return nil, catalog.Invalid
 	}
-	return &verificationController{run: run, actions: actions, phase: "restore", stage: "restore"}, nil
+	return &Controller{run: run, actions: actions, phase: "restore", stage: "restore"}, nil
 }
-func (v *verificationController) Stopped() bool { return v.stopped }
 
 func verificationError(err error) string {
 	if err == nil {
@@ -130,7 +131,7 @@ func verificationError(err error) string {
 	return string(catalog.Unavailable)
 }
 
-func verificationStateError(s verificationSnapshot) string {
+func verificationStateError(s Snapshot) string {
 	for _, err := range []error{s.Error, s.Account.Error, s.Search.Error, s.Player.DetailError, s.Player.SelectionError, s.Player.PlaybackRetryError, s.Player.ResumeError, s.Player.Playback.Error, s.History.Error, s.Danmaku.Error, s.Danmaku.PrefetchError} {
 		if code := verificationError(err); code != "" {
 			return code
@@ -155,7 +156,7 @@ func verificationStateError(s verificationSnapshot) string {
 	return ""
 }
 
-func (v *verificationController) receipt(s verificationSnapshot, stage, result, code string) previewbundle.LiveReceipt {
+func (v *Controller) receipt(s Snapshot, stage, result, code string) previewbundle.LiveReceipt {
 	counts := v.run.budget.snapshot()
 	return previewbundle.LiveReceipt{Version: 1, Event: "stage", Stage: stage, Result: result, Error: code,
 		AccountRestored: v.restored, Stored: v.stored, SearchCount: len(s.Search.Results), Parts: len(s.Player.Video.Parts), Qualities: len(s.Player.Qualities),
@@ -165,10 +166,10 @@ func (v *verificationController) receipt(s verificationSnapshot, stage, result, 
 		APIRequests: counts.APIRequests, BootstrapRequests: counts.BootstrapRequests, CoverRequests: counts.CoverRequests, MediaOpens: counts.MediaOpens,
 		PendingOwners: s.PendingOwners, NativeCores: int(s.Resources.Cores), NativeRenderers: int(s.Resources.Renderers), NativeWorkers: int(s.Resources.Workers), ForcedCleanup: s.ForcedCleanup}
 }
-func (v *verificationController) mark(s verificationSnapshot, stage, result, code string) {
+func (v *Controller) mark(s Snapshot, stage, result, code string) {
 	v.receipts = append(v.receipts, v.receipt(s, stage, result, code))
 }
-func (v *verificationController) fail(s verificationSnapshot, code string) {
+func (v *Controller) fail(s Snapshot, code string) {
 	if v.stopped {
 		return
 	}
@@ -181,7 +182,7 @@ func (v *verificationController) fail(s verificationSnapshot, code string) {
 	v.run.Stop()
 	v.actions.RequestClose()
 }
-func (v *verificationController) action(s verificationSnapshot, action func() error) bool {
+func (v *Controller) action(s Snapshot, action func() error) bool {
 	if err := action(); err != nil {
 		v.fail(s, verificationError(err))
 		return false
@@ -189,12 +190,12 @@ func (v *verificationController) action(s verificationSnapshot, action func() er
 	return true
 }
 
-func verificationNativeBounds(s verificationSnapshot) bool {
+func verificationNativeBounds(s Snapshot) bool {
 	p := s.Player.Playback
 	return p.Position >= 0 && p.Duration >= 0 && p.Duration <= 7*24*time.Hour && p.Position <= p.Duration && s.Resources.Cores >= 0 && s.Resources.Cores <= 1 && s.Resources.Renderers >= 0 && s.Resources.Renderers <= 1 && s.Resources.Workers >= 0 && s.Resources.Workers <= 2 && s.PendingOwners >= 0 && s.PendingOwners <= 9 && s.APIActive >= 0 && s.APIActive <= 4 && s.CoverActive >= 0 && s.CoverActive <= 1 && s.VisibleComments >= 0 && s.VisibleComments <= danmaku.MaxLanes && s.TextLayouts >= 0 && s.TextLayouts <= danmaku.MaxLanes
 }
 
-func (v *verificationController) Tick(now time.Time) {
+func (v *Controller) Tick(now time.Time) {
 	if v.stopped || v.reported {
 		return
 	}
@@ -247,7 +248,7 @@ func (v *verificationController) Tick(now time.Time) {
 	}
 }
 
-func (v *verificationController) restore(s verificationSnapshot) {
+func (v *Controller) restore(s Snapshot) {
 	if s.Account.Phase != account.SignedIn || !s.Account.Stored || !s.Account.Restored || s.Account.Unsaved || s.Account.Busy || s.Account.SessionEpoch == 0 || s.ScopeRevision == 0 || s.History.Phase != history.Ready || s.History.Busy || !v.run.history.proof().Loaded {
 		return
 	}
@@ -275,7 +276,7 @@ func (v *verificationController) restore(s verificationSnapshot) {
 	})
 }
 
-func (v *verificationController) search(s verificationSnapshot) {
+func (v *Controller) search(s Snapshot) {
 	if s.Search.Phase != catalog.SearchReady || s.Search.Generation <= v.beforeSearch {
 		return
 	}
@@ -302,7 +303,7 @@ func (v *verificationController) search(s verificationSnapshot) {
 	v.action(s, func() error { return v.actions.Open(catalog.Entry{Kind: catalog.BVEntry, ID: id}, app.Options{}) })
 }
 
-func (v *verificationController) detail(s verificationSnapshot) {
+func (v *Controller) detail(s Snapshot) {
 	if s.Navigation <= v.beforeNavigation || s.Player.DetailPhase != app.DetailReady {
 		return
 	}
@@ -337,7 +338,7 @@ func (v *verificationController) detail(s verificationSnapshot) {
 	v.action(s, v.actions.Play)
 }
 
-func (v *verificationController) playing(s verificationSnapshot) bool {
+func (v *Controller) playing(s Snapshot) bool {
 	p := s.Player
 	n := p.Playback
 	if p.Video.ID != v.ref.Video || p.PlaybackPart != v.ref.Part || p.ResolvingPart != "" || p.Resuming || n.Generation == 0 || n.Generation <= v.previousGeneration || n.State != playback.Playing || n.Duration <= 0 || n.Position <= 0 || n.Position >= n.Duration || !p.DesiredPlaying || len(p.Qualities) == 0 || len(p.Qualities) > 16 || p.PlaybackQuality == "" || p.SelectedQuality != p.PlaybackQuality || v.quality != "" && p.PlaybackQuality != v.quality || !s.VideoTrack || s.AudioTrack != s.ExpectedAudio || !s.PicturePresented || !s.PlayerMounted || !s.WindowVisible || s.Resources.Cores != 1 || s.Resources.Renderers != 1 || s.Resources.Workers == 0 {
@@ -360,7 +361,7 @@ func (v *verificationController) playing(s verificationSnapshot) bool {
 	return n.Position > v.progressPosition
 }
 
-func (v *verificationController) play(s verificationSnapshot) {
+func (v *Controller) play(s Snapshot) {
 	n := s.Player.Playback
 	if v.phase == "resume" && !v.resumeConfirmed && s.Player.PlaybackPart == v.ref.Part && n.Generation != 0 && !s.Player.Resuming && (n.State == playback.Ready || n.State == playback.Paused || n.State == playback.Playing) {
 		if n.Duration <= v.resumeAt || n.Position < v.resumeAt-250*time.Millisecond || n.Position > v.resumeAt+250*time.Millisecond {
@@ -396,7 +397,7 @@ func (v *verificationController) play(s verificationSnapshot) {
 	}
 }
 
-func (v *verificationController) part(s verificationSnapshot) {
+func (v *Controller) part(s Snapshot) {
 	page := v.run.plan.PartPage
 	if page > len(s.Player.Video.Parts) {
 		v.fail(s, string(catalog.Invalid))
@@ -416,7 +417,7 @@ func (v *verificationController) part(s verificationSnapshot) {
 	v.phase = "play-part"
 	v.action(s, func() error { return v.actions.SelectPart(v.ref.Part) })
 }
-func (v *verificationController) chooseQuality(s verificationSnapshot) {
+func (v *Controller) chooseQuality(s Snapshot) {
 	index := v.run.plan.QualityIndex
 	if index > len(s.Player.Qualities) {
 		v.fail(s, string(catalog.Invalid))
@@ -434,7 +435,7 @@ func (v *verificationController) chooseQuality(s verificationSnapshot) {
 	v.action(s, func() error { return v.actions.SelectQuality(v.quality) })
 }
 
-func (v *verificationController) comments(s verificationSnapshot, now time.Time) {
+func (v *Controller) comments(s Snapshot, now time.Time) {
 	if s.Danmaku.Phase != danmaku.LoadReady || s.Danmaku.Ref != v.ref || s.Danmaku.Generation != s.Player.Playback.Generation || s.Danmaku.Segment <= 0 || s.Danmaku.CachedSegments < 1 || !s.DanmakuWindowAccepted {
 		return
 	}
@@ -474,11 +475,11 @@ func (v *verificationController) comments(s verificationSnapshot, now time.Time)
 		v.action(s, func() error { return v.actions.Seek(v.seekAt) })
 	}
 }
-func (v *verificationController) pauseForHistory(s verificationSnapshot) {
+func (v *Controller) pauseForHistory(s Snapshot) {
 	v.phase, v.stage = "history", "history"
 	v.action(s, v.actions.Pause)
 }
-func (v *verificationController) saved(s verificationSnapshot) {
+func (v *Controller) saved(s Snapshot) {
 	if s.Player.PlaybackPart != v.ref.Part || s.Player.Playback.State != playback.Paused || s.Player.DesiredPlaying || s.History.Phase != history.Ready || s.History.Busy || s.History.Dirty || s.History.Revision == 0 || s.History.SavedRevision != s.History.Revision {
 		return
 	}
@@ -494,24 +495,24 @@ func (v *verificationController) saved(s verificationSnapshot) {
 	v.actions.RequestClose()
 }
 
-func verificationClosed(s verificationSnapshot) bool {
+func verificationClosed(s Snapshot) bool {
 	return s.Closed && !s.ForcedCleanup && s.PendingOwners == 0 && s.Resources == (mpv.Resources{}) && s.APIActive == 0 && s.CoverActive == 0 && s.Danmaku.ActiveRequests == 0 && s.Danmaku.CachedSegments == 0 && s.Danmaku.Entries == 0 && s.Danmaku.TextBytes == 0 && !s.DanmakuWindowAccepted && s.TextLayouts == 0 && s.VisibleComments == 0 && !s.VideoTrack && !s.AudioTrack && !s.PicturePresented && s.Player.ResolvingPart == "" && !s.Player.Resuming && !s.Player.DesiredPlaying && (s.Player.Playback.State == playback.Closed || s.Player.Video.ID == "" && s.Player.Playback.Generation == 0 && (s.Player.Playback.State == "" || s.Player.Playback.State == playback.Idle))
 }
 
-type verificationReport struct {
+type Report struct {
 	receipts         []previewbundle.LiveReceipt
 	ref              catalog.PartRef
 	complete, closed bool
 	failure          string
 }
 
-func (verificationReport) Format(s fmt.State, _ rune) {
+func (Report) Format(s fmt.State, _ rune) {
 	_, _ = io.WriteString(s, "[private verification report]")
 }
-func (verificationReport) MarshalJSON() ([]byte, error) { return []byte("null"), nil }
-func (v *verificationController) Report(s verificationSnapshot) verificationReport {
+func (Report) MarshalJSON() ([]byte, error) { return []byte("null"), nil }
+func (v *Controller) Report(s Snapshot) Report {
 	if v.reported {
-		return verificationReport{failure: string(catalog.Closed)}
+		return Report{failure: string(catalog.Closed)}
 	}
 	v.reported, v.stopped = true, true
 	v.run.Stop()
@@ -535,5 +536,5 @@ func (v *verificationController) Report(s verificationSnapshot) verificationRepo
 	closed.Event = "closed"
 	receipts := append([]previewbundle.LiveReceipt(nil), v.receipts...)
 	receipts = append(receipts, closed)
-	return verificationReport{receipts: receipts, ref: v.ref, complete: v.complete, closed: verificationClosed(s), failure: code}
+	return Report{receipts: receipts, ref: v.ref, complete: v.complete, closed: verificationClosed(s), failure: code}
 }

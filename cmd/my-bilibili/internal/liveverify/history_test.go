@@ -1,4 +1,4 @@
-package main
+package liveverify
 
 import (
 	"bytes"
@@ -75,7 +75,7 @@ func verifyTestSeed(t *testing.T, directory string, records []history.Record) {
 		t.Fatal("synthetic history seed failed")
 	}
 }
-func verifyTestOwnedHistory(t *testing.T, r *verificationRun) (*verificationHistory, *verifyHistorySpy) {
+func verifyTestOwnedHistory(t *testing.T, r *Run) (*verificationHistory, *verifyHistorySpy) {
 	t.Helper()
 	base, err := localhistory.New(r.HistoryDirectory())
 	if err != nil {
@@ -148,7 +148,7 @@ func TestVerificationHistoryOwnershipDigestAndPersistedMilliseconds(t *testing.T
 func TestVerificationHistoryCannotReadWithoutAcquireOrBypassInUse(t *testing.T) {
 	for _, kind := range []string{"unacquired", "in-use", "unsupported", "acquire-error"} {
 		t.Run(kind, func(t *testing.T) {
-			r := &verificationRun{directory: verifyTestPaths(t).directory}
+			r := &Run{directory: verifyTestPaths(t).directory}
 			h, spy := verifyTestOwnedHistory(t, r)
 			var owner *localhistory.Store
 			if kind == "in-use" {
@@ -243,7 +243,7 @@ func TestVerificationHistoryPreservesUnrelatedRowsAndRejectsDeletionResetOrEvict
 			}
 		})
 	}
-	r := &verificationRun{directory: t.TempDir()}
+	r := &Run{directory: t.TempDir()}
 	h, _ := verifyTestOwnedHistory(t, r)
 	if h.allow(catalog.PartRef{Video: verifyTestVideo, Part: "101"}) != nil || h.allow(catalog.PartRef{Video: verifyTestVideo, Part: "102"}) != nil || h.allow(catalog.PartRef{Video: verifyTestVideo, Part: "103"}) != history.Invalid || h.allow(catalog.PartRef{Video: "BV0000000002", Part: "201"}) != history.Invalid {
 		t.Fatal("unbounded/different-video progress authorization")

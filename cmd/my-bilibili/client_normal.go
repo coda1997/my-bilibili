@@ -5,6 +5,7 @@ package main
 import (
 	"net/http"
 
+	"my-bilibili/cmd/my-bilibili/internal/liveverify"
 	"my-bilibili/internal/account"
 	accountapi "my-bilibili/internal/adapters/bilibili/account"
 	catalogapi "my-bilibili/internal/adapters/bilibili/catalog"
@@ -24,10 +25,10 @@ func composeClient(_ string, options clientOptions) (clientBackend, error) {
 	if options.fixture || options.scenario != "" {
 		return clientBackend{}, catalog.Invalid
 	}
-	var verifier *verificationRun
+	var verifier *liveverify.Run
 	var err error
 	if options.verifyPath != "" {
-		verifier, err = prepareVerification(options.verifyPath, "", "")
+		verifier, err = liveverify.Prepare(options.verifyPath)
 		if err != nil {
 			return clientBackend{}, err
 		}
@@ -35,7 +36,7 @@ func composeClient(_ string, options clientOptions) (clientBackend, error) {
 	return composeNormalClient(verifier)
 }
 
-func composeNormalClient(verifier *verificationRun) (clientBackend, error) {
+func composeNormalClient(verifier *liveverify.Run) (clientBackend, error) {
 	directory := ""
 	if verifier != nil {
 		directory = verifier.HistoryDirectory()

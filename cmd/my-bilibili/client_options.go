@@ -4,6 +4,7 @@ import (
 	"flag"
 	"io"
 
+	"my-bilibili/cmd/my-bilibili/internal/liveverify"
 	"my-bilibili/internal/catalog"
 )
 
@@ -21,7 +22,7 @@ func parseClientOptions(args []string, e2e bool, scenario string) (clientOptions
 	if f.Parse(args) != nil || f.NArg() != 0 || !e2e && scenario != "" || scenario != "" && options.fixture {
 		return clientOptions{}, catalog.Invalid
 	}
-	if validateVerificationOption(options.verifyPath, options.fixture, e2e) != nil {
+	if liveverify.ValidateOption(options.verifyPath, options.fixture, e2e) != nil {
 		return clientOptions{}, catalog.Invalid
 	}
 	if e2e && scenario == "" {

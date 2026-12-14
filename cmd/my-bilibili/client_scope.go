@@ -1,0 +1,117 @@
+package main
+
+import (
+	gui "github.com/egoist/mygo/ui"
+	catalogapi "my-bilibili/internal/adapters/bilibili/catalog"
+	"my-bilibili/internal/adapters/bilibili/transport"
+	"my-bilibili/internal/catalog"
+	catalogview "my-bilibili/internal/desktop/catalog"
+	"my-bilibili/internal/desktop/covers"
+)
+
+type clientScope struct {
+	scope                   *transport.Scope
+	catalog                 *catalogapi.Client
+	browser                 *catalog.Browser
+	covers                  *covers.Presenter
+	coverView               *gui.Signal[*covers.Presenter]
+	view                    *catalogview.View
+	video                   *clientVideo
+	retiring, coverRetiring bool
+	coverSource             catalog.CoverSource
+	feed                    *catalog.RecommendationFeed
+	feedEligible            bool
+	feedReset               bool
+	feedBlocked             catalog.Code
+	feedControlBase         uint64
+}
+
+// Check account expiry before accepting results. Keep a retiring scope until
+// all of its workers have joined, including those from a partial bind.
+func (c *clientCore) syncScope() {
+	state := c.config.service.State()
+	if state.ExpiredEpoch != 0 {
+		c.account.SessionExpired(state.ExpiredEpoch)
+		state = c.config.service.State()
+	}
+	if g := c.group; g != nil && (g.scope.State().Closed || g.scope.State().Revision != state.Revision) {
+		c.cancelPendingVideo()
+		c.lastRequest = nil
+		c.navigationError, c.openError = catalog.None, catalog.None
+		c.retireScope()
+	}
+	if c.group != nil && c.group.retiring && scopeDone(c.group) {
+		c.collectFeedMetrics()
+		c.group = nil
+	}
+	if c.group == nil && !state.Closed {
+		c.bindScope()
+	}
+}
+
+func (c *clientCore) bindScope() {
+	bound, err := c.config.service.Bind()
+	if err != nil {
+		c.navigationError = catalog.FailureCode(err)
+		return
+	}
+	g := &clientScope{scope: bound}
+	g.catalog = catalogapi.New(bound, c.config.coverTransport)
+	g.coverSource = g.catalog
+	if c.config.newCoverSource != nil {
+		g.coverSource = c.config.newCoverSource(bound, g.catalog)
+	}
+	g.browser, err = catalog.NewBrowser(&countedSearch{source: g.catalog, metrics: c.config.metrics})
+	if err == nil {
+		g.covers, err = covers.New(g.coverSource)
+	}
+	if err == nil {
+		g.view, err = catalogview.New(g.browser, c.OpenEntry, scopeCoverView{g})
+	}
+	c.group = g
+	if err == nil {
+		err = g.browser.Start(bound.Context())
+	}
+	if err == nil {
+		err = g.covers.Start(bound.Context())
+	}
+	if err == nil && c.config.newFeed != nil {
+		g.feed, err = catalog.NewRecommendationFeed(c.config.newFeed(bound, g.catalog))
+		if err == nil {
+			err = g.feed.Start(bound.Context())
+		}
+	}
+	if err != nil {
+		c.navigationError = catalog.FailureCode(err)
+		c.retireScope()
+	}
+}
+
+func (c *clientCore) retireScope() {
+	g := c.group
+	if g == nil || g.retiring {
+		return
+	}
+	g.retiring = true
+	if g.video != nil {
+		c.observeHistory(g.video)
+		c.retireVideo(g.video)
+	}
+	if g.browser != nil {
+		g.browser.Close()
+	}
+	if g.feed != nil {
+		g.feed.Close()
+	}
+	if g.view != nil {
+		g.view.Close()
+	}
+	c.retireCovers()
+	g.catalog.Close()
+}
+
+func scopeDone(g *clientScope) bool {
+	return g == nil || (g.feed == nil || channelDone(g.feed.Done())) &&
+		(g.browser == nil || channelDone(g.browser.Done())) &&
+		(g.covers == nil || channelDone(g.covers.Done())) && videoDone(g.video)
+}

@@ -414,6 +414,55 @@ func TestClientQualityResumeCannotEraseHistoryOrCreateAnotherVisit(t *testing.T)
 	waitCore(t, h.core, func() bool { return h.core.visit > visit && len(h.core.history.State().Records) == 1 })
 }
 
+func TestClientReplayStartsCompletedPartAtZero(t *testing.T) {
+	h := newCoreHarness(t, false)
+	startCore(t, h)
+	record := history.Record{Ref: catalog.PartRef{Video: "BV0000000001", Part: "102"}, Position: 30 * time.Second, Completed: true}
+	if err := h.core.Continue(record); err != catalog.Invalid || len(h.sources) != 0 {
+		t.Fatal("Continue opened a completed part", err)
+	}
+	if err := h.core.Replay(record); err != nil {
+		t.Fatal(err)
+	}
+	waitCore(t, h.core, func() bool {
+		v := h.core.group.video
+		return v != nil && v.session.State().Playback.State == playback.Playing
+	})
+	state := h.core.group.video.session.State()
+	if state.Video.ID != record.Ref.Video || state.PlaybackPart != record.Ref.Part || state.Playback.Position != 0 || len(h.opener.engines[0].seeks) != 0 {
+		t.Fatal("Replay did not start the recorded part from the beginning")
+	}
+}
+
+func TestClientDanmakuSetupRetriesOnlyOnRequestForAnActiveVideo(t *testing.T) {
+	h := newCoreHarness(t, false)
+	attempts := 0
+	h.core.config.newSegments = func(*transport.Scope, catalog.Video) (danmaku.SegmentSource, error) {
+		attempts++
+		if attempts == 1 {
+			return nil, catalog.Network
+		}
+		return coreSegments{}, nil
+	}
+	startCore(t, h)
+	openCore(t, h, "BV0000000001")
+	video := h.core.group.video
+	h.core.Tick()
+	if video.loaderError != catalog.Network || attempts != 1 {
+		t.Fatal("danmaku setup failure was hidden or retried automatically")
+	}
+	if err := h.core.RetryDanmaku(); err != nil {
+		t.Fatal(err)
+	}
+	waitCore(t, h.core, func() bool { return video.hasComment })
+	if attempts != 2 || video.loaderError != catalog.None || len(h.opener.engines) != 1 {
+		t.Fatal("danmaku retry did not recover independently of playback")
+	}
+	if !h.core.leave(video.navigation) || h.core.RetryDanmaku() != catalog.Closed {
+		t.Fatal("retiring video accepted a danmaku retry")
+	}
+}
+
 func TestClientNavigationDeadlineIncludesWaitingForOldOwner(t *testing.T) {
 	h := newCoreHarness(t, false)
 	gate := make(chan struct{})

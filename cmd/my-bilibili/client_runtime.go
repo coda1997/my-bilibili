@@ -3,11 +3,11 @@ package main
 import (
 	"context"
 	"os"
-	"slices"
 	"time"
 
 	"github.com/egoist/mygo"
 	gui "github.com/egoist/mygo/ui"
+	"my-bilibili/cmd/my-bilibili/internal/liveverify"
 	"my-bilibili/internal/account"
 	"my-bilibili/internal/adapters/mpv"
 	"my-bilibili/internal/app"
@@ -21,7 +21,7 @@ import (
 
 type clientBackend struct {
 	config  clientConfig
-	verify  *verificationRun
+	verify  *liveverify.Run
 	setup   func(*clientApplication)
 	render  func(*clientApplication)
 	tick    func(*clientApplication, time.Time)
@@ -43,10 +43,9 @@ type clientApplication struct {
 	finalJoin                      <-chan struct{}
 	closeQueued, closed, minimized bool
 	closeError                     error
-	verifier                       *verificationController
-	report                         verificationReport
+	verifier                       *liveverify.Controller
+	report                         liveverify.Report
 	reported                       bool
-	verifyCovers                   []string
 }
 
 func runClient(resources string, options clientOptions) error {
@@ -112,7 +111,7 @@ func runClient(resources string, options clientOptions) error {
 			}
 		})
 		if backend.verify != nil {
-			a.verifier, err = newVerificationController(backend.verify, a.verificationActions())
+			a.verifier, err = liveverify.NewController(backend.verify, a.verificationActions())
 			if err != nil {
 				a.closeError = err
 				a.requestClose(false)
@@ -339,51 +338,6 @@ func (a *clientApplication) refresh() {
 	a.coverDemand()
 }
 
-func (a *clientApplication) coverDemand() {
-	g := a.core.group
-	if a.core.closing || g == nil || g.retiring {
-		return
-	}
-	if g.feed != nil && a.shell.RecommendationsVisible() && !a.core.feedEligible() {
-		a.core.coverDemand = nil
-		if g.covers != nil && !g.coverRetiring {
-			_ = g.covers.SetVisible(nil)
-		}
-		return
-	}
-	if a.backend.verify != nil && (g.video == nil || g.video.session.State().DetailPhase != app.DetailReady) {
-		return
-	}
-	ids := []string{}
-	if a.mounted != nil && a.shell.PlayerVisible() && !a.mounted.player.Fullscreen() {
-		state := a.mounted.session.State()
-		if state.DetailPhase == app.DetailReady && state.Video.CoverID != "" {
-			ids = append(ids, state.Video.CoverID)
-		}
-	}
-	for _, id := range a.shell.VisibleCoverIDs() {
-		if !slices.Contains(ids, id) && len(ids) < 20 {
-			ids = append(ids, id)
-		}
-	}
-	if a.backend.verify != nil {
-		accepted := ids[:0]
-		for _, id := range ids {
-			if !slices.Contains(a.verifyCovers, id) {
-				if len(a.verifyCovers) >= 2 {
-					continue
-				}
-				a.verifyCovers = append(a.verifyCovers, id)
-			}
-			accepted = append(accepted, id)
-		}
-		ids = accepted
-	}
-	if err := a.core.SetCoverDemand(ids); err != nil {
-		a.core.navigationError = catalog.FailureCode(err)
-	}
-}
-
 func (a *clientApplication) pendingOwners() int {
 	if !a.core.closing {
 		return 0
@@ -399,57 +353,4 @@ func (a *clientApplication) pendingOwners() int {
 		n++
 	}
 	return n
-}
-
-func (a *clientApplication) verificationActions() verificationActions {
-	player := func() (*app.Session, error) {
-		if a.core.closing || a.core.group == nil || a.core.group.video == nil || a.core.group.video.retiring {
-			return nil, catalog.Closed
-		}
-		return a.core.group.video.session, nil
-	}
-	return verificationActions{Snapshot: a.verificationSnapshot, Open: a.core.Open,
-		Search: a.search,
-		SelectPart: func(id catalog.PartID) error {
-			a.suspension = nil
-			p, err := player()
-			if err != nil {
-				return err
-			}
-			return p.SelectPart(id)
-		},
-		SelectQuality: func(id app.QualityID) error {
-			a.suspension = nil
-			p, err := player()
-			if err != nil {
-				return err
-			}
-			return p.SelectQuality(id)
-		},
-		Play: func() error {
-			a.suspension = nil
-			p, err := player()
-			if err != nil {
-				return err
-			}
-			return p.Play()
-		},
-		Pause: func() error {
-			a.suspension = nil
-			p, err := player()
-			if err != nil {
-				return err
-			}
-			return p.Pause()
-		},
-		Seek: func(at time.Duration) error {
-			a.suspension = nil
-			p, err := player()
-			if err != nil {
-				return err
-			}
-			return p.Seek(at)
-		},
-		RequestClose: func() { a.requestClose(false) },
-	}
 }

@@ -1,4 +1,4 @@
-package main
+package liveverify
 
 import (
 	"context"
@@ -40,7 +40,7 @@ func (s *verifyAccountSpy) Logout() error          { s.logouts++; return nil }
 func (s *verifyAccountSpy) RequestClose(bool) bool { s.closes++; return true }
 
 func TestVerificationAccountRestoresButCannotMutateOrBeginQR(t *testing.T) {
-	r := &verificationRun{}
+	r := &Run{}
 	spy := &verifyAccountSpy{}
 	store := r.AccountStore(spy)
 	pane := r.AccountController(spy)
@@ -97,10 +97,10 @@ type verificationCloseBody struct {
 }
 
 func (b *verificationCloseBody) Close() error { b.closed.Add(1); return b.closeErr }
-func verifyTestBudget(t *testing.T, counts verificationCounts, launch int) *verificationRun {
+func verifyTestBudget(t *testing.T, counts verificationCounts, launch int) *Run {
 	t.Helper()
 	now := time.Now()
-	r := &verificationRun{plan: verificationPlan{Launch: launch}, started: now, now: time.Now, budget: newVerificationBudget(counts, launch, now.Add(verificationProcessLimit))}
+	r := &Run{plan: verificationPlan{Launch: launch}, started: now, now: time.Now, budget: newVerificationBudget(counts, launch, now.Add(verificationProcessLimit))}
 	t.Cleanup(r.Stop)
 	return r
 }
