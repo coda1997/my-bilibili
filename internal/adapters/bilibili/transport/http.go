@@ -14,8 +14,8 @@ import (
 
 type requestOptions struct {
 	browser, credentials bool
-	// These flags are exclusive to the anonymous feed and its inline preparation.
-	verificationHTML, anonymousFeed bool
+	// Feed requests and inline preparation share challenge and expiry handling.
+	feed, anonymousFeed bool
 }
 
 // request performs exactly one RoundTrip. Using the RoundTripper directly
@@ -67,6 +67,9 @@ func (s *Scope) request(parent context.Context, endpoint, query string, limit in
 	if options.credentials && session != nil {
 		if err := session.Apply(req, now); err != nil {
 			if err == account.ExpiredSession {
+				if options.feed {
+					return nil, nil, s.expireSession(ctx)
+				}
 				return nil, nil, catalog.SessionExpired
 			}
 			return nil, nil, catalog.Invalid
@@ -103,17 +106,23 @@ func (s *Scope) request(parent context.Context, endpoint, query string, limit in
 		if cause := s.check(ctx); cause != nil {
 			return nil, nil, cause
 		}
-		if closeErr != nil && !options.verificationHTML {
+		if options.feed && resp.StatusCode == http.StatusUnauthorized {
+			return nil, nil, s.expireSession(ctx)
+		}
+		if closeErr != nil && !options.feed {
 			return nil, nil, catalog.Network
 		}
 		return nil, nil, statusCode(resp.StatusCode)
 	}
-	body, err := readBody(resp, limit, options.verificationHTML)
+	body, err := readBody(resp, limit, options.feed)
 	if cause := s.check(ctx); cause != nil {
 		return nil, nil, cause
 	}
 	if err != nil {
 		return nil, nil, err
+	}
+	if options.feed && session != nil && session.Expired(s.client.now()) {
+		return nil, nil, s.expireSession(ctx)
 	}
 	return body, resp.Header, nil
 }

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-const wantStageNames = "full, fullscreen, source, danmaku, client, recommendations"
+const wantStageNames = "full, fullscreen, source, danmaku, client, recommendations, recommendations-signed-in"
 
 func TestSmokeHelpListsStagesWithoutIdentity(test *testing.T) {
 	for _, option := range []string{"-h", "--help"} {

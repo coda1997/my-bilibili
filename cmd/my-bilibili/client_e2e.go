@@ -28,10 +28,10 @@ import (
 
 func validClientScene(scene string) bool {
 	switch scene {
-	case "recommendations", "browse", "search", "playback", "segments", "history", "account-expiry", "account-signout", "history-corrupt", "history-in-use", "close-held":
+	case "browse", "search", "playback", "segments", "history", "account-expiry", "account-signout", "history-corrupt", "history-in-use", "close-held":
 		return true
 	}
-	return false
+	return isRecommendationScene(scene)
 }
 func clientBuildMode() (bool, string, error) {
 	scene := os.Getenv("MY_BILIBILI_E2E_CLIENT_SCENARIO")
@@ -40,6 +40,8 @@ func clientBuildMode() (bool, string, error) {
 	}
 	return true, scene, nil
 }
+
+const syntheticClientCookie = "SESSDATA=SYNTHETIC_CLIENT_ONLY"
 
 type syntheticAccountStore struct{ material account.Material }
 
@@ -84,7 +86,7 @@ func composeClient(resources string, options clientOptions) (clientBackend, erro
 	}
 	directory := os.Getenv("MY_BILIBILI_E2E_HISTORY_DIR")
 	browse := options.scenario == "browse"
-	recommendations := options.scenario == "recommendations"
+	recommendations := isRecommendationScene(options.scenario)
 	if browse || recommendations {
 		if directory != "" {
 			return clientBackend{}, catalog.Invalid
@@ -102,7 +104,7 @@ func composeClient(resources string, options clientOptions) (clientBackend, erro
 	if err != nil {
 		return clientBackend{}, err
 	}
-	material, err := sessiondata.Parse([]string{"SESSDATA=SYNTHETIC_CLIENT_ONLY; Domain=bilibili.com; Path=/; Secure; Max-Age=3600"}, time.Now())
+	material, err := sessiondata.Parse([]string{syntheticClientCookie + "; Domain=bilibili.com; Path=/; Secure; Max-Age=3600"}, time.Now())
 	if err != nil {
 		return clientBackend{}, err
 	}
@@ -164,7 +166,9 @@ func composeClient(resources string, options clientOptions) (clientBackend, erro
 		}
 	}
 	if recommendations {
-		result.config.store = &syntheticAccountStore{}
+		if s.scene == "recommendations" {
+			result.config.store = &syntheticAccountStore{}
+		}
 		s.recommendations = &recordingRecommendations{}
 		result.config.newFeed = func(_ *transport.Scope, details *catalogapi.Client) catalog.RecommendationSource {
 			return recordedRecommendationSource{recording: s.recommendations, source: details}
@@ -228,7 +232,7 @@ func (s *syntheticClient) render(a *clientApplication) {
 			return ""
 		})
 	}
-	if s.scene == "browse" || s.scene == "recommendations" {
+	if s.scene == "browse" || isRecommendationScene(s.scene) {
 		automationText("e2e-browse-media", a.browseIdentity)
 		automationText("e2e-browse-fullscreen", func() string {
 			return strconv.FormatUint(s.browseEntered, 10) + "/" + strconv.FormatUint(s.browseExited, 10)

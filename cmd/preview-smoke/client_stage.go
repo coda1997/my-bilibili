@@ -18,10 +18,14 @@ import (
 	"my-bilibili/internal/previewbundle"
 )
 
+func clientRestoredAccount(o clientObserved) bool {
+	return o.AccountPhase == account.SignedIn && o.AccountError == account.None && o.Authenticated &&
+		o.Stored && o.Restored && o.AccountEpoch > 0 && o.ScopeRevision > 0
+}
+
 func (c *client) clientStart(ctx context.Context, historyReady bool) (clientObserved, error) {
 	return c.clientUntil(ctx, 10*time.Second, func(o clientObserved) bool {
-		return o.AccountPhase == account.SignedIn && o.AccountError == account.None && o.Authenticated &&
-			o.Stored && o.Restored && o.AccountEpoch > 0 && o.ScopeRevision > 0 &&
+		return clientRestoredAccount(o) &&
 			(!historyReady || o.HistoryPhase == history.Ready && !o.HistoryBusy && o.HistoryError == history.None)
 	})
 }

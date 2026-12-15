@@ -307,7 +307,7 @@ func TestRecommendationsPropagateSafeTransportFailures(t *testing.T) {
 	}
 }
 
-func TestRecommendationsRejectInvalidInactiveAndAuthenticatedCallsBeforeFeed(t *testing.T) {
+func TestRecommendationsRejectInvalidAndRetiredCallsBeforeFeed(t *testing.T) {
 	var calls atomic.Int32
 	c, service := recommendationClient(t, func(*http.Request) (*http.Response, error) {
 		calls.Add(1)
@@ -333,14 +333,8 @@ func TestRecommendationsRejectInvalidInactiveAndAuthenticatedCallsBeforeFeed(t *
 	if err := service.Activate(7, material); err != nil {
 		t.Fatal(err)
 	}
-	scope, err := service.Bind()
-	if err != nil {
-		t.Fatal(err)
-	}
-	auth := New(scope, nil)
-	defer auth.Close()
-	if _, err := auth.Recommendations(context.Background(), 1); err != domain.Unsupported {
-		t.Fatal("authenticated recommendation admitted", err)
+	if _, err := c.Recommendations(context.Background(), 1); err != domain.Canceled {
+		t.Fatal("retired guest client used the new account", err)
 	}
 	c.Close()
 	if _, err := c.Recommendations(context.Background(), 1); err != domain.Closed || calls.Load() != 0 {

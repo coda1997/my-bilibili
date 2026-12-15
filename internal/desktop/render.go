@@ -249,44 +249,55 @@ func (v *View) realPage(width, height float32, trailing bool) {
 	})
 }
 
+// Keep the overlay aligned with the playing stream while a new choice resolves.
+func fittedVideoSize(state app.State, width, height float32) gui.Size {
+	w, h := float32(16), float32(9)
+	if q, ok := qualityByID(state, state.PlaybackQuality); ok && q.Width > 0 && q.Height > 0 {
+		w, h = float32(q.Width), float32(q.Height)
+	}
+	return gui.Size{Width: min(width, height*w/h), Height: min(height, width*h/w)}
+}
+
 func (v *View) player(width, height float32, fullscreen, partsMenu bool) {
 	mount := v.mount
 	video := gui.Box().Key("preview-video").Style(style.Width(width), style.Height(height), style.Background(style.RGB(0, 0, 0))).
 		Role(gui.RoleGroup).Label(v.words("Video surface", "视频画面"))
 	v.videoInput(video)
 	video.Children(func() {
-		fittedWidth, fittedHeight := width, height
-		if fullscreen || v.RealContent {
-			fittedWidth = min(width, height*16/9)
-			fittedHeight = fittedWidth * 9 / 16
+		type surfaceKey struct {
+			generation uint64
+			retired    bool
+			size       gui.Size
 		}
-		mount.width, mount.height = fittedWidth, fittedHeight
-		gui.Box().Style(style.Position(style.Absolute), style.Left((width-fittedWidth)/2), style.Top((height-fittedHeight)/2),
-			style.Width(fittedWidth), style.Height(fittedHeight)).Children(func() {
-			type surfaceKey struct {
-				generation uint64
-				retired    bool
+		gui.DynamicOn(func() surfaceKey {
+			frame := mount.current.Get()
+			size := gui.Size{Width: width, Height: height}
+			if fullscreen || frame.real {
+				size = fittedVideoSize(frame.State, width, height)
 			}
-			gui.DynamicOn(func() surfaceKey {
-				snapshot := mount.current.Get().Playback
-				return surfaceKey{snapshot.Generation, snapshot.State == playback.Failed || snapshot.State == playback.Closed}
-			}, func(surfaceKey) {
+			snapshot := frame.Playback
+			return surfaceKey{snapshot.Generation, snapshot.State == playback.Failed || snapshot.State == playback.Closed, size}
+		}, func(key surfaceKey) {
+			w, h := key.size.Width, key.size.Height
+			mount.width, mount.height = w, h
+			gui.Box().Style(style.Position(style.Absolute), style.Left((width-w)/2), style.Top((height-h)/2),
+				style.Width(w), style.Height(h)).Children(func() {
 				if v.Surface != nil {
-					v.Surface(mount.window, fittedWidth, fittedHeight)
+					v.Surface(mount.window, w, h)
 				}
-			})
-			gui.DynamicOn(func() *danmakuview.View {
-				frame := mount.current.Get()
-				if frame.Resuming {
-					return nil
-				}
-				return frame.danmaku
-			}, func(overlay *danmakuview.View) {
-				if overlay != nil {
-					snapshot := mount.current.Peek().Playback
-					snapshot.Position = mount.position.Peek()
-					overlay.Render(mount.window, snapshot, fittedWidth, fittedHeight)
-				}
+				gui.DynamicOn(func() *danmakuview.View {
+					frame := mount.current.Get()
+					if frame.Resuming {
+						return nil
+					}
+					return frame.danmaku
+				}, func(overlay *danmakuview.View) {
+					if overlay != nil {
+						snapshot := mount.current.Peek().Playback
+						snapshot.Position = mount.position.Peek()
+						overlay.Render(mount.window, snapshot, w, h)
+					}
+				})
 			})
 		})
 		gui.Show(mount.visible, func() {

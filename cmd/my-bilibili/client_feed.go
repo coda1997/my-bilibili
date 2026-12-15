@@ -2,6 +2,7 @@ package main
 
 import (
 	"my-bilibili/internal/account"
+	"my-bilibili/internal/adapters/bilibili/transport"
 	"my-bilibili/internal/catalog"
 )
 
@@ -11,12 +12,22 @@ func (c *clientCore) feedEligible() bool {
 		return false
 	}
 	s, bound, current := c.account.Snapshot(), g.scope.State(), c.config.service.State()
-	return guestFeedAccount(s) &&
-		!bound.Authenticated && !bound.Closed && !current.Closed && bound.Revision == current.Revision
+	return !current.Closed && bound.Revision == current.Revision && feedAccountMatches(s, bound)
 }
 
-func guestFeedAccount(s account.State) bool {
-	return s.Phase == account.SignedOut && !s.Stored && !s.Unsaved && !s.Busy && !s.CloseRequested
+// A pending restore, account change or failed save must never start a guest feed.
+func feedAccountMatches(s account.State, bound transport.SessionState) bool {
+	if s.Busy || s.Unsaved || s.CloseRequested || bound.Closed || s.SessionEpoch != bound.AccountEpoch {
+		return false
+	}
+	switch s.Phase {
+	case account.SignedIn:
+		return s.Stored && bound.Authenticated && s.SessionEpoch != 0
+	case account.SignedOut:
+		return !s.Stored && !bound.Authenticated && s.SessionEpoch == 0
+	default:
+		return false
+	}
 }
 
 // Recheck before accepting worker results, not just when rendering or clicking.
@@ -98,19 +109,22 @@ func (c *clientCore) retryFeed(scope, revision uint64) error {
 
 func (c *clientCore) feedNotice() string {
 	s := c.account.Snapshot()
-	if s.Phase == account.SignedIn {
-		return "已登录账号的首页推荐尚未开放。请前往「发现」，或退出登录后浏览访客推荐。"
+	if c.closing || s.CloseRequested {
+		return "正在关闭客户端。"
 	}
 	if s.Busy {
 		return "账号操作正在进行，推荐暂不可用。你仍可前往「发现」搜索或打开视频。"
 	}
-	if s.Error == account.Storage {
+	if s.Unsaved || s.Error == account.Storage {
 		return "登录存储操作尚未完成，请先在账号页处理。你仍可前往「发现」搜索视频。"
 	}
-	if s.Phase == account.Expired || s.Phase == account.VerifyFailed {
-		return "登录已失效或尚未验证，请先在账号页处理。你仍可前往「发现」搜索视频。"
+	if s.Phase == account.Expired {
+		return "登录已失效，请在账号页重新登录后查看推荐。"
 	}
-	return "当前账号状态无法使用访客推荐。请在账号页处理，或前往「发现」搜索视频。"
+	if s.Phase == account.SignedIn {
+		return "正在切换账号，请稍候。"
+	}
+	return "推荐暂不可用，请在账号页确认登录状态，或前往「发现」搜索视频。"
 }
 
 func (c *clientCore) collectFeedMetrics() {

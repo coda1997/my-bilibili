@@ -199,14 +199,21 @@ func (v *View) seekControl(width float32) {
 	})
 }
 
+func qualityByID(state app.State, id app.QualityID) (app.Quality, bool) {
+	for _, quality := range state.Qualities {
+		if quality.ID == id {
+			return quality, true
+		}
+	}
+	return app.Quality{}, false
+}
+
 func qualityName(state app.State, id app.QualityID) string {
 	if id == "" {
 		return "默认画质"
 	}
-	for _, quality := range state.Qualities {
-		if quality.ID == id {
-			return quality.Label
-		}
+	if quality, ok := qualityByID(state, id); ok {
+		return quality.Label
 	}
 	return "暂不可用"
 }

@@ -64,6 +64,31 @@ func TestOnlyActuallyReturnedSupportedVideoFamiliesBecomeChoices(t *testing.T) {
 	}
 }
 
+func TestPortraitHDChoicesKeepSourceDimensions(t *testing.T) {
+	const hdVideo = "https://video.example.test/portrait-720.m4s"
+	f := newFixture(t)
+	dash(f.media)["video"] = []any{
+		videoRow(32, 480, 854, 1000000, "https://video.example.test/portrait-480.m4s"),
+		videoRow(64, 720, 1280, 2000000, hdVideo),
+		videoRow(80, 1080, 1920, 5000000, primaryVideo),
+		videoRow(112, 1081, 1440, 6000000, "https://video.example.test/too-wide.m4s"),
+		videoRow(116, 720, 1921, 7000000, "https://video.example.test/too-tall.m4s"),
+	}
+	f.load(t)
+	fullHD := app.Quality{ID: "80", Label: "1080P（1080×1920）", Width: 1080, Height: 1920}
+	hd := app.Quality{ID: "64", Label: "720P（720×1280）", Width: 720, Height: 1280}
+	result := f.resolve(t, "")
+	if result.Quality != fullHD || result.Input.URL != primaryVideo {
+		t.Fatalf("default portrait quality = %q, want 1080P", result.Quality.ID)
+	}
+	if len(result.Qualities) != 3 || result.Qualities[0] != fullHD || result.Qualities[1] != hd || result.Qualities[2].ID != "32" {
+		t.Fatal("portrait choices lost a supported quality or exceeded the long or short edge limit")
+	}
+	if selected := f.resolve(t, hd.ID); selected.Quality != hd || selected.Input.URL != hdVideo {
+		t.Fatal("explicit portrait 720P choice did not resolve the selected stream")
+	}
+}
+
 func TestSilentAudioIsExplicitAndUnsupportedAudioIsNotDropped(t *testing.T) {
 	for _, silent := range []any{nil, []any{}} {
 		f := newFixture(t)

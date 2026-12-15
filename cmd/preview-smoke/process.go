@@ -85,7 +85,7 @@ func scenarioEnvironment(in []string, socket, fixtureScenario, clientScenario, h
 		return nil, errors.New("invalid synthetic client scenario")
 	}
 	env := append(childEnvironment(in, socket, ""), "MY_BILIBILI_E2E_CLIENT_SCENARIO="+clientScenario)
-	if clientScenario == "browse" || clientScenario == "recommendations" {
+	if clientScenario == "browse" || isRecommendationScene(clientScenario) {
 		if historyDir != "" {
 			return nil, errors.New("browse and recommendations require memory history")
 		}

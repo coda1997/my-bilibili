@@ -190,12 +190,32 @@ func contextCode(err error) catalog.Code {
 	return catalog.Canceled
 }
 func (s *Scope) check(ctx context.Context) error {
+	s.client.mu.Lock()
+	defer s.client.mu.Unlock()
+	return s.checkLocked(ctx)
+}
+
+func (s *Scope) checkLocked(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return contextCode(err)
 	}
+	return s.live()
+}
+
+// Only the current request can revoke its own session. A guest rejection has
+// no account to expire, and a late response cannot retire a replacement scope.
+func (s *Scope) expireSession(ctx context.Context) error {
 	s.client.mu.Lock()
 	defer s.client.mu.Unlock()
-	return s.live()
+	if err := s.checkLocked(ctx); err != nil {
+		return err
+	}
+	if s.epoch == 0 {
+		return catalog.LoginRequired
+	}
+	s.expiredEpoch = s.epoch
+	s.client.replace(0, nil, s.epoch)
+	return catalog.SessionExpired
 }
 
 func (s *Scope) operation(parent context.Context) (context.Context, func()) {
@@ -226,14 +246,7 @@ func (s *Scope) get(parent context.Context, route Route, params url.Values, json
 	if err := s.check(ctx); err != nil {
 		return nil, err
 	}
-	s.client.mu.Lock()
-	authenticated := s.epoch > 0
-	hasSession := s.session != nil
-	s.client.mu.Unlock()
-	if route == Recommendations && hasSession {
-		return nil, catalog.Unsupported
-	}
-	if route == DanmakuView && !authenticated {
+	if route == DanmakuView && s.epoch == 0 {
 		return nil, catalog.LoginRequired
 	}
 	if route == Recommendations {
@@ -262,7 +275,7 @@ func (s *Scope) get(parent context.Context, route Route, params url.Values, json
 	}
 	options := requestOptions{browser: request.needs&browserPreparation != 0, credentials: true}
 	if route == Recommendations {
-		options = requestOptions{verificationHTML: true, anonymousFeed: true}
+		options = requestOptions{feed: true, credentials: s.epoch != 0, anonymousFeed: s.epoch == 0}
 	}
 	body, _, err := s.request(ctx, "https://api.bilibili.com"+request.path, query, request.limit, options)
 	if err != nil {

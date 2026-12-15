@@ -18,8 +18,8 @@ import (
 	"time"
 
 	gui "github.com/egoist/mygo/ui"
+	"my-bilibili/internal/account"
 	"my-bilibili/internal/adapters/bilibili/transport"
-
 	"my-bilibili/internal/catalog"
 )
 
@@ -37,26 +37,48 @@ func TestNormalClientModeCannotReadSyntheticEnvironment(t *testing.T) {
 }
 
 type normalRecommendationRT struct {
-	mu      sync.Mutex
-	paths   []string
-	picture string
-	image   []byte
-	invalid bool
+	mu       sync.Mutex
+	paths    []string
+	picture  string
+	image    []byte
+	signedIn bool
+	invalid  bool
 }
 
 func (s *normalRecommendationRT) RoundTrip(r *http.Request) (*http.Response, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.paths = append(s.paths, r.URL.Host+r.URL.Path)
+	var session string
+	if s.signedIn {
+		session = "SESSDATA=SYNTHETIC_CLIENT_ONLY"
+	}
 	var data any
 	switch r.URL.Host + r.URL.Path {
 	case "api.bilibili.com/x/web-interface/nav":
-		data = map[string]any{"code": -101, "data": map[string]any{"wbi_img": map[string]any{"img_url": "https://keys.example.test/0123456789abcdef0123456789abcdef.png", "sub_url": "https://keys.example.test/fedcba9876543210fedcba9876543210.png"}}}
+		if r.Header.Get("Cookie") != session {
+			s.invalid = true
+		}
+		code := -101
+		if s.signedIn {
+			code = 0
+		}
+		data = map[string]any{"code": code, "data": map[string]any{"isLogin": s.signedIn, "wbi_img": map[string]any{"img_url": "https://keys.example.test/0123456789abcdef0123456789abcdef.png", "sub_url": "https://keys.example.test/fedcba9876543210fedcba9876543210.png"}}}
 	case "api.bilibili.com/x/frontend/finger/spi":
+		if s.signedIn || r.Header.Get("Cookie") != "" {
+			s.invalid = true
+		}
 		data = map[string]any{"code": 0, "data": map[string]any{"b_3": "SYNTHETIC_GUEST_ID"}}
 	case "api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd":
-		if r.Header.Get("Cookie") != "buvid3=SYNTHETIC_GUEST_ID" {
+		if !s.signedIn {
+			session = "buvid3=SYNTHETIC_GUEST_ID"
+		}
+		if r.Header.Get("Cookie") != session {
 			s.invalid = true
+		}
+		if s.signedIn && r.URL.Query().Get("fresh_idx") == "2" {
+			data = map[string]any{"code": -101}
+			break
 		}
 		data = map[string]any{"code": 0, "data": map[string]any{"item": []any{map[string]any{"goto": "av", "bvid": "BV0000000001", "title": "合成普通视频", "owner": map[string]any{"name": "合成作者"}, "duration": 30, "pic": s.picture}}}}
 	case "i0.hdslb.com/bfs/archive/synthetic.png":
@@ -72,48 +94,60 @@ func (s *normalRecommendationRT) RoundTrip(r *http.Request) (*http.Response, err
 	return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(body))}, nil
 }
 
+func startNormalRecommendations(t *testing.T, rt *normalRecommendationRT) *clientApplication {
+	t.Helper()
+	backend, err := composeClient("", clientOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if backend.config.newFeed == nil || len(backend.config.feed) != 0 {
+		t.Fatal("normal root omitted live source or substituted fixtures")
+	}
+	// Retire the unused lazy capabilities before replacing external boundaries.
+	backend.config.service.Close()
+	backend.config.closeGateway()
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 32, 18))); err != nil {
+		t.Fatal(err)
+	}
+	rt.image = encoded.Bytes()
+	store := &coreAccountStore{}
+	if rt.signedIn {
+		store.material = coreMaterial(t)
+	}
+	backend.config.gateway = &coreGateway{}
+	backend.config.store = store
+	backend.config.service = transport.New(rt)
+	backend.config.coverTransport = rt
+	backend.config.closeGateway = nil
+	backend.config.historyStore = &coreHistoryStore{}
+	backend.config.opener = &coreOpener{}
+	c, err := newClientCore(backend.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.RequestClose(false); waitCore(t, c, func() bool { return c.closed }) })
+	if err := c.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	a := &clientApplication{core: c}
+	a.wireShell()
+	waitCore(t, c, func() bool {
+		a.syncViews()
+		return c.group != nil && c.group.feed.State().Phase == catalog.RecommendationReady
+	})
+	if c.config.metrics.search.snapshot().calls != 0 {
+		t.Fatal("feed used Search")
+	}
+	return a
+}
+
 func TestNormalRecommendationCompositionUsesGuestAdapterAndVisiblePublicCovers(t *testing.T) {
 	for _, picture := range []string{"http://i0.hdslb.com/bfs/archive/synthetic.png", "https://i0.hdslb.com/bfs/archive/synthetic.png?tracking=private", "https://other.example.test/bfs/archive/synthetic.png", "https://i0.hdslb.com/other/synthetic.png"} {
 		t.Run(picture, func(t *testing.T) {
-			backend, err := composeClient("", clientOptions{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if backend.config.newFeed == nil || len(backend.config.feed) != 0 {
-				t.Fatal("normal root omitted live source or substituted fixtures")
-			}
-			// Retire the unused lazy capabilities before replacing external boundaries.
-			backend.config.service.Close()
-			backend.config.closeGateway()
 			rt := &normalRecommendationRT{picture: picture}
-			var encoded bytes.Buffer
-			if err := png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 32, 18))); err != nil {
-				t.Fatal(err)
-			}
-			rt.image = encoded.Bytes()
-			backend.config.gateway = &coreGateway{}
-			backend.config.store = &coreAccountStore{}
-			backend.config.service = transport.New(rt)
-			backend.config.coverTransport = rt
-			backend.config.closeGateway = nil
-			backend.config.historyStore = &coreHistoryStore{}
-			backend.config.opener = &coreOpener{}
-			c, err := newClientCore(backend.config)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { c.RequestClose(false); waitCore(t, c, func() bool { return c.closed }) })
-			if err := c.Start(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			a := &clientApplication{core: c}
-			a.wireShell()
-			a.syncViews()
-			waitCore(t, c, func() bool { return c.group.feed.State().Phase == catalog.RecommendationReady })
-			a.syncViews()
-			if c.config.metrics.search.snapshot().calls != 0 {
-				t.Fatal("feed used Search")
-			}
+			a := startNormalRecommendations(t, rt)
+			c := a.core
 			rt.mu.Lock()
 			coldCalls := len(rt.paths)
 			rt.mu.Unlock()
@@ -121,6 +155,7 @@ func TestNormalRecommendationCompositionUsesGuestAdapterAndVisiblePublicCovers(t
 				t.Fatal("cold load made extra calls or fetched hidden covers", coldCalls)
 			}
 			ui := gui.NewTester(a.testView, 800, 600)
+			defer ui.Close()
 			ui.Frame()
 			if picture == "http://i0.hdslb.com/bfs/archive/synthetic.png" {
 				if len(c.coverDemand) != 1 {
@@ -146,6 +181,39 @@ func TestNormalRecommendationCompositionUsesGuestAdapterAndVisiblePublicCovers(t
 				t.Fatal("unexpected route/credentials", rt.paths)
 			}
 		})
+	}
+}
+
+func TestNormalSignedInRecommendationsExpireOnRefresh(t *testing.T) {
+	rt := &normalRecommendationRT{signedIn: true, picture: "http://i0.hdslb.com/bfs/archive/synthetic.png"}
+	a := startNormalRecommendations(t, rt)
+	c, old := a.core, a.core.group
+	ui := gui.NewTester(a.testView, 800, 600)
+	defer ui.Close()
+	ui.Frame()
+	waitCore(t, c, func() bool { return old.covers.State().Cached == 1 })
+	if !c.feedEligible() || !old.scope.State().Authenticated || !ui.HasText("合成普通视频") {
+		t.Fatal("restored account did not reach its own recommendation grid")
+	}
+	if err := ui.Click("换一换"); err != nil {
+		t.Fatal(err)
+	}
+	waitCore(t, c, func() bool {
+		a.syncViews()
+		return c.account.Snapshot().Phase == account.Expired && c.group != nil && c.group != old
+	})
+	ui.Frame()
+	if state := c.account.Snapshot(); !state.Stored || state.SessionEpoch != 0 || c.feedEligible() || !ui.HasText(c.feedNotice()) {
+		t.Fatal("feed expiry did not surface the retained account's login state")
+	}
+	if ui.HasText("合成普通视频") || ui.HasText("换一换") || len(a.shell.VisibleCoverIDs()) != 0 || old.covers.State().Cached != 0 ||
+		!scopeDone(old) || c.group.feed.Metrics().Calls != 0 || len(c.coverDemand) != 0 {
+		t.Fatal("feed expiry retained private results or admitted a guest request")
+	}
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if rt.invalid || len(rt.paths) != 4 {
+		t.Fatal("expected one feed preparation, two feed reads and one public cover", rt.paths)
 	}
 }
 

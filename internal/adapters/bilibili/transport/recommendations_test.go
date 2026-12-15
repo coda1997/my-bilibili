@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"my-bilibili/internal/catalog"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -14,6 +13,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"my-bilibili/internal/adapters/bilibili/sessiondata"
+	"my-bilibili/internal/catalog"
 )
 
 const recommendationPath = "/x/web-interface/wbi/index/top/feed/rcmd"
@@ -98,22 +100,207 @@ func TestRecommendationsRouteAndUnsignedInputAllowlist(t *testing.T) {
 	}
 }
 
-func TestRecommendationsAuthenticatedScopeRejectsBeforePreparation(t *testing.T) {
-	c := testClient(t, func(*http.Request) (*http.Response, error) {
-		t.Error("authenticated feed reached HTTP")
-		return response(recommendationOK), nil
+func TestRecommendationsSignedInUsesOnlyBoundSession(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	var paths []string
+	c := testClient(t, func(req *http.Request) (*http.Response, error) {
+		paths = append(paths, req.URL.Path)
+		if got, ok := req.Context().Deadline(); !ok || !got.Equal(deadline) {
+			t.Error("signed-in recommendation work outlived its caller")
+		}
+		if req.Method != http.MethodGet || req.URL.Scheme != "https" || req.URL.Host != "api.bilibili.com" ||
+			req.Header.Get("Cookie") != "SESSDATA="+private+"%2F" || req.Header.Get("Authorization") != "" {
+			t.Error("signed-in recommendations used the wrong identity or destination")
+		}
+		switch req.URL.Path {
+		case "/x/web-interface/nav":
+			return response(signedNav), nil
+		case recommendationPath:
+			q := req.URL.Query()
+			if len(q) != 7 || q.Get("fresh_idx") != fmt.Sprint(len(paths)-1) || q.Get("fresh_idx_1h") != q.Get("fresh_idx") || len(q.Get("w_rid")) != 32 {
+				t.Error("signed-in recommendations lost the batch index or signature")
+			}
+			return response(recommendationOK), nil
+		default:
+			t.Error("signed-in recommendations requested guest or browser preparation")
+			return nil, catalog.Invalid
+		}
 	})
 	if err := c.Activate(7, testMaterial()); err != nil {
-		t.Fatal("synthetic activation failed", err)
+		t.Fatal(err)
 	}
-	c.now = func() time.Time { t.Error("authenticated feed started preparation"); return time.Now() }
 	s := bind(t, c)
+	s.browser = browserState{cookies: []browserCookie{{name: "buvid3", value: "SYNTHETIC_SEARCH"}}}
 	before := s.State()
-	if body, err := s.JSON(context.Background(), Recommendations, recommendationParams()); err != catalog.Unsupported || body != nil || s.State() != before {
-		t.Fatal("authenticated feed did not fail closed without changing the account")
+	for _, index := range []string{"1", "2"} {
+		params := recommendationParams()
+		params.Set("fresh_idx", index)
+		params.Set("fresh_idx_1h", index)
+		if body, err := s.JSON(ctx, Recommendations, params); err != nil || string(body) != recommendationOK {
+			t.Fatal("signed-in discovery failed", err)
+		}
 	}
-	if s.preparing != nil || s.keys.mixin != "" || s.recommendationIdentity.buvid3 != "" || len(s.browser.cookies) != 0 {
-		t.Fatal("unsupported feed installed private preparation")
+	if !reflect.DeepEqual(paths, []string{"/x/web-interface/nav", recommendationPath, recommendationPath}) || s.State() != before ||
+		s.preparing != nil || s.recommendationIdentity != (anonymousIdentity{}) {
+		t.Fatal("signed-in refresh changed identity or repeated preparation")
+	}
+}
+
+func TestRecommendationsSignedInFailures(t *testing.T) {
+	for _, path := range []string{"/x/web-interface/nav", recommendationPath} {
+		for _, test := range []struct {
+			name   string
+			status int
+			body   string
+			want   catalog.Code
+		}{
+			{"unauthorized", 401, "", catalog.SessionExpired},
+			{"logged out", 200, `{"code":-101}`, catalog.SessionExpired},
+			{"restricted", 403, "", catalog.Restricted},
+			{"rate limited", 429, "", catalog.RateLimited},
+			{"verification", 200, `{"code":-352}`, catalog.VerificationRequired},
+			{"challenge", 200, "<html></html>", catalog.VerificationRequired},
+			{"malformed", 200, `{"code":-101,"code":0}`, catalog.InvalidResponse},
+		} {
+			t.Run(path+"/"+test.name, func(t *testing.T) {
+				calls := 0
+				c := testClient(t, func(req *http.Request) (*http.Response, error) {
+					calls++
+					if req.URL.Path != path || req.Header.Get("Cookie") == "" {
+						t.Error("unexpected fallback or dependent request")
+					}
+					r := response(test.body)
+					r.StatusCode = test.status
+					return r, nil
+				})
+				if err := c.Activate(7, testMaterial()); err != nil {
+					t.Fatal(err)
+				}
+				s := bind(t, c)
+				if path == recommendationPath {
+					s.keys = keyset{mixin: imgKey, expires: c.now().Add(time.Hour)}
+				}
+				before := c.State()
+				if body, err := s.JSON(context.Background(), Recommendations, recommendationParams()); err != test.want || body != nil || calls != 1 {
+					t.Fatalf("got %v after %d calls, want %v after one", err, calls, test.want)
+				}
+				if test.want == catalog.SessionExpired {
+					if state := c.State(); state.Authenticated || state.ExpiredEpoch != 7 || !s.State().Closed || s.Context().Err() == nil {
+						t.Fatal("expired feed left the authenticated scope active")
+					}
+				} else if c.State() != before || s.Context().Err() != nil {
+					t.Fatal("non-expiry feed failure revoked a session")
+				}
+			})
+		}
+	}
+}
+
+func TestRecommendationsLocalExpiryStopsBeforeHTTP(t *testing.T) {
+	now := time.Now()
+	material, err := sessiondata.Parse([]string{"SESSDATA=SYNTHETIC; Domain=bilibili.com; Path=/; Max-Age=60"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := testClient(t, func(*http.Request) (*http.Response, error) {
+		t.Error("expired account reached the service")
+		return nil, catalog.Invalid
+	})
+	if err := c.Activate(7, material); err != nil {
+		t.Fatal(err)
+	}
+	c.now = func() time.Time { return now.Add(time.Minute) }
+	s := bind(t, c)
+	if _, err := s.JSON(context.Background(), Recommendations, recommendationParams()); err != catalog.SessionExpired || !s.State().Closed || c.State().ExpiredEpoch != 7 {
+		t.Fatal("expired local session left an active account", err)
+	}
+}
+
+func TestRecommendationsLocalExpiryRejectsLateSuccess(t *testing.T) {
+	for _, path := range []string{"/x/web-interface/nav", recommendationPath} {
+		t.Run(path, func(t *testing.T) {
+			now := time.Now()
+			material, err := sessiondata.Parse([]string{
+				"SESSDATA=SYNTHETIC; Domain=bilibili.com; Path=/",
+				"bili_jct=SYNTHETIC; Domain=bilibili.com; Path=/; Max-Age=60",
+			}, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			c := testClient(t, func(req *http.Request) (*http.Response, error) {
+				calls++
+				if req.URL.Path != path || len(req.Cookies()) != 2 {
+					t.Error("unexpected route or incomplete signed-in request")
+				}
+				now = now.Add(time.Minute)
+				if path == recommendationPath {
+					return response(recommendationOK), nil
+				}
+				return response(signedNav), nil
+			})
+			c.now = func() time.Time { return now }
+			if err := c.Activate(7, material); err != nil {
+				t.Fatal(err)
+			}
+			s := bind(t, c)
+			var body []byte
+			if path == recommendationPath {
+				s.keys = keyset{mixin: imgKey, expires: now.Add(time.Hour)}
+				body, err = s.JSON(context.Background(), Recommendations, recommendationParams())
+			} else {
+				// Observe preparation before the next request can detect expiry itself.
+				err = s.prepareRecommendations(context.Background())
+			}
+			if err != catalog.SessionExpired || body != nil || calls != 1 {
+				t.Fatalf("got %v after %d calls, want session expiry after one", err, calls)
+			}
+			if state := c.State(); state.Authenticated || state.ExpiredEpoch != 7 || !s.State().Closed || s.Context().Err() == nil {
+				t.Fatal("in-flight expiry left the signed-in scope active")
+			}
+		})
+	}
+}
+
+func TestRecommendationsCanceledResponseCannotExpireAccount(t *testing.T) {
+	for _, transition := range []string{"leave", "replace"} {
+		t.Run(transition, func(t *testing.T) {
+			entered := make(chan struct{})
+			release, open := latch()
+			defer open()
+			c := testClient(t, func(req *http.Request) (*http.Response, error) {
+				if req.URL.Path == "/x/web-interface/nav" {
+					return response(signedNav), nil
+				}
+				close(entered)
+				<-release
+				return response(`{"code":-101}`), nil
+			})
+			if err := c.Activate(7, testMaterial()); err != nil {
+				t.Fatal(err)
+			}
+			scope := bind(t, c)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			result := make(chan error, 1)
+			go func() {
+				_, err := scope.JSON(ctx, Recommendations, recommendationParams())
+				result <- err
+			}()
+			await(t, entered)
+			if transition == "leave" {
+				cancel()
+			} else if err := c.Activate(8, testMaterial()); err != nil {
+				t.Fatal(err)
+			}
+			current := c.State()
+			open()
+			if err := await(t, result); err != catalog.Canceled || c.State() != current {
+				t.Fatal("late feed changed the current account", err)
+			}
+		})
 	}
 }
 
@@ -347,6 +534,11 @@ func TestRecommendationsAttemptCancellationRejectsLatePreparationAndFeed(t *test
 }
 
 func TestRecommendationsCancelDoesNotJoinOrCancelIndependentSearchPreparation(t *testing.T) {
+	t.Run("guest", func(t *testing.T) { checkIndependentSearchPreparation(t, false) })
+	t.Run("signed in", func(t *testing.T) { checkIndependentSearchPreparation(t, true) })
+}
+
+func checkIndependentSearchPreparation(t *testing.T, signedIn bool) {
 	feedRelease, releaseFeed := latch()
 	defer releaseFeed()
 	searchRelease, releaseSearch := latch()
@@ -362,6 +554,9 @@ func TestRecommendationsCancelDoesNotJoinOrCancelIndependentSearchPreparation(t 
 			} else {
 				searchEntered <- req.Context()
 				<-searchRelease
+			}
+			if signedIn {
+				return response(signedNav), nil
 			}
 			return response(anonymousNav), nil
 		case "/":
@@ -380,6 +575,11 @@ func TestRecommendationsCancelDoesNotJoinOrCancelIndependentSearchPreparation(t 
 		}
 		return response(recommendationOK), nil
 	})
+	if signedIn {
+		if err := c.Activate(7, testMaterial()); err != nil {
+			t.Fatal(err)
+		}
+	}
 	s := bind(t, c)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

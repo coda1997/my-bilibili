@@ -44,14 +44,11 @@ func (s *Scope) prepareRecommendations(ctx context.Context) error {
 		s.client.mu.Unlock()
 		return err
 	}
-	if s.session != nil {
-		s.client.mu.Unlock()
-		return catalog.Unsupported
-	}
-	needKeys, needIdentity := !s.keys.usable(now), !s.recommendationIdentity.usable(now)
+	needKeys := !s.keys.usable(now)
+	needIdentity := s.epoch == 0 && !s.recommendationIdentity.usable(now)
 	s.client.mu.Unlock()
-	options := requestOptions{verificationHTML: true}
 	if needKeys {
+		options := requestOptions{feed: true, credentials: s.epoch != 0}
 		body, _, err := s.request(ctx, "https://api.bilibili.com/x/web-interface/nav", "", jsonLimit, options)
 		if err != nil {
 			return err
@@ -65,7 +62,7 @@ func (s *Scope) prepareRecommendations(ctx context.Context) error {
 			return err
 		}
 		s.client.mu.Lock()
-		err = s.checkPreparationPublication(ctx)
+		err = s.checkLocked(ctx)
 		if err == nil {
 			s.keys = keys
 		}
@@ -75,7 +72,7 @@ func (s *Scope) prepareRecommendations(ctx context.Context) error {
 		}
 	}
 	if needIdentity {
-		body, _, err := s.request(ctx, "https://api.bilibili.com/x/frontend/finger/spi", "", jsonLimit, options)
+		body, _, err := s.request(ctx, "https://api.bilibili.com/x/frontend/finger/spi", "", jsonLimit, requestOptions{feed: true})
 		if err != nil {
 			return err
 		}
@@ -91,7 +88,7 @@ func (s *Scope) prepareRecommendations(ctx context.Context) error {
 		}
 		identity := anonymousIdentity{buvid3: b3, expires: s.client.now().Add(signingLifetime)}
 		s.client.mu.Lock()
-		err = s.checkPreparationPublication(ctx)
+		err = s.checkLocked(ctx)
 		if err == nil {
 			s.recommendationIdentity = identity
 		}
@@ -101,12 +98,4 @@ func (s *Scope) prepareRecommendations(ctx context.Context) error {
 		}
 	}
 	return s.check(ctx)
-}
-
-// The caller holds client.mu; canceled or retired attempts cannot install data.
-func (s *Scope) checkPreparationPublication(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return contextCode(err)
-	}
-	return s.live()
 }

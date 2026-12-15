@@ -54,7 +54,8 @@ func (o Opener) Open(ctx context.Context, in playback.Input) (playback.Engine, e
 		loader = load
 	}
 	e := &engine{commands: make([]queuedCommand, 0, 32), stop: make(chan struct{}), done: make(chan struct{}),
-		s: playback.Snapshot{State: playback.Loading, Rate: 1, Volume: 1}}
+		renderSize: image.Pt(width, height),
+		s:          playback.Snapshot{State: playback.Loading, Rate: 1, Volume: 1}}
 	go e.run(ctx, in, o.Library, loader)
 	return e, nil
 }
@@ -65,6 +66,7 @@ type engine struct {
 	closed                      bool
 	failure                     playback.ErrorCode
 	tracks                      Tracks
+	renderSize                  image.Point
 	once                        sync.Once
 	commands                    []queuedCommand
 	pauseRevision, pauseWitness uint64
@@ -342,6 +344,12 @@ func (e *engine) run(ctx context.Context, in playback.Input, path string, loader
 				e.tracks = tracks
 				e.mu.Unlock()
 				loaded = true
+			case 17: // MPV_EVENT_VIDEO_RECONFIG, including the initial VO setup.
+				if size := a.displaySize(core); size != (image.Point{}) {
+					e.mu.Lock()
+					e.renderSize = size
+					e.mu.Unlock()
+				}
 			case 22:
 				if ev.Data != nil {
 					p := *(*property)(ev.Data)

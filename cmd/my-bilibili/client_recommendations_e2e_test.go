@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"slices"
 	"testing"
@@ -19,17 +20,32 @@ import (
 )
 
 func TestRecommendationSceneRealCompositionColdDemandRefreshAndEveryCardPlayBack(t *testing.T) {
-	c, backend, opener := syntheticCore(t, "recommendations", "")
+	for _, scene := range []string{"recommendations", "recommendations-signed-in"} {
+		t.Run(scene, func(t *testing.T) { checkRecommendationBatches(t, scene) })
+	}
+}
+
+func checkRecommendationBatches(t *testing.T, scene string) {
+	c, backend, opener := syntheticCore(t, scene, "")
 	a := &clientApplication{core: c, backend: backend}
 	a.wireShell()
 	a.syncViews()
 	ui := gui.NewTester(a.testView, 800, 600)
+	t.Cleanup(ui.Close)
 	ui.Frame()
 	waitCore(t, c, func() bool { return c.group.feed.State().Phase == catalog.RecommendationReady })
 	a.syncViews()
 	ui.Frame()
-	if c.account.Snapshot().Phase != account.SignedOut || c.account.Snapshot().Stored || c.account.Snapshot().Unsaved || c.config.metrics.search.snapshot().calls != 0 {
-		t.Fatal("scene is not isolated guest")
+	scope, state := c.group.scope.State(), c.account.Snapshot()
+	if scope != c.config.service.State() || scope.AccountEpoch != state.SessionEpoch || state.Unsaved || state.Busy || state.Error != account.None || c.config.metrics.search.snapshot().calls != 0 {
+		t.Fatal("feed did not use the confirmed account's current scope in isolation")
+	}
+	if scene == "recommendations" {
+		if state.Phase != account.SignedOut || state.Stored || state.Restored || scope.Authenticated || state.SessionEpoch != 0 {
+			t.Fatal("scene is not isolated guest")
+		}
+	} else if state.Phase != account.SignedIn || !state.Stored || !state.Restored || !scope.Authenticated || state.SessionEpoch == 0 {
+		t.Fatal("scene did not restore a verified synthetic account")
 	}
 	if _, ok := c.config.historyStore.(*browseHistory); !ok {
 		t.Fatal("disk history used")
@@ -59,7 +75,7 @@ func TestRecommendationSceneRealCompositionColdDemandRefreshAndEveryCardPlayBack
 				return c.group.video != nil && !c.group.video.retiring && c.group.video.session.State().DetailPhase == app.DetailReady && c.group.video.session.State().Playback.State == playback.Ready
 			})
 			v := c.group.video
-			if v.session.State().Video.ID != card.ID || len(opener.inputs) == 0 {
+			if v.session.State().Video.ID != card.ID || v.session.State().PlaybackPart != catalog.PartID(fmt.Sprint(n*100+1)) || len(opener.inputs) == 0 {
 				t.Fatal("wrong detail/local media")
 			}
 			a.syncViews()
@@ -69,7 +85,7 @@ func TestRecommendationSceneRealCompositionColdDemandRefreshAndEveryCardPlayBack
 			waitCore(t, c, func() bool { return v.session.State().Playback.State == playback.Playing })
 			a.leave(v.navigation)
 			a.syncViews()
-			if !a.shell.RecommendationsVisible() || c.group.feed.Metrics().Calls != uint64(batch+1) || !slices.Equal(c.group.feed.State().Videos, state.Videos) {
+			if !a.shell.RecommendationsVisible() || c.group.scope.State() != scope || c.group.feed.Metrics().Calls != uint64(batch+1) || !slices.Equal(c.group.feed.State().Videos, state.Videos) {
 				t.Fatal("Play/Back reloaded or changed committed batch")
 			}
 		}
@@ -107,8 +123,10 @@ func TestRecommendationSceneRealCompositionColdDemandRefreshAndEveryCardPlayBack
 func TestRecommendationsSceneRejectsDiskHistoryAndDoesNotMutateSentinel(t *testing.T) {
 	directory := t.TempDir()
 	t.Setenv("MY_BILIBILI_E2E_HISTORY_DIR", directory)
-	if _, err := composeClient("../../internal/fixture/assets", clientOptions{scenario: "recommendations"}); err != catalog.Invalid {
-		t.Fatal("disk path accepted", err)
+	for _, scene := range []string{"recommendations", "recommendations-signed-in"} {
+		if _, err := composeClient("../../internal/fixture/assets", clientOptions{scenario: scene}); err != catalog.Invalid {
+			t.Fatal(scene, "disk path accepted", err)
+		}
 	}
 	files, err := os.ReadDir(directory)
 	if err != nil || len(files) != 0 {
@@ -116,18 +134,82 @@ func TestRecommendationsSceneRejectsDiskHistoryAndDoesNotMutateSentinel(t *testi
 	}
 }
 
+func TestRecommendationScenesRejectWrongAccountRequests(t *testing.T) {
+	const (
+		nav         = "https://api.bilibili.com/x/web-interface/nav"
+		feed        = "https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd?ps=12&fresh_idx=1&fresh_idx_1h=1"
+		detail      = "https://api.bilibili.com/x/web-interface/view?bvid=BV0000000013"
+		playURL     = "https://api.bilibili.com/x/player/wbi/playurl?bvid=BV0000000013&cid=1301&qn=80&fnval=16&fnver=0"
+		guestCookie = "buvid3=SYNTHETIC_GUEST_RECOMMENDATIONS"
+	)
+	for _, tc := range []struct{ scene, target, cookie string }{
+		{"recommendations", nav, syntheticClientCookie},
+		{"recommendations", feed, syntheticClientCookie},
+		{"recommendations", detail, syntheticClientCookie},
+		{"recommendations", playURL, syntheticClientCookie},
+		{"recommendations", detail, guestCookie},
+		{"recommendations", playURL, guestCookie},
+		{"recommendations-signed-in", nav, ""},
+		{"recommendations-signed-in", feed, ""},
+		{"recommendations-signed-in", feed, guestCookie},
+		{"recommendations-signed-in", detail, ""},
+		{"recommendations-signed-in", playURL, ""},
+		{"recommendations-signed-in", detail, guestCookie},
+		{"recommendations-signed-in", playURL, guestCookie},
+		{"recommendations-signed-in", "https://api.bilibili.com/x/frontend/finger/spi", ""},
+		{"recommendations-signed-in", "https://www.bilibili.com/", ""},
+	} {
+		routes, err := newSyntheticClientRoutes(tc.scene, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequest(http.MethodGet, tc.target, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.cookie != "" {
+			req.Header.Set("Cookie", tc.cookie)
+		}
+		if response, err := routes.RoundTrip(req); err != catalog.Invalid || response != nil {
+			t.Errorf("%s accepted a mismatched request for %s", tc.scene, req.URL.Path)
+		}
+	}
+}
+
 func TestRecommendationSceneScrolledKeyboardRefreshOpenPlayAndReturn(t *testing.T) {
+	for _, scene := range []string{"recommendations", "recommendations-signed-in"} {
+		t.Run(scene, func(t *testing.T) { checkRecommendationNavigation(t, scene) })
+	}
+}
+
+func waitRecommendationCover(t *testing.T, c *clientCore, ui *gui.Tester) {
+	t.Helper()
+	waitCore(t, c, func() bool {
+		if c.group.covers == nil || c.group.covers.State().Cached == 0 {
+			return false
+		}
+		ui.Frame()
+		grid, visible := ui.Find("推荐视频列表")
+		cover, found := ui.Find("视频封面")
+		return visible && found && cover.W > 0 && cover.H > 0 && cover.Y < grid.Y+grid.H && cover.Y+cover.H > grid.Y
+	})
+}
+
+func checkRecommendationNavigation(t *testing.T, scene string) {
 	for _, width := range []int{800, 1120} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
-			c, backend, _ := syntheticCore(t, "recommendations", "")
+			c, backend, _ := syntheticCore(t, scene, "")
 			a := &clientApplication{core: c, backend: backend, interval: 500 * time.Millisecond}
 			a.wireShell()
 			a.syncViews()
 			ui := gui.NewTester(a.testView, float32(width), 600)
+			t.Cleanup(ui.Close)
 			ui.Frame()
 			waitCore(t, c, func() bool { return c.group.feed.State().Phase == catalog.RecommendationReady })
 			a.syncViews()
 			ui.Frame()
+			waitRecommendationCover(t, c, ui)
+			scope := c.group.scope.State()
 			grid, ok := ui.Find("推荐视频列表")
 			if !ok {
 				t.Fatal("grid missing")
@@ -145,6 +227,7 @@ func TestRecommendationSceneScrolledKeyboardRefreshOpenPlayAndReturn(t *testing.
 			if !ui.Focused("换一换") || slices.Equal(initialDemand, c.coverDemand) || c.group.feed.State().Videos[0].ID != "BV0000000013" {
 				t.Fatal("replacement order/viewport/focus")
 			}
+			waitRecommendationCover(t, c, ui)
 			// A focused native button admits precisely one keyboard replacement.
 			ui.Key(0, gui.KeyEnter)
 			waitCore(t, c, func() bool { return !c.group.feed.State().Refreshing && c.group.feed.Metrics().Calls == 3 })
@@ -156,10 +239,11 @@ func TestRecommendationSceneScrolledKeyboardRefreshOpenPlayAndReturn(t *testing.
 			demand := slices.Clone(c.coverDemand)
 			var label string
 			var before gui.Rect
+			var selected int
 			for n := 13; n <= 24; n++ {
 				candidate := fmt.Sprintf("原创推荐视频 %02d · 测试 UP 主 · 00:30", n)
 				if r, found := ui.Find(candidate); found && r.W > 0 && r.H > 0 && r.Y >= grid.Y && r.Y+r.H <= grid.Y+grid.H {
-					label, before = candidate, r
+					label, before, selected = candidate, r, n
 					break
 				}
 			}
@@ -174,19 +258,25 @@ func TestRecommendationSceneScrolledKeyboardRefreshOpenPlayAndReturn(t *testing.
 				return a.mounted != nil && a.mounted.session.State().Playback.State == playback.Ready
 			})
 			ui.Frame()
-			if c.group.video.session.State().DesiredPlaying {
-				t.Fatal("card activation autoplayed")
+			state := c.group.video.session.State()
+			if state.DesiredPlaying || state.Video.ID != catalog.VideoID(syntheticBV(selected)) || state.PlaybackPart != catalog.PartID(fmt.Sprint(selected*100+1)) {
+				t.Fatal("card activation autoplayed or opened another video or part")
 			}
 			if err := ui.Click("播放"); err != nil {
 				t.Fatal(err)
 			}
 			waitCore(t, c, func() bool { return c.group.video.session.State().Playback.State == playback.Playing })
+			coverRequests := c.config.metrics.cover.snapshot().calls
 			if err := ui.Click("返回"); err != nil {
 				t.Fatal(err)
 			}
 			a.syncViews()
 			ui.Frame()
 			ui.Frame()
+			waitRecommendationCover(t, c, ui)
+			if c.config.metrics.cover.snapshot().calls <= coverRequests || c.group.scope.State() != scope {
+				t.Fatal("Back did not repopulate visible covers in the original scope")
+			}
 			after, found := ui.Find(label)
 			if !found || !ui.Focused(label) || before.Y-after.Y > 1 || after.Y-before.Y > 1 || !slices.Equal(demand, c.coverDemand) || c.group.feed.Metrics().Calls != 3 {
 				t.Fatal("Back lost stable focus/anchor or reloaded", before, after, c.group.feed.Metrics())

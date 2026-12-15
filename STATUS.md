@@ -1,20 +1,21 @@
 # Status
 
-Updated 2026-12-14. **Feature work is paused for owner architecture review.**
+Updated 2026-12-15.
 
-- **Merged:** macOS P0, same-window browse and return, and guest recommendations.
-- **In review:** [MyGo retained views and signals](docs/architecture.md#window-and-playback-updates),
-  the desktop verification workflow, shared catalog failure codes and the
-  [client core](cmd/my-bilibili/client_core.go) refactor. The [read-only
-  verifier](cmd/my-bilibili/internal/liveverify) now owns its plan and checks.
-- **Stack:** Go 1.27.3, MyGo `v1.0.0-beta.13`, libmpv. Playback uses software
+- [PR #28](https://github.com/coda1997/my-bilibili/pull/28) merged the MyGo
+  upgrade, desktop verification workflow, shared catalog failure codes and
+  client core refactor.
+- The desktop client supports signed-in home recommendations, public archive
+  covers and [HD playback](docs/architecture.md#window-and-playback-updates)
+  for landscape and portrait videos.
+- The client uses Go 1.27.3, MyGo `v1.0.0-beta.13` and libmpv with software
   decoding and rendering.
 
 ## Next actions
 
 1. Review the client architecture with the owner.
-2. Review signed-in recommendations, cover handling and HD playback separately.
-   Check account isolation, playback smoothness and returning from playback.
+2. Check the signed-in feed and the transition back from playback on macOS.
+   Confirm account isolation, visible covers and playback smoothness.
 3. For GPU playback, measure hardware decoding, frame transfer and actual
    display cadence with danmaku in a macOS window.
 4. After signed-in recommendations, prioritize followed updates, cloud history,
@@ -28,11 +29,16 @@ each need separate approval. P0, Phase 3, `0028` and `0029` are complete.
 
 ## Verification and availability
 
-**December 14, migration and client refactor.** Targeted race tests passed for
-the desktop, mpv adapter, client, login, preview driver, catalog and danmaku.
-Both the default and tagged e2e tests passed for the refactored client, the
-read-only verifier and the architecture boundaries. The PR tracks results for
-the [full offline and native checks](docs/testing.md#desktop-and-platform-checks).
+**December 15.** All seven macOS `preview-smoke` stages passed 169 automated
+checks. `recommendations` and `recommendations-signed-in` use separate
+synthetic sessions to check visible covers, keyboard refresh, playback and
+Back at 1120 × 760. Both stages reopen the video, resize to 800 × 600, then
+check focus and visible covers on return. Independent screenshot review
+confirmed the restored covers and Chinese danmaku for both parts. The `nativehd` test
+`TestNativeHDDetail` verified single-pixel detail offscreen at 1280 × 720,
+1920 × 1080 and 1080 × 1920 with local ffmpeg and the pinned arm64 libmpv.
+Tagged race tests, MyGo UI vet and the [four cross-build targets](docs/testing.md#desktop-and-platform-checks)
+passed. Actual HD display cadence with danmaku needs a separate measurement.
 
 The [developer build](README.md#run-the-macos-developer-app) requires the local
 libmpv installation. Portable bundling, signing and notarization remain open.

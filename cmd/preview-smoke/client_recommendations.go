@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"math"
 	"slices"
 	"strconv"
@@ -17,18 +20,31 @@ import (
 	"my-bilibili/internal/playback"
 )
 
-const recommendationsCards = 12
+const (
+	recommendationsCards    = 12
+	signedInRecommendations = "recommendations-signed-in"
+)
+
+func isRecommendationScene(scene string) bool {
+	return scene == "recommendations" || scene == signedInRecommendations
+}
 
 type recommendationsViewport struct {
 	browseViewport
 	scroll float64
+	cards  []rectangle
 }
 
-func recommendationsFeedReady(o clientObserved, calls int) bool {
-	return o.AccountPhase == account.SignedOut && o.AccountError == account.None && !o.Authenticated && !o.Stored &&
-		o.AccountEpoch == 0 && o.ScopeRevision > 0 && !o.Closing && !o.Closed &&
+func recommendationsFeedReady(o clientObserved, calls int, want account.Phase) bool {
+	guest := o.AccountPhase == account.SignedOut && o.AccountError == account.None && !o.Authenticated &&
+		!o.Stored && !o.Restored && o.AccountEpoch == 0 && o.ScopeRevision > 0
+	return o.AccountPhase == want && (guest || clientRestoredAccount(o)) && !o.Closing && !o.Closed &&
 		o.FeedPhase == "ready" && o.FeedError == catalog.None && o.FeedCalls == calls &&
 		o.FeedActive == 0 && o.FeedPeak == 1 && o.FeedCount == recommendationsCards && o.SearchCalls == 0 && o.SearchActive == 0
+}
+
+func recommendationsReplacementReady(o, prior clientObserved) bool {
+	return recommendationsFeedReady(o, 2, prior.AccountPhase) && o.AccountEpoch == prior.AccountEpoch && o.ScopeRevision == prior.ScopeRevision
 }
 
 // The recording scene renders every card, including offscreen cards, in source
@@ -62,6 +78,7 @@ func renderedRecommendations(tree treeResult, first int) (recommendationsViewpor
 			v.scroll = 18 - (card.Bounds.Y - grid.Bounds.Y)
 		}
 		if browseVisible(card, grid.Bounds) {
+			v.cards = append(v.cards, card.Bounds)
 			if v.anchor == "" {
 				v.anchor, v.offset = key, card.Bounds.Y-grid.Bounds.Y
 			}
@@ -76,6 +93,57 @@ func renderedRecommendations(tree treeResult, first int) (recommendationsViewpor
 		return recommendationsViewport{}, errors.New("recording-feed batch missing cards or visible content")
 	}
 	return v, nil
+}
+
+// The accessibility tree folds images into their card buttons. Check the blue
+// synthetic gradient in the visible part of each cover, away from the clock.
+func (v recommendationsViewport) coversPainted(img image.Image, content rectangle) bool {
+	sx := float64(img.Bounds().Dx()) / content.Width
+	sy := float64(img.Bounds().Dy()) / content.Height
+	checked := 0
+	for _, card := range v.cards {
+		top := max(v.viewport.Y, card.Y)
+		bottom := min(v.viewport.Y+v.viewport.Height, card.Y+card.Width*9/16)
+		if bottom-top < 16 {
+			continue
+		}
+		y := int((top + bottom) / 2 * sy)
+		for _, fraction := range []float64{0.25, 0.75} {
+			x := int((card.X + fraction*card.Width) * sx)
+			r, g, b, _ := img.At(x, y).RGBA()
+			if math.Abs(float64(r>>8)-(40+124*fraction)) > 24 || g>>8 < 60 || g>>8 > 170 || math.Abs(float64(b>>8)-160) > 24 {
+				return false
+			}
+		}
+		checked++
+	}
+	return checked > 0
+}
+
+func (c *client) captureRecommendationCovers(ctx context.Context, dir, name string, grid recommendationsViewport, content rectangle) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	for {
+		data, err := c.browseLayoutPNG(ctx)
+		if err != nil {
+			return err
+		}
+		cfg, err := png.DecodeConfig(bytes.NewReader(data))
+		if err != nil || cfg.Width > 8192 || cfg.Height > 8192 || content.Width < 1 || content.Height < 1 ||
+			math.Abs(float64(cfg.Width)/content.Width-float64(cfg.Height)/content.Height) > .05 {
+			return errors.New("invalid recommendation capture geometry")
+		}
+		img, err := png.Decode(bytes.NewReader(data))
+		if err != nil {
+			return errors.New("invalid recommendation capture pixels")
+		}
+		if grid.coversPainted(img, content) {
+			return saveBrowseLayout(dir, name, data)
+		}
+		if err = wait(ctx, 40*time.Millisecond); err != nil {
+			return fmt.Errorf("visible synthetic covers missing from %s: %w", name, err)
+		}
+	}
 }
 
 func recommendationsRefreshControl(tree treeResult) (node, error) {
@@ -94,12 +162,12 @@ func recommendationsRefreshControl(tree treeResult) (node, error) {
 	return control, nil
 }
 
-func recommendationsRefreshSettled(tree treeResult) bool {
+func recommendationsRefreshSettled(tree treeResult, initial clientObserved) bool {
 	o, err := clientObservation(tree.Nodes)
 	v, viewErr := renderedRecommendations(tree, 13)
 	control, controlErr := recommendationsRefreshControl(tree)
 	grid, gridErr := uniqueNode(tree.Nodes, browseGridKey)
-	return err == nil && recommendationsFeedReady(o, 2) && viewErr == nil && v.anchor == browseCardKey(13) &&
+	return err == nil && recommendationsReplacementReady(o, initial) && viewErr == nil && v.anchor == browseCardKey(13) &&
 		math.Abs(v.scroll) <= 1 && controlErr == nil && gridErr == nil && tree.Focus != "" &&
 		(tree.Focus == control.ID || tree.Focus == grid.ID)
 }
@@ -129,18 +197,19 @@ func (c *client) recommendationsRefresh(ctx context.Context) error {
 	return c.key(ctx, "Enter")
 }
 
-func recommendationsBackDrained(o clientObserved, navigation uint64) bool {
-	return recommendationsFeedReady(o, 2) && o.Navigation == navigation && o.PlaybackPart == 0 &&
+func recommendationsBackDrained(o, player clientObserved) bool {
+	return recommendationsReplacementReady(o, player) && o.Navigation == player.Navigation && o.PlaybackPart == 0 &&
+		o.CoverRequests > player.CoverRequests && o.CoverRetained > 0 &&
 		o.Playback.State == playback.Closed && o.Resources == (mpv.Resources{}) && o.PendingOwners == 0 &&
 		o.SourceActive == 0 && o.DanmakuActiveRequests == 0 && o.CachedEntries == 0 && o.CachedSegments == 0 &&
 		o.VisibleComments == 0 && o.TextLayouts == 0 && !o.Resolving && !o.Resuming && !o.DesiredPlaying &&
 		!o.VideoTrack && !o.AudioTrack && !o.PicturePresented
 }
 
-func recommendationsReturned(tree treeResult, mark recommendationsViewport, card string, navigation uint64, reflow bool) bool {
+func recommendationsReturned(tree treeResult, mark recommendationsViewport, card string, player clientObserved, reflow bool) bool {
 	o, err := clientObservation(tree.Nodes)
 	v, viewErr := renderedRecommendations(tree, 13)
-	if err != nil || viewErr != nil || !recommendationsBackDrained(o, navigation) || v.focus != card {
+	if err != nil || viewErr != nil || !recommendationsBackDrained(o, player) || v.focus != card {
 		return false
 	}
 	if reflow {
@@ -191,12 +260,22 @@ func recommendationsCompactLayout(tree treeResult, compact, wide window) bool {
 }
 
 func (c *client) clientRecommendationsScene(ctx context.Context, dir string, r *report) error {
+	var phase account.Phase
+	var coldCheck string
+	switch r.Stage {
+	case "recommendations":
+		phase, coldCheck = account.SignedOut, "recommendations-cold-guest-batch"
+	case signedInRecommendations:
+		phase, coldCheck = account.SignedIn, "recommendations-cold-signed-in-batch"
+	default:
+		return errors.New("invalid recommendations stage")
+	}
 	initial, err := c.clientUntil(ctx, 10*time.Second, func(o clientObserved) bool {
-		return recommendationsFeedReady(o, 1) && o.HistoryPhase == history.Ready && !o.HistoryBusy &&
-			o.HistoryError == history.None && o.HistoryCount == 0 && o.CoverRetained > 0 && o.CoverRetained <= 12
+		return recommendationsFeedReady(o, 1, phase) && o.HistoryPhase == history.Ready && !o.HistoryBusy &&
+			o.HistoryError == history.None && o.HistoryCount == 0 && o.CoverRequests > 0 && o.CoverRetained > 0 && o.CoverRetained <= 12
 	})
 	if err != nil {
-		return fmt.Errorf("guest first recording-feed batch: %w", err)
+		return fmt.Errorf("%s first recording-feed batch: %w", phase, err)
 	}
 	if err = c.act(ctx, "e2e-wide"); err != nil {
 		return err
@@ -213,32 +292,42 @@ func (c *client) clientRecommendationsScene(ctx context.Context, dir string, r *
 		return fmt.Errorf("ordered first batch at wide layout: %w", err)
 	}
 	top, _ := renderedRecommendations(tree, 1)
-	if err = c.browseLayoutCapture(ctx, dir, "recommendations-wide-first.png"); err != nil {
+	if err = c.captureRecommendationCovers(ctx, dir, "recommendations-wide-first.png", top, w.ContentBounds); err != nil {
 		return err
 	}
-	r.passClient("recommendations-cold-guest-batch", "SignedOut memory-only scene; one admitted feed call, 12 ordered cards, cold covers and zero Search at 1120x760", initial)
+	r.passClient(coldCheck, fmt.Sprintf("%s memory-only scene with one feed call, 12 ordered cards, cold covers and zero Search at 1120x760", phase), initial)
 	if err = c.wheelBrowse(ctx, top.viewport, 470); err != nil {
 		return err
 	}
-	if _, err = c.browseTreeUntil(ctx, func(tree treeResult) bool {
+	tree, err = c.browseTreeUntil(ctx, func(tree treeResult) bool {
 		v, err := renderedRecommendations(tree, 1)
-		return err == nil && v.scroll > top.scroll+1 && v.anchor != top.anchor
-	}); err != nil {
-		return fmt.Errorf("recording-feed real wheel: %w", err)
+		o, readErr := clientObservation(tree.Nodes)
+		return err == nil && v.scroll > top.scroll+1 && v.anchor != top.anchor &&
+			readErr == nil && o.CoverActive == 0 && o.CoverRetained >= len(v.cards)
+	})
+	if err != nil {
+		return fmt.Errorf("recording-feed real wheel and visible covers: %w", err)
 	}
+	beforeRefresh, _ := clientObservation(tree.Nodes)
 	if err = c.recommendationsRefresh(ctx); err != nil {
 		return fmt.Errorf("keyboard 换一换: %w", err)
 	}
-	tree, err = c.browseTreeUntil(ctx, recommendationsRefreshSettled)
+	// The cache can still hold batch one. Each visible replacement uses a new
+	// cover URL, so wait for fresh requests before capturing the same viewport.
+	tree, err = c.browseTreeUntil(ctx, func(tree treeResult) bool {
+		o, err := clientObservation(tree.Nodes)
+		return err == nil && o.CoverRequests >= beforeRefresh.CoverRequests+len(top.cards) &&
+			o.CoverActive == 0 && o.CoverRetained >= len(top.cards) && recommendationsRefreshSettled(tree, initial)
+	})
 	if err != nil {
-		return fmt.Errorf("replacement order, scroll reset and keyboard focus: %w", err)
+		return fmt.Errorf("replacement order, covers, scroll reset and keyboard focus: %w", err)
 	}
 	replaced, _ := clientObservation(tree.Nodes)
 	r.passClient("recommendations-keyboard-replacement", "Enter on focused 换一换 admits call 2; exactly BV13..24 replace BV1..12, rendered scroll Y is zero and focus remains on refresh or list", replaced)
-	if err = c.browseLayoutCapture(ctx, dir, "recommendations-wide-replaced.png"); err != nil {
+	top, _ = renderedRecommendations(tree, 13)
+	if err = c.captureRecommendationCovers(ctx, dir, "recommendations-wide-replaced.png", top, w.ContentBounds); err != nil {
 		return err
 	}
-	top, _ = renderedRecommendations(tree, 13)
 	if err = c.wheelBrowse(ctx, top.viewport, 470); err != nil {
 		return err
 	}
@@ -265,6 +354,9 @@ func (c *client) clientRecommendationsScene(ctx context.Context, dir string, r *
 	if err != nil {
 		return fmt.Errorf("replacement card same-window open: %w", err)
 	}
+	if !recommendationsReplacementReady(current, initial) {
+		return errors.New("opening a card changed the account scope or feed")
+	}
 	if err = c.clientPopup(ctx, "danmaku-menu", "danmaku-visible"); err != nil {
 		return err
 	}
@@ -278,27 +370,30 @@ func (c *client) clientRecommendationsScene(ctx context.Context, dir string, r *
 	if err != nil {
 		return fmt.Errorf("replacement exact BV/CID and fitted motion: %w", err)
 	}
-	if !recommendationsFeedReady(current, 2) {
-		return errors.New("opening or playing a card changed admitted feed calls")
+	if !recommendationsReplacementReady(current, initial) {
+		return errors.New("playing a card changed the account scope or feed")
 	}
 	r.passClient("recommendations-same-window-play", fmt.Sprintf("BV%010d/CID%d explicitly played; two changing fitted-video captures with advancing native time in the original window", selected, selected*100+1), current)
 	if err = c.clientAction(ctx, "client-back"); err != nil {
 		return err
 	}
 	tree, err = c.browseTreeUntil(ctx, func(tree treeResult) bool {
-		return recommendationsReturned(tree, mark, mark.anchor, current.Navigation, false)
+		return recommendationsReturned(tree, mark, mark.anchor, current, false)
 	})
 	if err != nil {
 		return fmt.Errorf("same-batch Back anchor/focus and zero reload: %w", err)
 	}
 	back, _ := clientObservation(tree.Nodes)
-	r.passClient("recommendations-back-no-reload", "exact batch-2 order, card focus and rendered anchor/offset restored within 1pt; native playback drained and FeedCalls remains 2", back)
+	r.passClient("recommendations-back-no-reload", "Batch 2 retains its order, focus and anchor within 1pt. Covers repopulated, native playback drained and FeedCalls remains 2", back)
 	if err = c.key(ctx, "Enter"); err != nil {
 		return err
 	}
 	reopened, err := c.browseReady(ctx, back, selected, parts)
 	if err != nil {
 		return fmt.Errorf("restored recommendation keyboard open: %w", err)
+	}
+	if !recommendationsReplacementReady(reopened, initial) {
+		return errors.New("reopening a card changed the account scope or feed")
 	}
 	if err = c.act(ctx, "e2e-narrow"); err != nil {
 		return err
@@ -317,12 +412,13 @@ func (c *client) clientRecommendationsScene(ctx context.Context, dir string, r *
 		return err
 	}
 	tree, err = c.browseTreeUntil(ctx, func(tree treeResult) bool {
-		return recommendationsReturned(tree, mark, mark.anchor, reopened.Navigation, true)
+		return recommendationsReturned(tree, mark, mark.anchor, reopened, true)
 	})
 	if err != nil {
 		return fmt.Errorf("compact Back stable-ID focus and zero reload: %w", err)
 	}
-	if err = c.browseLayoutCapture(ctx, dir, "recommendations-compact-return.png"); err != nil {
+	returned, _ := renderedRecommendations(tree, 13)
+	if err = c.captureRecommendationCovers(ctx, dir, "recommendations-compact-return.png", returned, compact.ContentBounds); err != nil {
 		return err
 	}
 	back, _ = clientObservation(tree.Nodes)
@@ -331,7 +427,7 @@ func (c *client) clientRecommendationsScene(ctx context.Context, dir string, r *
 }
 
 func runRecommendations(ctx context.Context, executable, dir string, r *report) error {
-	return scenarioInvocation(ctx, executable, "recommendations", "", "recommendations", "", dir, r, func(ctx context.Context, c *client, p *ownedProcess) error {
+	return scenarioInvocation(ctx, executable, r.Stage, "", r.Stage, "", dir, r, func(ctx context.Context, c *client, p *ownedProcess) error {
 		if err := c.clientRecommendationsScene(ctx, dir, r); err != nil {
 			return err
 		}

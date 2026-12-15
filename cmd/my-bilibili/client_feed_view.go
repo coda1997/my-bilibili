@@ -29,6 +29,6 @@ func (a *clientApplication) publishFeed() {
 		}
 		return c.OpenEntry(entry)
 	}
-	a.shell.SetRecommendationFeed(scope, state, true, c.feedNotice(), scopeCoverView{g},
+	a.shell.SetRecommendationFeed(scope, state, true, "", scopeCoverView{g},
 		open, c.refreshFeed, c.retryFeed)
 }

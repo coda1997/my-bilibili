@@ -23,15 +23,23 @@ type Session struct{ cookies []cookieRecord }
 func (Session) Format(s fmt.State, _ rune)   { _, _ = io.WriteString(s, "[private web session]") }
 func (Session) MarshalJSON() ([]byte, error) { return []byte("null"), nil }
 
+// Expired reports whether any retained cookie has reached its known expiry.
+func (s *Session) Expired(now time.Time) bool {
+	for _, cookie := range s.cookies {
+		if *cookie.Expires > 0 && *cookie.Expires <= now.Unix() {
+			return true
+		}
+	}
+	return false
+}
+
 // Apply only attaches a valid credential to the fixed HTTPS service origin.
 func (s *Session) Apply(req *http.Request, now time.Time) error {
 	if s == nil || len(s.cookies) == 0 || req == nil || req.URL == nil || req.URL.Scheme != "https" || req.URL.Host != "api.bilibili.com" || req.URL.User != nil || req.URL.Opaque != "" {
 		return domain.Invalid
 	}
-	for _, cookie := range s.cookies {
-		if *cookie.Expires > 0 && *cookie.Expires <= now.Unix() {
-			return domain.ExpiredSession
-		}
+	if s.Expired(now) {
+		return domain.ExpiredSession
 	}
 	for _, cookie := range s.cookies {
 		req.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
