@@ -12,13 +12,6 @@ import (
 	"my-bilibili/internal/playback"
 )
 
-func frame() *image.RGBA {
-	// Align the native target to 64 bytes; 640*4 stride is also 64-aligned.
-	b := make([]byte, width*height*4+63)
-	offset := int((64 - uintptr(unsafe.Pointer(&b[0]))%64) % 64)
-	return &image.RGBA{Pix: b[offset : offset+width*height*4], Stride: width * 4, Rect: image.Rect(0, 0, width, height)}
-}
-
 func (e *engine) renderLoop(a *nativeAPI, core uintptr, stop <-chan struct{}, done chan<- struct{}, created chan<- bool) {
 	workers.Add(1)
 	defer func() { workers.Add(-1); close(done) }()
@@ -36,14 +29,13 @@ func (e *engine) renderLoop(a *nativeAPI, core uintptr, stop <-chan struct{}, do
 	}
 	renderers.Add(1)
 	defer func() { a.renderFree(render); renderers.Add(-1) }()
-	e.framesMu.Lock()
-	e.frames = [2]*image.RGBA{frame(), frame()}
-	e.framesMu.Unlock()
 	created <- true
 	// No callbacks are registered: bounded polling avoids permanent purego
 	// callback slots and retained per-session callback state entirely.
-	ticker := time.NewTicker(time.Second / 30)
+	interval := time.Second / 30
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	var rendered image.Point
 	discard := false
 	for {
 		select {
@@ -51,7 +43,24 @@ func (e *engine) renderLoop(a *nativeAPI, core uintptr, stop <-chan struct{}, do
 			return
 		case <-ticker.C:
 		}
-		if a.renderUpdate(render)&1 == 0 {
+		snapshot := e.Snapshot()
+		size := image.Pt(snapshot.DisplayWidth, snapshot.DisplayHeight)
+		if size == (image.Point{}) {
+			size = image.Pt(width, height)
+		}
+		next := time.Second / 30
+		if snapshot.State == playback.Playing {
+			next = time.Second / 60
+		}
+		if next != interval {
+			ticker.Reset(next)
+			interval = next
+		}
+		// Metadata can arrive after the only frame of a paused video. During
+		// playback, wait for the first picture after a video reconfiguration.
+		paused := snapshot.State == playback.Ready || snapshot.State == playback.Paused
+		resize := paused && !discard && rendered != (image.Point{}) && rendered != size
+		if a.renderUpdate(render)&1 == 0 && !resize {
 			continue
 		}
 		if discard {
@@ -65,28 +74,12 @@ func (e *engine) renderLoop(a *nativeAPI, core uintptr, stop <-chan struct{}, do
 			runtime.KeepAlive(params)
 			continue
 		}
-		e.framesMu.Lock()
-		target := e.frames[1-e.front]
-		size, stride, block := [2]int32{width, height}, uintptr(width*4), int32(0)
-		format := []byte{'r', 'g', 'b', '0', 0}
-		params := []renderParam{{Kind: 17, Data: unsafe.Pointer(&size[0])},
-			{Kind: 18, Data: unsafe.Pointer(&format[0])}, {Kind: 19, Data: unsafe.Pointer(&stride)},
-			{Kind: 20, Data: unsafe.Pointer(&target.Pix[0])}, {Kind: 12, Data: unsafe.Pointer(&block)}, {}}
-		result := a.render(render, unsafe.Pointer(&params[0]))
-		runtime.KeepAlive(params)
-		runtime.KeepAlive(target)
-		if result < 0 {
-			e.framesMu.Unlock()
+		if !e.renderFrame(a, render, size) {
 			e.fail(playback.Media)
 			discard = true
 			continue
 		}
-		// rgb0's fourth byte is unspecified; mygo RGBA needs opaque alpha.
-		for i := 3; i < len(target.Pix); i += 4 {
-			target.Pix[i] = 255
-		}
-		e.pending = true
-		e.framesMu.Unlock()
+		rendered = size
 		e.wakeSurface()
 	}
 }
@@ -128,8 +121,7 @@ func Draw(c *gui.Context, plain playback.Engine) {
 	DrawSized(c, plain, width, height)
 }
 
-// DrawSized scales presentation only. The native render buffers remain 640x360,
-// with the same UI-thread ownership and non-blocking frame acquisition as Draw.
+// DrawSized scales presentation only. Native buffers follow the video size.
 func DrawSized(c *gui.Context, plain playback.Engine, displayWidth, displayHeight float32) {
 	drawSurface(c, plain, displayWidth, displayHeight, "replacement-video", "Synthetic replacement fixture video")
 }

@@ -80,7 +80,7 @@ func command(args []string, out, stderr io.Writer) error {
 	appHash := f.String("app-sha256", "", "assigned exact app SHA256")
 	driverHash := f.String("driver-sha256", "", "assigned exact driver SHA256")
 	dir := f.String("output", "", "fresh absolute evidence directory")
-	stages := []string{"full", "fullscreen", "source", "danmaku", "client", "recommendations"}
+	stages := []string{"full", "fullscreen", "source", "danmaku", "client", "recommendations", signedInRecommendations}
 	stageChoices := "one of: " + strings.Join(stages, ", ")
 	stage := f.String("stage", "full", stageChoices)
 	help := f.Bool("help", false, "show usage")

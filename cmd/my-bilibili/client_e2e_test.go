@@ -20,7 +20,7 @@ import (
 
 func syntheticCore(t *testing.T, scene, directory string) (*clientCore, clientBackend, *coreOpener) {
 	t.Helper()
-	if directory == "" && scene != "browse" && scene != "recommendations" {
+	if directory == "" && scene != "browse" && !isRecommendationScene(scene) {
 		directory = t.TempDir()
 	}
 	if directory != "" && os.Chmod(directory, 0700) != nil {

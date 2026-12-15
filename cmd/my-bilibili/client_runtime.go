@@ -316,9 +316,6 @@ func (a *clientApplication) syncViews() {
 }
 
 func (a *clientApplication) render() {
-	if g := a.core.group; !a.core.closing && g != nil && !g.retiring && g.feed != nil {
-		a.syncFeed()
-	}
 	a.shell.Render(a.status)
 	a.coverDemand()
 	if a.backend.render != nil {

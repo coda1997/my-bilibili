@@ -10,6 +10,8 @@ import (
 	"my-bilibili/internal/playback"
 )
 
+func frame() *image.RGBA { return prepareFrame(nil, image.Pt(width, height)) }
+
 func TestDrawSizedPreservesBuffersAndNonblockingAcquisition(t *testing.T) {
 	e := &engine{frames: [2]*image.RGBA{frame(), frame()}, pending: true}
 	original := e.frames

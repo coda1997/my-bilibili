@@ -92,19 +92,40 @@ for the previous video and cover worker to finish. Each tick advances the
 active session before updating [danmaku](../cmd/my-bilibili/client_danmaku.go)
 and [history](../cmd/my-bilibili/client_history.go).
 
+The [home feed](../cmd/my-bilibili/client_feed.go) admits a signed-in request
+only when the verified account and service scope share the same session epoch.
+The feed and its signing-key request use that session. A confirmed guest uses
+an anonymous identity held in memory. Pending account changes hide the batch.
+The visible feed checks local expiry on updates, return and input, even when
+it can reuse a completed batch. A hidden feed leaves playback and search alone.
+Session expiry retires the matching scope and clears its cards and covers.
+The read-only verifier omits the feed.
+
+The [cover adapter](../internal/adapters/bilibili/catalog/cover.go) upgrades
+public Bilibili archive URLs to HTTPS and fetches images without credentials.
+It checks the 2 MiB response limit after decompression, then checks dimensions
+before decoding. Each side is at most 4096 pixels and the image can contain up
+to 4096 × 2160 pixels. The worker scales covers to fit 320 × 180.
+
 The [navigation ID](../internal/desktop/client_navigation.go) pairs the scope
 revision with a visit sequence. A video session also checks the playback
 generation when replacing its engine. These checks distinguish a new account,
 a new visit to the same video and a quality change within a visit. Back restores
 the originating list's focus and scroll position only in the same scope.
 
-The [mpv surface](../internal/adapters/mpv/surface.go) polls for frames at
-30 Hz on a separate thread. It renders into a pair of 640×360 software buffers
-and wakes the mounted view when a frame is ready. The UI thread creates the
+The [mpv surface](../internal/adapters/mpv/surface.go) polls on a separate
+thread at 60 Hz while playing and 30 Hz otherwise. The control thread reads
+the display dimensions from libmpv. The [software renderer](../internal/adapters/mpv/frame.go)
+fits each frame to a 1920-pixel long edge and a 1920 × 1080 pixel budget,
+using 640 × 360 until dimensions arrive. It resizes only the back buffer and
+wakes the mounted view when a picture is ready. The UI thread creates a
 retained bitmap on the first frame. Subsequent [paint callbacks](../internal/adapters/mpv/presentation.go)
 reuse it and retry if the renderer still owns the back buffer. Unmounting the
-view detaches its wake-up handler. Danmaku uses playback-position samples
-independently of these repaints.
+view detaches its wake-up handler. The picture and danmaku use the current
+engine's display aspect ratio, including portrait video and non-square pixels.
+The playing quality supplies the initial dimensions until libmpv reports the
+display size. Danmaku timing follows playback-position samples independently
+of repaints.
 
 ## Async contract requirements
 

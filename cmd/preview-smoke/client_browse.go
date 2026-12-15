@@ -103,18 +103,30 @@ func (c *client) browseClick(ctx context.Context, tree treeResult, key string, v
 	return c.input(ctx, map[string]any{"type": "click", "x": card.Bounds.X + card.Bounds.Width/2, "y": (top + bottom) / 2})
 }
 
-func (c *client) browseLayoutCapture(ctx context.Context, dir, name string) error {
+func (c *client) browseLayoutPNG(ctx context.Context) ([]byte, error) {
 	var capture struct{ PNG []byte }
 	if err := c.call(ctx, "capture", map[string]any{"window": c.window}, &capture); err != nil {
-		return err
+		return nil, err
 	}
 	if len(capture.PNG) == 0 || len(capture.PNG) > 4<<20 {
-		return errors.New("invalid browse layout capture")
+		return nil, errors.New("invalid browse layout capture")
 	}
-	if err := os.WriteFile(filepath.Join(dir, name), capture.PNG, 0600); err != nil {
+	return capture.PNG, nil
+}
+
+func saveBrowseLayout(dir, name string, data []byte) error {
+	if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
 		return errors.New("browse layout capture could not be saved")
 	}
 	return nil
+}
+
+func (c *client) browseLayoutCapture(ctx context.Context, dir, name string) error {
+	data, err := c.browseLayoutPNG(ctx)
+	if err != nil {
+		return err
+	}
+	return saveBrowseLayout(dir, name, data)
 }
 
 func browseIdentity(card, part int, o clientObserved) string {

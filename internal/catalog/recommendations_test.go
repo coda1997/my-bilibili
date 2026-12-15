@@ -289,6 +289,10 @@ func TestRecommendationFeedRouteAndEligibilityCancelHeldWork(t *testing.T) {
 			if state := feed.State(); state.Phase != RecommendationReady || state.Refreshing || !reflect.DeepEqual(state.Videos, committed.Videos) || state.LifecycleRevision != committed.LifecycleRevision+1 {
 				t.Fatal("canceled replacement lost committed state", state)
 			}
+			_ = feed.EnsureLoaded()
+			if err := feed.Refresh(feed.State().LifecycleRevision); err != Invalid {
+				t.Fatal("refresh acknowledged while a canceled replacement still owned the worker", err)
+			}
 			held.response <- recommendationResult{err: RateLimited}
 			recommendationResultReady(t, feed)
 			feed.Tick()
@@ -326,7 +330,9 @@ func TestRecommendationFeedTimeoutRetainsActualOwnershipAndExplicitRetry(t *test
 		t.Fatal("timeout failed to publish failure while retaining worker", failed)
 	}
 	for range 5 {
-		_ = feed.Retry(failed.LifecycleRevision)
+		if err := feed.Retry(failed.LifecycleRevision); err != Invalid {
+			t.Fatal("retry acknowledged while the timed-out call still owned the worker", err)
+		}
 		_ = feed.EnsureLoaded()
 	}
 	if feed.Metrics().Calls != 1 || len(source.calls) != 0 {
@@ -389,6 +395,24 @@ func TestRecommendationFeedBufferedSuccessExpiresBeforePublication(t *testing.T)
 	}
 }
 
+func TestRecommendationFeedExpiryClearsCommittedBatch(t *testing.T) {
+	feed, source := recommendationHarness(t, false)
+	if err := feed.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := feed.EnsureLoaded(); err != nil {
+		t.Fatal(err)
+	}
+	answerRecommendation(t, feed, nextRecommendation(t, source, 1), 1, 2)
+	if err := feed.Refresh(feed.State().LifecycleRevision); err != nil {
+		t.Fatal(err)
+	}
+	failRecommendation(t, feed, nextRecommendation(t, source, 2), SessionExpired)
+	if state := feed.State(); state.Error != SessionExpired || !state.Blocked || len(state.Videos) != 0 {
+		t.Fatal("expired account retained a usable batch", state)
+	}
+}
+
 func TestRecommendationFeedScopeBlocksAndSafeErrors(t *testing.T) {
 	for _, test := range []struct {
 		err              error
@@ -398,6 +422,7 @@ func TestRecommendationFeedScopeBlocksAndSafeErrors(t *testing.T) {
 		{Restricted, Restricted, false, true},
 		{VerificationRequired, VerificationRequired, false, true},
 		{LoginRequired, LoginRequired, false, true},
+		{SessionExpired, SessionExpired, false, true},
 		{RateLimited, RateLimited, false, true},
 		{Unsupported, Unsupported, false, true},
 		{fmt.Errorf("private: %w", Network), Network, true, false},
@@ -405,7 +430,6 @@ func TestRecommendationFeedScopeBlocksAndSafeErrors(t *testing.T) {
 		{ServiceUnavailable, ServiceUnavailable, true, false},
 		{InvalidResponse, InvalidResponse, true, false},
 		{context.Canceled, Canceled, false, false},
-		{SessionExpired, SessionExpired, false, false},
 		{errors.New("private text"), Unavailable, false, false},
 		{Code("private-code"), Unavailable, false, false},
 	} {

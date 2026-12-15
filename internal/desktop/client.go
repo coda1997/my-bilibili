@@ -181,6 +181,11 @@ func (v *Client) snapshot() clientPresentation {
 		pane.full = v.player != nil && v.player.Fullscreen()
 	case catalogTab:
 		pane.catalog = v.Catalog
+	case feedTab:
+		// The feed already explains how to sign in again in place of the cards.
+		if v.feed.live && !v.feed.eligible && v.feed.notice != "" && status.AccountError == account.ExpiredSession {
+			status.AccountError = account.None
+		}
 	}
 	return clientPresentation{
 		ClientStatus: status, pane: pane, navigationError: v.navigationError,

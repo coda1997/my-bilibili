@@ -84,14 +84,83 @@ func TestCoverNormalizationAndCookieFreeRequest(t *testing.T) {
 	}
 }
 
+func TestDetailAndSearchSharePublicArchiveCover(t *testing.T) {
+	detail := detailData()
+	detail["pic"] = "http://I0.HDSLB.COM/bfs/archive/Example_1-A.jpg"
+	search := searchData()
+	search["result"].([]any)[0].(map[string]any)["pic"] = "//i0.hdslb.com/bfs/archive/Example_1-A.jpg"
+	body := syntheticImage(t, "jpeg", 1280, 720)
+	var calls atomic.Int32
+	c, _ := testClient(t, func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/x/web-interface/wbi/search/type" {
+			return response(envelope(search)), nil
+		}
+		return response(envelope(detail)), nil
+	}, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		if req.URL.String() != "https://i0.hdslb.com/bfs/archive/Example_1-A.jpg" || req.Header.Get("Cookie") != "" || req.Header.Get("Authorization") != "" {
+			t.Error("expected a public HTTPS archive request")
+		}
+		return response(body), nil
+	}))
+	ctx := context.Background()
+	video, err := c.Detail(ctx, domain.Entry{Kind: domain.BVEntry, ID: "BV0000000001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := c.Search(ctx, "Go", 1)
+	if err != nil || len(page.Videos) != 1 {
+		t.Fatal("search", err)
+	}
+	if video.CoverID == "" || video.CoverID != page.Videos[0].CoverID || calls.Load() != 0 {
+		t.Fatalf("expected one on-demand cover, detail %q, search %q, requests %d", video.CoverID, page.Videos[0].CoverID, calls.Load())
+	}
+	cover, err := c.Cover(ctx, video.CoverID)
+	if err != nil || cover.Width != 320 || cover.Height != 180 || len(cover.RGBA) != 320*180*4 || calls.Load() != 1 {
+		t.Fatal("HD archive cover", cover.Width, cover.Height, err)
+	}
+}
+
+func TestRecommendationCoverDecodes4K(t *testing.T) {
+	body := syntheticImage(t, "jpeg", 3840, 2160)
+	c, _ := recommendationClient(t, func(*http.Request) (*http.Response, error) {
+		return response(envelope(map[string]any{"item": []any{recommendationRow("BV0000000001")}})), nil
+	}, roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return response(body), nil
+	}))
+	rows, err := c.Recommendations(context.Background(), 1)
+	if err != nil || len(rows) != 1 {
+		t.Fatal("recommendations", err)
+	}
+	cover, err := c.Cover(context.Background(), rows[0].CoverID)
+	if err != nil || cover.Width != 320 || cover.Height != 180 || len(cover.RGBA) != 320*180*4 {
+		t.Fatal("4K recommendation cover", cover.Width, cover.Height, err)
+	}
+}
+
 func TestBadCoverIsOnlyPlaceholderAndRegistryIsBounded(t *testing.T) {
-	for _, location := range []any{"", nil, 42, "http://cover.example.test/one.png", "//cover.example.test/one.png", "https://user@cover.test/a", "https://cover.test/a#x", "https://cover.test:0/a", "https://[bad]/a", "https://cover.test/a%0a", "https://cover.test/a?q=%zz"} {
+	for _, location := range []any{
+		"", nil, 42, "http://cover.example.test/one.png", "//cover.example.test/one.png",
+		"http://i0.hdslb.com/bfs/archive/a.jpg?tracking=synthetic", "http://i1.hdslb.com/other/a.jpg",
+		"//i2.hdslb.com/bfs/archive/a.png?", "//i0.hdslb.com.evil.test/bfs/archive/a.jpg",
+		"//i0.hdslb.com:443/bfs/archive/a.jpg", "//user@i0.hdslb.com/bfs/archive/a.jpg",
+		"https://user@cover.test/a", "https://cover.test/a#x", "https://cover.test:0/a",
+		"https://[bad]/a", "https://cover.test/a%0a", "https://cover.test/a?q=%zz",
+	} {
 		data := detailData()
 		data["pic"] = location
-		c, _ := testClient(t, func(*http.Request) (*http.Response, error) { return response(envelope(data)), nil }, nil)
+		c, _ := testClient(t, func(*http.Request) (*http.Response, error) {
+			return response(envelope(data)), nil
+		}, roundTripFunc(func(*http.Request) (*http.Response, error) {
+			t.Error("invalid cover triggered a request")
+			return nil, domain.Network
+		}))
 		video, err := c.Detail(context.Background(), domain.Entry{Kind: domain.BVEntry, ID: "BV0000000001"})
 		if err != nil || video.CoverID != "" || len(video.Parts) != 2 {
 			t.Fatal("bad cover damaged detail", err)
+		}
+		if _, err := c.Cover(context.Background(), video.CoverID); err != domain.Unavailable {
+			t.Fatal("invalid cover registered", err)
 		}
 	}
 	c, _ := testClient(t, func(*http.Request) (*http.Response, error) { return response(envelope(detailData())), nil }, nil)
@@ -142,7 +211,7 @@ func TestCoverBytesDimensionsEncodingAndResponseCleanup(t *testing.T) {
 	}{
 		{"large-decompressed", compressed.Bytes(), "gzip", 200, nil, domain.InvalidResponse},
 		{"large", large, "", 200, nil, domain.InvalidResponse},
-		{"dimensions", syntheticImage(t, "png", 1025, 2), "", 200, nil, domain.InvalidResponse},
+		{"dimensions", syntheticImage(t, "png", 4097, 2), "", 200, nil, domain.InvalidResponse},
 		{"unknown", []byte("not an image"), "", 200, nil, domain.InvalidResponse},
 		{"encoding", good, "unknown", 200, nil, domain.InvalidResponse},
 		{"redirect", good, "", 302, nil, domain.InvalidResponse},
@@ -165,7 +234,7 @@ func TestCoverBytesDimensionsEncodingAndResponseCleanup(t *testing.T) {
 	}
 	valid, err := decodeCover(syntheticImage(t, "png", 1024, 1024))
 	if err != nil || len(valid.RGBA) > 320*180*4 {
-		t.Fatal("allowed dimension boundary rejected")
+		t.Fatal("valid square cover rejected")
 	}
 }
 
@@ -208,7 +277,7 @@ func TestGIFFirstImageMayBeSmallerThanLogicalScreen(t *testing.T) {
 	palette := color.Palette{color.RGBA{R: 190, A: 255}}
 	frame := image.NewPaletted(image.Rect(8, 8, 40, 26), palette)
 	var body bytes.Buffer
-	err := gif.EncodeAll(&body, &gif.GIF{Image: []*image.Paletted{frame}, Delay: []int{0}, Config: image.Config{ColorModel: palette, Width: 64, Height: 36}})
+	err := gif.EncodeAll(&body, &gif.GIF{Image: []*image.Paletted{frame}, Delay: []int{0}, Config: image.Config{ColorModel: palette, Width: 4096, Height: 2160}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,11 +302,13 @@ func TestCoverURLSyntaxAndBounds(t *testing.T) {
 
 func TestCoverConfigAndFormatAreCheckedBeforeFullDecode(t *testing.T) {
 	for _, test := range []struct {
-		name, magic string
-		width       int
+		name, magic   string
+		width, height int
 	}{
-		{"unsupported-fixture", "SYNTHETIC_UNSUPPORTED", 32},
-		{"png", "SYNTHETIC_LARGE_CONFIG", 2048},
+		{"unsupported-fixture", "SYNTHETIC_UNSUPPORTED", 32, 18},
+		{"png", "SYNTHETIC_WIDE", 4097, 18},
+		{"png", "SYNTHETIC_TALL", 32, 4097},
+		{"png", "SYNTHETIC_TOO_MANY_PIXELS", 4096, 2161},
 	} {
 		var decoded atomic.Int32
 		image.RegisterFormat(test.name, test.magic, func(io.Reader) (image.Image, error) {
@@ -245,7 +316,7 @@ func TestCoverConfigAndFormatAreCheckedBeforeFullDecode(t *testing.T) {
 			return image.NewRGBA(image.Rect(0, 0, 32, 18)), nil
 		},
 			func(io.Reader) (image.Config, error) {
-				return image.Config{ColorModel: color.RGBAModel, Width: test.width, Height: 18}, nil
+				return image.Config{ColorModel: color.RGBAModel, Width: test.width, Height: test.height}, nil
 			})
 		if _, err := decodeCover([]byte(test.magic)); err != domain.InvalidResponse || decoded.Load() != 0 {
 			t.Fatal("full decoder called before safe config/format acceptance", test.name, err, decoded.Load())

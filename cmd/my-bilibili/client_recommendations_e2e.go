@@ -10,7 +10,14 @@ import (
 	"my-bilibili/internal/catalog"
 )
 
-const recommendationBatchCards = 12
+const (
+	recommendationBatchCards = 12
+	signedInRecommendations  = "recommendations-signed-in"
+)
+
+func isRecommendationScene(scene string) bool {
+	return scene == "recommendations" || scene == signedInRecommendations
+}
 
 // Records source admissions, not clicks. Each scope still owns its own feed.
 type recordingRecommendations struct {

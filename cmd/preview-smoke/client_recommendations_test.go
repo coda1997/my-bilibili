@@ -1,10 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"slices"
 	"strings"
@@ -20,6 +24,13 @@ import (
 func recommendationsSample(calls int) clientObserved {
 	o := completeClientObservation()
 	o.FeedPhase, o.FeedCalls, o.FeedPeak, o.FeedCount = "ready", calls, 1, 12
+	return o
+}
+
+func signedInRecommendationsSample(calls int) clientObserved {
+	o := recommendationsSample(calls)
+	o.AccountPhase, o.AccountEpoch, o.ScopeRevision = account.SignedIn, 1, 2
+	o.Authenticated, o.Stored, o.Restored = true, true, true
 	return o
 }
 
@@ -44,15 +55,31 @@ func recommendationsTestTree(t *testing.T, first int, scroll float64, focus stri
 }
 
 func TestRecommendationsSceneWaitsForWideContentBoundsBeforeLayout(t *testing.T) {
-	for _, heights := range [][]float64{{760}, {728, 732, 760}} {
-		t.Run(fmt.Sprint(heights), func(t *testing.T) {
+	var placeholder bytes.Buffer
+	if err := png.Encode(&placeholder, image.NewRGBA(image.Rect(0, 0, 1120, 760))); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		stage   string
+		heights []float64
+	}{
+		{"recommendations", []float64{760}},
+		{"recommendations", []float64{728, 732, 760}},
+		{"recommendations-signed-in", []float64{760}},
+	} {
+		t.Run(fmt.Sprint(tc.stage, tc.heights), func(t *testing.T) {
+			heights := tc.heights
 			o := recommendationsSample(1)
-			o.HistoryPhase, o.HistoryBusy, o.HistoryCount, o.CoverRetained = "ready", false, 0, 1
+			if tc.stage == "recommendations-signed-in" {
+				o = signedInRecommendationsSample(1)
+			}
+			o.HistoryPhase, o.HistoryBusy, o.HistoryCount = "ready", false, 0
+			o.CoverRequests, o.CoverRetained = 1, 1
 			tree := recommendationsTestTree(t, 1, 0, "grid", o)
 			tree.Nodes = append(tree.Nodes,
 				node{ID: "toolbar", Key: "client-toolbar", Bounds: rectangle{Width: 1120, Height: 52, complete: true}})
 			resizing, settled := false, false
-			windows, layouts := 0, 0
+			windows, layouts, captures := 0, 0, 0
 			c, trace := popupClient(t, func(request popupRequest) map[string]any {
 				switch request.Method {
 				case "act":
@@ -82,19 +109,47 @@ func TestRecommendationsSceneWaitsForWideContentBoundsBeforeLayout(t *testing.T)
 					return map[string]any{"result": windowResult{Windows: []window{{ID: 1, Title: "My Bilibili", Kind: "content", Visible: true,
 						ContentBounds: rectangle{Width: 1120, Height: height, complete: true}}}}}
 				case "capture":
+					captures++
+					if captures == 1 {
+						return map[string]any{"result": map[string]any{"png": placeholder.Bytes()}}
+					}
+					return map[string]any{"error": map[string]any{"code": "failed"}}
+				case "input":
+					t.Error("driver scrolled before the first batch's covers were painted")
 					return map[string]any{"error": map[string]any{"code": "failed"}}
 				}
 				return popupOK()
 			})
 			c.window, c.clientMode = 1, true
-			err := c.clientRecommendationsScene(context.Background(), t.TempDir(), &report{})
-			if err == nil || err.Error() != "automation capture rejected (failed)" || trace.count("capture", "") != 1 {
+			err := c.clientRecommendationsScene(context.Background(), t.TempDir(), &report{Stage: tc.stage})
+			if err == nil || err.Error() != "automation capture rejected (failed)" || trace.count("capture", "") != 2 {
 				t.Fatalf("settled native content bounds did not reach wide capture: %v", err)
 			}
 			if trace.count("act", "e2e-wide") != 1 || trace.count("windows", "") != len(heights) || trace.count("tree", "") != 3 {
 				t.Fatal("resize action replayed or native/rendered resize was not awaited")
 			}
 		})
+	}
+}
+
+func TestRecommendationCaptureNeedsEveryVisibleCover(t *testing.T) {
+	tree := recommendationsTestTree(t, 1, 0, "grid", recommendationsSample(1))
+	grid, err := renderedRecommendations(tree, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := rectangle{Width: 1120, Height: 760, complete: true}
+	im := image.NewRGBA(image.Rect(0, 0, 1120, 760))
+	for i := 1; i <= 9; i++ {
+		card := tree.Nodes[i].Bounds
+		for y := 0; y < 166; y++ {
+			for x := 0; x < 296; x++ {
+				im.SetRGBA(int(card.X)+x, int(card.Y)+y, color.RGBA{R: uint8(40 + 124*x/296), G: 110, B: 160, A: 255})
+			}
+		}
+		if i >= 8 && grid.coversPainted(im, content) != (i == 9) {
+			t.Fatalf("got incorrect cover readiness for %d of 9 visible covers", i)
+		}
 	}
 }
 
@@ -279,7 +334,7 @@ func TestRecommendationsCompactLayoutRequiresSameSmallerNativeWindow(t *testing.
 }
 
 func TestRecommendationsStageIsStandaloneAndKeepsPinnedIdentity(t *testing.T) {
-	for _, stage := range []string{"recommendations", "client", "full", "fullscreen", "source", "danmaku"} {
+	for _, stage := range []string{"recommendations", "recommendations-signed-in", "client", "full", "fullscreen", "source", "danmaku"} {
 		err := command([]string{"-stage", stage, "-app", "/absent-synthetic-preview-app", "-output", "/absent-synthetic-preview-output",
 			"-app-sha256", strings.Repeat("0", 64), "-driver-sha256", strings.Repeat("0", 64)}, io.Discard, io.Discard)
 		if err == nil || strings.Contains(err.Error(), "stage must") {
@@ -295,14 +350,16 @@ func TestRecommendationsStageIsStandaloneAndKeepsPinnedIdentity(t *testing.T) {
 
 func TestRecommendationsSceneRequiresIsolatedMemoryHistory(t *testing.T) {
 	const sentinel = "foreign-history-sentinel"
-	env, err := scenarioEnvironment([]string{"MY_BILIBILI_E2E_HISTORY_DIR=/" + sentinel, "MY_BILIBILI_E2E_CLIENT_SCENARIO=" + sentinel}, "/tmp/socket", "", "recommendations", "")
-	if err != nil || !slices.Contains(env, "MY_BILIBILI_E2E_CLIENT_SCENARIO=recommendations") ||
-		strings.Contains(strings.Join(env, "\n"), "MY_BILIBILI_E2E_HISTORY_DIR") || strings.Contains(strings.Join(env, "\n"), sentinel) {
-		t.Fatal("recording scene did not launch in isolation", env, err)
-	}
-	for _, args := range [][3]string{{"", "recommendations", "/tmp/history"}, {"delayed", "recommendations", ""}} {
-		if _, err := scenarioEnvironment(nil, "/tmp/socket", args[0], args[1], args[2]); err == nil {
-			t.Fatal("recording scene accepted disk history or mixed fixture selection")
+	for _, scene := range []string{"recommendations", "recommendations-signed-in"} {
+		env, err := scenarioEnvironment([]string{"MY_BILIBILI_E2E_HISTORY_DIR=/" + sentinel, "MY_BILIBILI_E2E_CLIENT_SCENARIO=" + sentinel}, "/tmp/socket", "", scene, "")
+		if err != nil || !slices.Contains(env, "MY_BILIBILI_E2E_CLIENT_SCENARIO="+scene) ||
+			strings.Contains(strings.Join(env, "\n"), "MY_BILIBILI_E2E_HISTORY_DIR") || strings.Contains(strings.Join(env, "\n"), sentinel) {
+			t.Fatal("recording scene did not launch in isolation", scene, env, err)
+		}
+		for _, args := range [][2]string{{"", "/tmp/history"}, {"delayed", ""}} {
+			if _, err := scenarioEnvironment(nil, "/tmp/socket", args[0], scene, args[1]); err == nil {
+				t.Fatal("recording scene accepted disk history or mixed fixture selection", scene)
+			}
 		}
 	}
 }
@@ -310,7 +367,7 @@ func TestRecommendationsSceneRequiresIsolatedMemoryHistory(t *testing.T) {
 func TestRecommendationsFeedRequiresExactAdmissionsAndGuestState(t *testing.T) {
 	for _, calls := range []int{1, 2} {
 		good := recommendationsSample(calls)
-		if !recommendationsFeedReady(good, calls) {
+		if !recommendationsFeedReady(good, calls, account.SignedOut) {
 			t.Fatal("settled recording feed rejected")
 		}
 		for name, mutate := range map[string]func(*clientObserved){
@@ -331,11 +388,42 @@ func TestRecommendationsFeedRequiresExactAdmissionsAndGuestState(t *testing.T) {
 			t.Run(fmt.Sprintf("call%d/%s", calls, name), func(t *testing.T) {
 				bad := good
 				mutate(&bad)
-				if recommendationsFeedReady(bad, calls) {
+				if recommendationsFeedReady(bad, calls, account.SignedOut) {
 					t.Fatal("invalid feed state passed")
 				}
 			})
 		}
+	}
+}
+
+func TestRecommendationsRequireRestoredAccountAndStableScope(t *testing.T) {
+	guest, initial, replaced := recommendationsSample(1), signedInRecommendationsSample(1), signedInRecommendationsSample(2)
+	if !recommendationsFeedReady(initial, 1, account.SignedIn) || !recommendationsReplacementReady(replaced, initial) ||
+		recommendationsFeedReady(guest, 1, account.SignedIn) || recommendationsFeedReady(initial, 1, account.SignedOut) {
+		t.Fatal("cold start accepted the wrong account or rejected the restored account")
+	}
+	if !recommendationsRefreshSettled(recommendationsTestTree(t, 13, 0, "refresh", replaced), initial) {
+		t.Fatal("signed-in refresh rejected")
+	}
+	for name, mutate := range map[string]func(*clientObserved){
+		"expired":      func(o *clientObserved) { o.AccountPhase = account.Expired },
+		"error":        func(o *clientObserved) { o.AccountError = account.Storage },
+		"anonymous":    func(o *clientObserved) { o.Authenticated = false },
+		"not stored":   func(o *clientObserved) { o.Stored = false },
+		"not restored": func(o *clientObserved) { o.Restored = false },
+		"no epoch":     func(o *clientObserved) { o.AccountEpoch = 0 },
+		"new account":  func(o *clientObserved) { o.AccountEpoch++ },
+		"new scope":    func(o *clientObserved) { o.ScopeRevision++ },
+		"extra call":   func(o *clientObserved) { o.FeedCalls++ },
+		"guest":        func(o *clientObserved) { *o = recommendationsSample(2) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := replaced
+			mutate(&bad)
+			if recommendationsReplacementReady(bad, initial) || recommendationsRefreshSettled(recommendationsTestTree(t, 13, 0, "refresh", bad), initial) {
+				t.Fatal("signed-in stage accepted a changed account or feed")
+			}
+		})
 	}
 }
 
@@ -379,8 +467,9 @@ func TestRecommendationsRenderedBatchRejectsAppendReorderMissingAndWrongLabels(t
 }
 
 func TestRecommendationsRefreshRequiresTopResetCoherentFocusAndSecondCall(t *testing.T) {
+	initial := recommendationsSample(1)
 	for _, focus := range []string{"refresh", "grid"} {
-		if !recommendationsRefreshSettled(recommendationsTestTree(t, 13, 0, focus, recommendationsSample(2))) {
+		if !recommendationsRefreshSettled(recommendationsTestTree(t, 13, 0, focus, recommendationsSample(2)), initial) {
 			t.Fatal("settled keyboard refresh rejected")
 		}
 	}
@@ -395,7 +484,7 @@ func TestRecommendationsRefreshRequiresTopResetCoherentFocusAndSecondCall(t *tes
 		"extra request": recommendationsTestTree(t, 13, 0, "refresh", recommendationsSample(3)),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if recommendationsRefreshSettled(tree) {
+			if recommendationsRefreshSettled(tree, initial) {
 				t.Fatal("incorrect refresh passed")
 			}
 		})
@@ -403,7 +492,7 @@ func TestRecommendationsRefreshRequiresTopResetCoherentFocusAndSecondCall(t *tes
 	for _, state := range []string{"disabled", "offscreen"} {
 		tree := recommendationsTestTree(t, 13, 0, "refresh", recommendationsSample(2))
 		tree.Nodes[13].States = []string{state}
-		if recommendationsRefreshSettled(tree) {
+		if recommendationsRefreshSettled(tree, initial) {
 			t.Fatal("unavailable refresh control passed")
 		}
 	}
@@ -411,6 +500,7 @@ func TestRecommendationsRefreshRequiresTopResetCoherentFocusAndSecondCall(t *tes
 
 func recommendationsBackSample() clientObserved {
 	o := recommendationsSample(2)
+	o.CoverRequests, o.CoverRetained = 2, 1
 	o.PlaybackPart, o.PlaybackQuality, o.Qualities = 0, 0, 0
 	o.SelectedQuality = 0
 	o.Playback.State = playback.Closed
@@ -420,10 +510,12 @@ func recommendationsBackSample() clientObserved {
 }
 
 func TestRecommendationsBackRequiresSameBatchFocusAnchorAndNoReload(t *testing.T) {
+	player := recommendationsSample(2)
+	player.CoverRequests = 1
 	o := recommendationsBackSample()
 	tree := recommendationsTestTree(t, 13, 470, "card-19", o)
 	mark, err := renderedRecommendations(tree, 13)
-	if err != nil || mark.anchor != browseCardKey(19) || !recommendationsReturned(tree, mark, browseCardKey(19), o.Navigation, false) {
+	if err != nil || mark.anchor != browseCardKey(19) || !recommendationsReturned(tree, mark, browseCardKey(19), player, false) {
 		t.Fatal("correct restored batch rejected", mark, err)
 	}
 	for name, mutate := range map[string]func(*treeResult){
@@ -444,7 +536,7 @@ func TestRecommendationsBackRequiresSameBatchFocusAnchorAndNoReload(t *testing.T
 		t.Run(name, func(t *testing.T) {
 			bad := recommendationsTestTree(t, 13, 470, "card-19", o)
 			mutate(&bad)
-			if recommendationsReturned(bad, mark, browseCardKey(19), o.Navigation, false) {
+			if recommendationsReturned(bad, mark, browseCardKey(19), player, false) {
 				t.Fatal("incorrect Back restoration passed")
 			}
 		})
@@ -452,6 +544,9 @@ func TestRecommendationsBackRequiresSameBatchFocusAnchorAndNoReload(t *testing.T
 	for name, mutate := range map[string]func(*clientObserved){
 		"feed call":    func(o *clientObserved) { o.FeedCalls++ },
 		"feed active":  func(o *clientObserved) { o.FeedActive = 1 },
+		"no covers":    func(o *clientObserved) { o.CoverRetained = 0 },
+		"no requests":  func(o *clientObserved) { o.CoverRequests = player.CoverRequests },
+		"scope":        func(o *clientObserved) { o.ScopeRevision++ },
 		"native owner": func(o *clientObserved) { o.Resources.Workers = 1 },
 		"source":       func(o *clientObserved) { o.SourceActive = 1 },
 		"part":         func(o *clientObserved) { o.PlaybackPart = 1 },
@@ -461,7 +556,7 @@ func TestRecommendationsBackRequiresSameBatchFocusAnchorAndNoReload(t *testing.T
 		t.Run(name, func(t *testing.T) {
 			bad := o
 			mutate(&bad)
-			if recommendationsBackDrained(bad, o.Navigation) {
+			if recommendationsBackDrained(bad, player) {
 				t.Fatal("reload or retained player owner passed Back drain")
 			}
 		})
@@ -469,11 +564,11 @@ func TestRecommendationsBackRequiresSameBatchFocusAnchorAndNoReload(t *testing.T
 	compact := tree
 	compact.Nodes = slices.Clone(tree.Nodes)
 	compact.Nodes[0].Bounds.Width = 632
-	if !recommendationsReturned(compact, mark, browseCardKey(19), o.Navigation, true) {
+	if !recommendationsReturned(compact, mark, browseCardKey(19), player, true) {
 		t.Fatal("visible stable-ID return rejected after width change")
 	}
 	compact.Focus = "card-20"
-	if recommendationsReturned(compact, mark, browseCardKey(19), o.Navigation, true) {
+	if recommendationsReturned(compact, mark, browseCardKey(19), player, true) {
 		t.Fatal("reflow to another stable ID passed")
 	}
 }

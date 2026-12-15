@@ -73,6 +73,8 @@ func TestObservationRequiresEveryFieldExactlyOnce(t *testing.T) {
 		strings.Replace(text, `"state":"closed"`, `"state":"unknown"`, 1),
 		strings.Replace(text, `"error":""`, `"error":"private-hostile-input"`, 1),
 		strings.Replace(text, `"generation":1`, `"generation":0`, 1),
+		strings.Replace(text, `"generation":1`, `"generation":1,"-":0`, 1),
+		strings.Replace(text, `"generation":1`, `"generation":1,"DisplayWidth":1920,"DisplayHeight":1080`, 1),
 		strings.Replace(text, `"Active":0`, `"Active":1`, 1),
 	} {
 		if _, err := ParseObservation([]byte(bad)); err == nil {

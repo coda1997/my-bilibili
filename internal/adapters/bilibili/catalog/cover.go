@@ -20,6 +20,12 @@ import (
 	domain "my-bilibili/internal/catalog"
 )
 
+const (
+	maxCoverBytes  = 2 * 1024 * 1024
+	maxCoverSide   = 4096
+	maxCoverPixels = 4096 * 2160
+)
+
 func validCoverURL(raw string) bool {
 	clean := func(value string) bool {
 		return utf8.ValidString(value) && !strings.ContainsFunc(value, unicode.IsControl)
@@ -48,9 +54,21 @@ func validCoverURL(raw string) bool {
 	return !strings.Contains(u.Hostname(), ":")
 }
 
-// Recommendation URLs are public archive objects only. Validate the original
-// shape before normalization so no query, fragment, or escape can be discarded.
-func recommendationCoverURL(raw string) (string, bool) {
+// Detail and search also return HTTP or scheme-relative archive locations.
+// The general HTTPS check must only see the original input.
+func normalizeCoverURL(raw string) (string, bool) {
+	if strings.HasPrefix(raw, "//") {
+		return archiveCoverURL("https:" + raw)
+	}
+	if location, ok := archiveCoverURL(raw); ok {
+		return location, true
+	}
+	return raw, validCoverURL(raw)
+}
+
+// Recommendations and scheme upgrades require a public archive object.
+// Reject queries, fragments and escapes before normalizing the URL.
+func archiveCoverURL(raw string) (string, bool) {
 	if strings.ContainsAny(raw, "?#%") || strings.ContainsFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
 		return "", false
 	}
@@ -163,11 +181,11 @@ func coverBody(response *http.Response) (body []byte, err error) {
 	default:
 		return nil, domain.InvalidResponse
 	}
-	body, readErr := io.ReadAll(io.LimitReader(reader, 2*1024*1024+1))
+	body, readErr := io.ReadAll(io.LimitReader(reader, maxCoverBytes+1))
 	if readErr != nil {
 		return nil, domain.Network
 	}
-	if len(body) > 2*1024*1024 {
+	if len(body) > maxCoverBytes {
 		return nil, domain.InvalidResponse
 	}
 	return body, nil
@@ -175,7 +193,8 @@ func coverBody(response *http.Response) (body []byte, err error) {
 
 func decodeCover(body []byte) (domain.Cover, error) {
 	config, format, err := image.DecodeConfig(bytes.NewReader(body))
-	if err != nil || config.Width < 1 || config.Height < 1 || config.Width > 1024 || config.Height > 1024 ||
+	if err != nil || config.Width < 1 || config.Height < 1 ||
+		config.Width > maxCoverSide || config.Height > maxCoverSide || config.Width*config.Height > maxCoverPixels ||
 		format != "jpeg" && format != "png" && format != "gif" {
 		return domain.Cover{}, domain.InvalidResponse
 	}

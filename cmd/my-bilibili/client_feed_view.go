@@ -23,12 +23,23 @@ func (a *clientApplication) publishFeed() {
 		}
 	}
 	scope := g.scope.State().Revision
+	// Input can discover an expired session between scheduled UI updates.
+	result := func(err error) error {
+		if err != nil && !c.feedEligible() {
+			a.publishFeed()
+		}
+		return err
+	}
 	open := func(entry catalog.Entry) error {
-		if !c.feedEligible() || !c.feedRoute || c.group != g || g.scope.State().Revision != scope {
+		if !c.feedRoute || c.group != g || g.scope.State().Revision != scope {
 			return catalog.Invalid
+		}
+		if !c.checkFeedSession() {
+			return result(catalog.Invalid)
 		}
 		return c.OpenEntry(entry)
 	}
-	a.shell.SetRecommendationFeed(scope, state, true, c.feedNotice(), scopeCoverView{g},
-		open, c.refreshFeed, c.retryFeed)
+	refresh := func(scope, revision uint64) error { return result(c.refreshFeed(scope, revision)) }
+	retry := func(scope, revision uint64) error { return result(c.retryFeed(scope, revision)) }
+	a.shell.SetRecommendationFeed(scope, state, true, "", scopeCoverView{g}, open, refresh, retry)
 }

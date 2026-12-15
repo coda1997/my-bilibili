@@ -145,8 +145,8 @@ func (c *Client) Recommendations(parent context.Context, freshIdx uint64) ([]dom
 		return nil, err
 	}
 	for i, location := range locations {
-		if normalized, ok := recommendationCoverURL(location); ok {
-			videos[i].CoverID = c.rememberCover(normalized)
+		if normalized, ok := archiveCoverURL(location); ok {
+			videos[i].CoverID = c.registerCover(normalized)
 		}
 	}
 	if err := c.check(ctx); err != nil {
@@ -198,9 +198,15 @@ func (c *Client) Detail(parent context.Context, entry domain.Entry) (domain.Vide
 }
 
 func (c *Client) rememberCover(location string) string {
-	if !validCoverURL(location) {
+	location, ok := normalizeCoverURL(location)
+	if !ok {
 		return ""
 	}
+	return c.registerCover(location)
+}
+
+// Each route validates and normalizes its public HTTPS location before registration.
+func (c *Client) registerCover(location string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed || c.ctx.Err() != nil {

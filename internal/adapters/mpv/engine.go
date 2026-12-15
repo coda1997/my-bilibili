@@ -342,6 +342,12 @@ func (e *engine) run(ctx context.Context, in playback.Input, path string, loader
 				e.tracks = tracks
 				e.mu.Unlock()
 				loaded = true
+			case 17: // MPV_EVENT_VIDEO_RECONFIG, including the initial VO setup.
+				if size := a.displaySize(core); size != (image.Point{}) {
+					e.mu.Lock()
+					e.s.DisplayWidth, e.s.DisplayHeight = size.X, size.Y
+					e.mu.Unlock()
+				}
 			case 22:
 				if ev.Data != nil {
 					p := *(*property)(ev.Data)

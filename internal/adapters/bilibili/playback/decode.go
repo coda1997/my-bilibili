@@ -198,7 +198,8 @@ func decodeMedia(body []byte, requested app.QualityID) (app.Resolution, error) {
 			return app.Resolution{}, catalog.InvalidResponse
 		}
 		label, supported := qualityLabel(value.id)
-		if !supported || codecid != 7 || !avc(value.codec) || value.mime != "video/mp4" || width > 1920 || height > 1080 {
+		if !supported || codecid != 7 || !avc(value.codec) || value.mime != "video/mp4" ||
+			max(width, height) > 1920 || min(width, height) > 1080 {
 			continue
 		}
 		candidate := rendition{quality: app.Quality{ID: app.QualityID(strconv.FormatInt(value.id, 10)), Label: fmt.Sprintf("%s（%d×%d）", label, width, height), Width: int(width), Height: int(height)}, location: value.location, bandwidth: value.bandwidth}

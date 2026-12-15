@@ -165,6 +165,9 @@ func (s *Scope) acceptJSONResponse(ctx context.Context, route Route, body []byte
 	}
 	if route != Nav {
 		if code := classify(value.code); code != catalog.None {
+			if route == Recommendations && code == catalog.LoginRequired {
+				return value, s.expireSession(ctx)
+			}
 			return value, code
 		}
 		return value, nil
@@ -183,20 +186,10 @@ func (s *Scope) acceptJSONResponse(ctx context.Context, route Route, body []byte
 	if value.code == -101 && isLogin {
 		return value, catalog.InvalidResponse
 	}
-	s.client.mu.Lock()
-	defer s.client.mu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return value, contextCode(err)
+	if !isLogin && s.epoch > 0 {
+		return value, s.expireSession(ctx)
 	}
-	if err := s.live(); err != nil {
-		return value, err
-	}
-	if (value.code == -101 || !isLogin) && s.epoch > 0 {
-		s.expiredEpoch = s.epoch
-		s.client.replace(0, nil, s.epoch)
-		return value, catalog.SessionExpired
-	}
-	return value, nil
+	return value, s.check(ctx)
 }
 
 func (s *Scope) acceptProtobuf(ctx context.Context, body []byte) error {

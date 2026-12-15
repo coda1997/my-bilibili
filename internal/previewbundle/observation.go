@@ -130,7 +130,7 @@ func validSourceState(state app.State) bool {
 	}
 }
 
-// Walk the fixed observation type before unmarshalling: every declared field is
+// Walk the fixed observation type before unmarshalling: every JSON field is
 // required exactly once with its exact case and non-null type. encoding/json's
 // zero values, case aliases and duplicate-key overwrite cannot become evidence.
 func requiredValue(d *json.Decoder, typ reflect.Type) error {
@@ -143,7 +143,11 @@ func requiredValue(d *json.Decoder, typ reflect.Type) error {
 		fields := make(map[string]reflect.Type, typ.NumField())
 		for i := 0; i < typ.NumField(); i++ {
 			f := typ.Field(i)
-			name := strings.Split(f.Tag.Get("json"), ",")[0]
+			tag := f.Tag.Get("json")
+			if tag == "-" {
+				continue
+			}
+			name, _, _ := strings.Cut(tag, ",")
 			if name == "" {
 				name = f.Name
 			}

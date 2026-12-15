@@ -137,12 +137,21 @@ func (f *RecommendationFeed) EnsureLoaded() error {
 	return nil
 }
 
-func (f *RecommendationFeed) Refresh(lifecycleRevision uint64) error {
+func (f *RecommendationFeed) checkControl(lifecycleRevision uint64) error {
 	if err := f.active(); err != nil {
 		return err
 	}
-	if !f.onRoute || lifecycleRevision != f.revision || f.state.Blocked {
+	// Only a current attempt can coalesce another click. A canceled or timed-out
+	// call still owns the worker but will never complete the new control action.
+	if !f.onRoute || lifecycleRevision != f.revision || f.state.Blocked || f.outstanding && f.pending == nil {
 		return Invalid
+	}
+	return nil
+}
+
+func (f *RecommendationFeed) Refresh(lifecycleRevision uint64) error {
+	if err := f.checkControl(lifecycleRevision); err != nil {
+		return err
 	}
 	if f.state.Phase != RecommendationReady && f.state.Phase != RecommendationEmpty {
 		return Invalid
@@ -158,11 +167,8 @@ func (f *RecommendationFeed) Refresh(lifecycleRevision uint64) error {
 }
 
 func (f *RecommendationFeed) Retry(lifecycleRevision uint64) error {
-	if err := f.active(); err != nil {
+	if err := f.checkControl(lifecycleRevision); err != nil {
 		return err
-	}
-	if !f.onRoute || lifecycleRevision != f.revision || f.state.Blocked {
-		return Invalid
 	}
 	if f.outstanding {
 		return nil
@@ -277,7 +283,7 @@ func recommendationRetryable(code Code) bool {
 }
 
 func recommendationBlocked(code Code) bool {
-	return code == Restricted || code == VerificationRequired || code == LoginRequired || code == RateLimited || code == Unsupported
+	return code == Restricted || code == VerificationRequired || code == LoginRequired || code == SessionExpired || code == RateLimited || code == Unsupported
 }
 
 func (f *RecommendationFeed) failed(request recommendationRequest, err error) {
@@ -286,6 +292,9 @@ func (f *RecommendationFeed) failed(request recommendationRequest, err error) {
 	f.completed = true
 	f.revision++
 	f.state.Phase, f.state.Refreshing, f.state.Error = RecommendationFailed, false, FailureCode(err)
+	if f.state.Error == SessionExpired {
+		f.state.Videos = nil
+	}
 	f.state.LifecycleRevision = f.revision
 	f.state.Retryable, f.state.Blocked = recommendationRetryable(f.state.Error), recommendationBlocked(f.state.Error)
 	f.retry = nil

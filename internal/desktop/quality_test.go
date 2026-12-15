@@ -10,6 +10,7 @@ import (
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
+	"my-bilibili/internal/danmaku"
 	"my-bilibili/internal/playback"
 )
 
@@ -89,6 +90,67 @@ func TestQualityShowsRequestedAndAcceptedAndDispatchesExactChoice(t *testing.T) 
 	}
 	if h.ui.HasText("1080") || h.ui.HasText("720") || h.ui.HasText("returned-") {
 		t.Fatal("view guessed labels from dimensions or exposed opaque IDs")
+	}
+}
+
+func TestPictureAndDanmakuFitTheAcceptedPortraitQuality(t *testing.T) {
+	h := newRealHarness(t)
+	h.full = true
+	s := &h.player.state
+	s.Qualities[1].Width, s.Qualities[1].Height = 1080, 1920
+	s.SelectedQuality = s.Qualities[1].ID
+	s.ResolvingPart = s.PlaybackPart
+	h.refresh()
+	landscape := rect(t, h, "Injected surface")
+	if landscape.W != 800 || landscape.H != 450 || rect(t, h, "Danmaku overlay") != landscape {
+		t.Fatal("pending selection changed the accepted picture or overlay", landscape)
+	}
+	s.PlaybackQuality, s.ResolvingPart = s.SelectedQuality, ""
+	s.Playback.Generation++
+	if err := h.view.Danmaku.Reset(s.Playback.Generation); err != nil {
+		t.Fatal(err)
+	}
+	entries := []danmaku.Entry{{Mode: danmaku.FixedTop, Text: "竖屏弹幕", Color: 0xffffff}}
+	if err := h.view.Danmaku.SetEntries(s.Playback.Generation, entries); err != nil {
+		t.Fatal(err)
+	}
+	h.refresh()
+	portrait := rect(t, h, "Injected surface")
+	if portrait.H != 600 || portrait.W != 337.5 || portrait.X != (800-portrait.W)/2 || portrait.Y != 0 || rect(t, h, "Danmaku overlay") != portrait {
+		t.Fatal("portrait video and danmaku did not fill the available height together", portrait)
+	}
+	if overlay := h.view.Danmaku.State(); overlay.Generation != s.Playback.Generation || overlay.Active != 1 {
+		t.Fatal("portrait video lost its current comment", overlay)
+	}
+	h.full = false
+	h.refresh()
+	window := rect(t, h, "视频画面")
+	picture := rect(t, h, "Injected surface")
+	if picture.H != window.H || picture.W != window.H*9/16 || rect(t, h, "Danmaku overlay") != picture || h.view.Danmaku.State().Active != 1 {
+		t.Fatal("leaving fullscreen lost portrait framing", window, picture)
+	}
+	wantCalls(t, h)
+}
+
+func TestPictureAndDanmakuFollowLateDisplayAspect(t *testing.T) {
+	h := newRealHarness(t)
+	h.full = true
+	s := &h.player.state
+	s.Qualities[0].Width, s.Qualities[0].Height = 1440, 1080
+	h.refresh()
+	if picture := rect(t, h, "Injected surface"); picture.W != 800 || picture.H != 600 || rect(t, h, "Danmaku overlay") != picture {
+		t.Fatal("missing quality fallback before display size was known", picture)
+	}
+
+	// Non-square pixels make this 1440 × 1080 stream a 16:9 picture.
+	s.Playback.DisplayWidth, s.Playback.DisplayHeight = 1920, 1080
+	h.refresh()
+	picture := rect(t, h, "Injected surface")
+	if picture != (gui.Rect{Y: 75, W: 800, H: 450}) || rect(t, h, "Danmaku overlay") != picture {
+		t.Fatal("picture and overlay did not fit the display aspect together", picture)
+	}
+	if overlay := h.view.Danmaku.State(); overlay.Width != 800 || overlay.Height != 450 || overlay.Active != 1 {
+		t.Fatal("active comment did not follow the resized picture", overlay)
 	}
 }
 

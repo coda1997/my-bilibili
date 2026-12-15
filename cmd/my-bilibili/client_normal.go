@@ -71,11 +71,11 @@ func composeNormalClient(verifier *liveverify.Run) (clientBackend, error) {
 	config := clientConfig{gateway: gateway, store: accountStore, closeGateway: gateway.Close, service: service,
 		coverTransport: cover, historyStore: historyStore, opener: opener, policy: playback.HTTPSPolicy{}, metrics: metrics}
 	if verifier == nil {
-		config.newFeed = guestRecommendationSource
+		config.newFeed = recommendationSource
 	}
 	return clientBackend{config: config, verify: verifier}, nil
 }
 
-func guestRecommendationSource(_ *transport.Scope, details *catalogapi.Client) catalog.RecommendationSource {
+func recommendationSource(_ *transport.Scope, details *catalogapi.Client) catalog.RecommendationSource {
 	return details
 }

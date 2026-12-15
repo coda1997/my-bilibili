@@ -158,6 +158,9 @@ type Snapshot struct {
 	Rate       float64       `json:"rate"`
 	Volume     float64       `json:"volume"`
 	Error      ErrorCode     `json:"error"`
+
+	// Aspect-corrected picture size for this engine, zero until known.
+	DisplayWidth, DisplayHeight int `json:"-"`
 }
 
 type Engine interface {

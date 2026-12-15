@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	gui "github.com/egoist/mygo/ui"
@@ -51,6 +52,37 @@ func receiveFeedCall(t *testing.T, s *heldClientFeed) feedCall {
 	case <-time.After(time.Second):
 		t.Fatal("feed admission missing")
 		return feedCall{}
+	}
+}
+
+func TestClientFeedMountWaitsForTickAfterRestore(t *testing.T) {
+	h := newCoreHarness(t, false)
+	source := configureHeldFeed(h)
+	defer close(source.replies)
+	// Let restore finish between the initial view sync and the first paint.
+	h.accountStore.mu.Lock()
+	err := h.core.Start(context.Background())
+	a := shellForCore(h)
+	h.accountStore.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for h.core.account.Snapshot().Busy && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if !h.core.feedEligible() || !a.shell.RecommendationsVisible() {
+		t.Fatal("guest restore did not settle on recommendations")
+	}
+	ui := gui.NewTester(a.render, 800, 600)
+	defer ui.Close()
+	ui.Frame()
+	if h.core.group.feed.State().Phase != catalog.RecommendationInitial {
+		t.Fatal("mounting the view started a feed request")
+	}
+	h.core.Tick()
+	if receiveFeedCall(t, source).index != 1 {
+		t.Fatal("the first tick did not load the first batch")
 	}
 }
 
@@ -183,38 +215,92 @@ func TestClientFeedHiddenCancellationScopeSwapAndCloseJoin(t *testing.T) {
 	}
 }
 
-func TestClientFeedEligibilityRequiresConfirmedGuestAndSignedInNotice(t *testing.T) {
-	for _, s := range []account.State{
-		{Phase: account.SignedIn}, {Phase: account.VerifyFailed}, {Phase: account.Expired},
-		{Phase: account.Failed, Error: account.Storage}, {Phase: account.SignedOut, Stored: true},
-		{Phase: account.SignedOut, Unsaved: true}, {Phase: account.SignedOut, Busy: true},
+func TestClientFeedRequiresConfirmedAccountAndMatchingScope(t *testing.T) {
+	guest := transport.SessionState{Revision: 1}
+	signed := transport.SessionState{Revision: 2, Authenticated: true, AccountEpoch: 7}
+	for _, test := range []struct {
+		state account.State
+		scope transport.SessionState
+		want  bool
+	}{
+		{account.State{Phase: account.SignedOut}, guest, true},
+		{account.State{Phase: account.SignedIn, Stored: true, SessionEpoch: 7}, signed, true},
+		{account.State{Phase: account.SignedOut}, signed, false},
+		{account.State{Phase: account.SignedOut, Stored: true}, guest, false},
+		{account.State{Phase: account.SignedOut, Unsaved: true}, guest, false},
+		{account.State{Phase: account.SignedOut, Busy: true}, guest, false},
+		{account.State{Phase: account.SignedIn}, guest, false},
+		{account.State{Phase: account.SignedIn, Stored: true, SessionEpoch: 6}, signed, false},
+		{account.State{Phase: account.SignedIn, Stored: true, SessionEpoch: 7, Unsaved: true}, signed, false},
+		{account.State{Phase: account.SignedIn, Stored: true, SessionEpoch: 7, Busy: true}, signed, false},
+		{account.State{Phase: account.SignedIn, Stored: true, SessionEpoch: 7, CloseRequested: true}, signed, false},
+		{account.State{Phase: account.Restoring}, guest, false},
+		{account.State{Phase: account.VerifyFailed}, guest, false},
+		{account.State{Phase: account.Failed, Error: account.Storage}, guest, false},
+		{account.State{Phase: account.Expired}, guest, false},
 	} {
-		h := newCoreHarness(t, false)
+		if got := feedAccountMatches(test.state, test.scope); got != test.want {
+			t.Errorf("account %+v with scope %+v: eligible = %t", test.state, test.scope, got)
+		}
+	}
+}
+
+func TestClientFeedExpiresBeforeAcceptingQueuedBatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newCoreHarness(t, true)
 		source := configureHeldFeed(h)
+		defer close(source.replies)
 		startCore(t, h)
-		if !h.core.feedEligible() {
-			t.Fatal("confirmed guest rejected")
+		old := h.core.group
+		// Queue a successful result while the credential is still valid.
+		time.Sleep(time.Hour - time.Second)
+		h.core.recommendationRoute(true)
+		receiveFeedCall(t, source)
+		source.replies <- feedReply{cards: feedCards("BV0000000001")}
+		synctest.Wait()
+		time.Sleep(time.Second)
+		h.core.Tick()
+		if state := old.feed.State(); state.Phase != catalog.RecommendationClosed || len(state.Videos) != 0 || h.core.feedEligible() {
+			t.Fatal("expired batch survived the first UI tick after its result was queued")
 		}
-		if guestFeedAccount(s) {
-			t.Fatalf("ineligible state admitted: %+v", s)
-		}
-		if len(source.calls) != 0 {
-			t.Fatal("eligibility check performed IO")
-		}
-	}
+	})
+}
+
+func TestClientFeedSignedInStopsOnLogoutBeforeNextTick(t *testing.T) {
 	h := newCoreHarness(t, true)
-	configureHeldFeed(h)
+	source := configureHeldFeed(h)
+	defer close(source.replies)
 	startCore(t, h)
-	a := &clientApplication{core: h.core}
-	a.wireShell()
-	a.syncViews()
-	ui := gui.NewTester(a.testView, 800, 600)
-	ui.Frame()
-	if !a.shell.RecommendationsVisible() || !ui.HasText("已登录账号的首页推荐尚未开放") || len(a.shell.VisibleCoverIDs()) != 0 || h.core.group.feed.Metrics().Calls != 0 || h.core.config.metrics.cover.snapshot().calls != 0 {
-		t.Fatal("signed-in notice or request isolation")
+	a := shellForCore(h)
+	if !a.shell.RecommendationsVisible() || !h.core.feedEligible() {
+		t.Fatal("restored account could not open recommendations")
 	}
-	if _, shown := ui.Find("换一换"); shown {
-		t.Fatal("signed-in refresh control")
+	old := h.core.group
+	if receiveFeedCall(t, source).index != 1 {
+		t.Fatal("first signed-in batch did not start at one")
+	}
+	source.replies <- feedReply{cards: feedCards("BV0000000001")}
+	waitCore(t, h.core, func() bool { return old.feed.State().Phase == catalog.RecommendationReady })
+	a.syncViews()
+	ui := gui.NewTester(a.render, 800, 600)
+	defer ui.Close()
+	ui.Frame()
+	if !ui.HasText("合成推荐") || !ui.HasText("换一换") || len(a.shell.VisibleCoverIDs()) != 1 {
+		t.Fatal("signed-in batch did not show cards, covers and refresh")
+	}
+	a.shell.ShowAccount()
+	ui.Frame()
+	// Keep deletion in flight as the user immediately returns to the grid.
+	h.accountStore.mu.Lock()
+	defer h.accountStore.mu.Unlock()
+	if err := (clientAccountController{h.core}).Logout(); err != nil {
+		t.Fatal(err)
+	}
+	a.shell.DismissAccount()
+	ui.Frame()
+	if h.core.feedEligible() || !ui.HasText(h.core.feedNotice()) || ui.HasText("合成推荐") || ui.HasText("换一换") ||
+		len(a.shell.VisibleCoverIDs()) != 0 || len(h.core.coverDemand) != 0 || old.feed.Metrics().Calls != 1 {
+		t.Fatal("logout exposed the old account's feed or loaded a guest batch while deleting")
 	}
 }
 

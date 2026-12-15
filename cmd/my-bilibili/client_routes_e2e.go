@@ -29,7 +29,7 @@ type syntheticClientRoutes struct {
 }
 
 func (s *syntheticClientRoutes) limit() int {
-	if s.scene == "recommendations" {
+	if isRecommendationScene(s.scene) {
 		return 2 * recommendationBatchCards
 	}
 	if s.scene == "browse" {
@@ -65,6 +65,17 @@ func syntheticEnvelope(data any) (*http.Response, error) {
 	return syntheticJSON(map[string]any{"code": 0, "data": data})
 }
 
+// The guest feed's anonymous identity is scoped to the feed request itself.
+func (s *syntheticClientRoutes) matchesRecommendationAccount(req *http.Request) bool {
+	switch s.scene {
+	case "recommendations":
+		return req.Header.Get("Cookie") == ""
+	case signedInRecommendations:
+		return req.Header.Get("Cookie") == syntheticClientCookie
+	}
+	return true
+}
+
 func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req == nil || req.URL == nil || req.Method != http.MethodGet || req.URL.Scheme != "https" {
 		return nil, catalog.Invalid
@@ -83,7 +94,7 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		}
 		return nil, catalog.Invalid
 	}
-	if s.scene == "recommendations" && req.URL.Host == "i0.hdslb.com" {
+	if isRecommendationScene(s.scene) && req.URL.Host == "i0.hdslb.com" {
 		if req.Header.Get("Cookie") != "" || req.Header.Get("Authorization") != "" || req.URL.RawQuery != "" {
 			return nil, catalog.Invalid
 		}
@@ -95,7 +106,7 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		return nil, catalog.Invalid
 	}
 	if req.URL.Host == "www.bilibili.com" && req.URL.Path == "/" {
-		if req.Header.Get("Cookie") != "" {
+		if s.scene == signedInRecommendations || req.Header.Get("Cookie") != "" {
 			return nil, catalog.Invalid
 		}
 		r := syntheticResponse([]byte("original synthetic homepage"))
@@ -113,7 +124,11 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		}
 		return syntheticEnvelope(map[string]any{"b_3": "SYNTHETIC_GUEST_RECOMMENDATIONS", "b_4": "SYNTHETIC_UNUSED"})
 	case "/x/web-interface/wbi/index/top/feed/rcmd":
-		if s.scene != "recommendations" || req.Header.Get("Cookie") != "buvid3=SYNTHETIC_GUEST_RECOMMENDATIONS" || q.Get("ps") != "12" || q.Get("fresh_idx") != q.Get("fresh_idx_1h") {
+		wantCookie := "buvid3=SYNTHETIC_GUEST_RECOMMENDATIONS"
+		if s.scene == signedInRecommendations {
+			wantCookie = syntheticClientCookie
+		}
+		if !isRecommendationScene(s.scene) || req.Header.Get("Cookie") != wantCookie || q.Get("ps") != "12" || q.Get("fresh_idx") != q.Get("fresh_idx_1h") {
 			return nil, catalog.Invalid
 		}
 		index, err := strconv.ParseUint(q.Get("fresh_idx"), 10, 64)
@@ -130,6 +145,9 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		}
 		return syntheticEnvelope(map[string]any{"item": rows})
 	case "/x/web-interface/nav":
+		if !s.matchesRecommendationAccount(req) {
+			return nil, catalog.Invalid
+		}
 		if s.scene == "recommendations" {
 			return syntheticJSON(map[string]any{"code": -101, "data": map[string]any{"isLogin": false, "wbi_img": map[string]any{"img_url": "https://keys.example.test/0123456789abcdef0123456789abcdef.png", "sub_url": "https://keys.example.test/fedcba9876543210fedcba9876543210.png"}}})
 		}
@@ -167,6 +185,9 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		}
 		return syntheticEnvelope(map[string]any{"page": first, "numPages": 2, "numResults": 3, "result": rows})
 	case "/x/web-interface/view":
+		if !s.matchesRecommendationAccount(req) {
+			return nil, catalog.Invalid
+		}
 		n := 0
 		for i := 1; i <= s.limit(); i++ {
 			if q.Get("bvid") == syntheticBV(i) || q.Get("aid") == strconv.Itoa(i) {
@@ -188,6 +209,9 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 			"rights": map[string]any{"movie": 0, "pay": 0, "ugc_pay": 0, "is_stein_gate": 0, "ugc_pay_preview": 0, "arc_pay": 0}, "is_chargeable_season": false, "is_upower_exclusive": false, "is_upower_preview": false,
 			"pages": pages})
 	case "/x/player/wbi/playurl":
+		if !s.matchesRecommendationAccount(req) {
+			return nil, catalog.Invalid
+		}
 		cid, _ := strconv.Atoi(q.Get("cid"))
 		if _, ok := syntheticPart(q.Get("cid"), s.limit()); !ok || q.Get("bvid") != syntheticBV(cid/100) ||
 			q.Get("qn") != "64" && q.Get("qn") != "80" || q.Get("fnval") != "16" || q.Get("fnver") != "0" {
