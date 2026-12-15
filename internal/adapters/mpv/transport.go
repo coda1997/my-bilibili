@@ -87,6 +87,10 @@ func (a *nativeAPI) transport(core uintptr, in playback.Input) bool {
 // Tracks is sanitized selected-track evidence, not proof of audible/synced output.
 type Tracks struct{ Video, Audio, ExternalAudio bool }
 
+func (t Tracks) validAudio(in playback.Input) bool {
+	return in.AudioURL == "" || t.Audio && t.ExternalAudio
+}
+
 func Inspect(plain playback.Engine) Tracks {
 	if e, ok := plain.(*engine); ok {
 		e.mu.RLock()

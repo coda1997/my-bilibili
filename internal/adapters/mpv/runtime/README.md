@@ -1,7 +1,11 @@
-# Pinned macOS runtime corrections
+# Pinned macOS libmpv runtime
 
-This is a manual, local-only recipe for the approved RPL-001 build amendment
-and the owner-requested RPL-002 CoreAudio cleanup repair of 2026-11-11.
+The desktop client uses the [GPU developer build](#gpu-developer-build).
+Its OpenGL renderer uses the local dependencies and two patches from the
+earlier [CoreAudio build](#fresh-source-and-strict-build).
+
+The patches implement the approved RPL-001 build amendment and the
+owner-requested RPL-002 CoreAudio cleanup repair of 2026-11-11.
 The first patch supplies the existing CoreFoundation helpers when CoreAudio is
 enabled and Cocoa is disabled. The second replaces the delayed dispatch block
 with an owned timer thread that teardown cancels and joins before library
@@ -29,7 +33,67 @@ backends disabled, FFmpeg 9.0.1 and libass 0.17.5. Record the actual transitive
 artifact hashes and Homebrew receipts/SBOMs; version labels alone do not
 identify them. No GPU backend is enabled by providing compile-only headers.
 
+## GPU developer build
+
+On the arm64 development Mac, verify the cached archives and patches against
+the table above. Run from the repository root with Python 3.14, the macOS
+27.3 SDK and Swift 6.4.4. Use a fresh output directory. With Vulkan disabled,
+mpv 0.42.0's Cocoa code needs two Swift sources normally added by the Vulkan
+build. `swift-flags` includes them directly.
+
+```sh
+(
+  set -e
+  runtime_root="$PWD/.agent/runtime/mpv-0.42.0"
+  cache="$runtime_root/m2-rebuild-r1"
+  gpu="$runtime_root/gpu-r1"
+  src="$gpu/mpv-0.42.0"
+  patches="$PWD/internal/adapters/mpv/runtime"
+  mkdir -m 700 "$gpu"
+  mkdir -m 700 "$gpu/cache" "$gpu/tmp"
+  export CLANG_MODULE_CACHE_PATH="$gpu/cache" TMPDIR="$gpu/tmp"
+  export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$cache/build-tools"
+  export NINJA="$cache/build-tools/ninja-1.13.0.data/scripts/ninja"
+  export PKG_CONFIG_PATH="$cache/prefix/lib/pkgconfig:/opt/homebrew/lib/pkgconfig"
+  python3 -m tarfile -e "$cache/source.tar.gz" "$gpu" --filter data
+  patch --batch --fuzz=0 -p1 -d "$src" < "$patches/mpv-0.42.0-coreaudio-helpers.patch"
+  patch --batch --fuzz=0 -p1 -d "$src" < "$patches/mpv-0.42.0-coreaudio-cleanup.patch"
+  python3 -m mesonbuild.mesonmain setup "$gpu/build" "$src" \
+    --prefix="$gpu/prefix" --buildtype=release --auto-features=disabled --wrap-mode=nodownload \
+    -Dlibmpv=true -Dcplayer=false -Dbuild-date=false -Dgl=enabled -Dgl-cocoa=enabled \
+    -Dvideotoolbox-gl=enabled -Dlua=disabled -Dcoreaudio=enabled -Dcocoa=enabled \
+    -Dswift-build=enabled -Dswift-flags='../mpv-0.42.0/video/out/mac_common.swift ../mpv-0.42.0/video/out/mac/metal_layer.swift' \
+    -Dvulkan=disabled -Db_lundef=true \
+    -Dc_args="-I$cache/Vulkan-Headers-vulkan-sdk-1.4.363.0/include"
+  python3 -m mesonbuild.mesonmain compile -C "$gpu/build" -j 4
+  python3 -m mesonbuild.mesonmain install -C "$gpu/build" --no-rebuild
+)
+```
+
+Compare the source inventories with `source-before.json` and `source-after.json`
+in `m2-rebuild-r1`. For the [loader and provenance gate](#loader-and-provenance-gate),
+the cached `.agent/m2-preparation/runtime-loader` accepts the absolute path to
+`gpu-r1/prefix/lib/libmpv.2.dylib`. Run it with a 15-second timeout and require
+a zero exit. Check the `otool -L` dependency tree and newly loaded dyld images
+against all 29 cached non-system dependency paths and hashes.
+Write `gpu-r1/runtime-manifest.json` from the cached manifest, changing only
+`Library.Path` and `Library.SHA256`. Use two-space indentation and a trailing
+newline. Pin both the manifest and library hashes in
+[previewbundle](../../../previewbundle/bundle.go).
+
+Run the offline GPU and HD tests with the pinned build and local FFmpeg.
+They check picture detail, GPU output and software recovery after setup,
+first-frame and mid-playback failures.
+
+```sh
+MY_BILIBILI_MPV_LIBRARY="$PWD/.agent/runtime/mpv-0.42.0/gpu-r1/prefix/lib/libmpv.2.dylib" \
+  go test -count=1 -race -tags 'nativehd nativegpu' ./internal/adapters/mpv \
+  -run '^TestNative(HDDetail|GPUPlayback)$' -timeout=45s -v
+```
+
 ## Fresh source and strict build
+
+The following recipe reproduces the earlier CoreAudio cleanup build.
 
 Verify the archive and patch hashes above. Safely extract the archive into a
 fresh ignored directory; reject absolute/traversal paths and links. Record a

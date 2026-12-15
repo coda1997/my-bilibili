@@ -287,6 +287,21 @@ func TestPartialInitializationAndRenderFailuresDisposeOwnership(t *testing.T) {
 	}
 }
 
+func TestOpenRequestsAutomaticHardwareDecoding(t *testing.T) {
+	f := fake()
+	var hwdec string
+	f.a.option = func(_ uintptr, name, value string) int32 {
+		if name == "hwdec" {
+			hwdec = value
+		}
+		return 0
+	}
+	openFake(t, f)
+	if hwdec != "auto" {
+		t.Fatalf("hwdec = %q, want auto", hwdec)
+	}
+}
+
 func TestCompiledOutScriptOptionsAreDisabled(t *testing.T) {
 	f := fake()
 	f.a.option = func(_ uintptr, name, _ string) int32 {

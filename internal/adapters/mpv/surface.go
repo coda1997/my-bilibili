@@ -1,88 +1,13 @@
 package mpv
 
 import (
-	"image"
-	"runtime"
 	"sync/atomic"
 	"time"
-	"unsafe"
 
 	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/playback"
 )
-
-func (e *engine) renderLoop(a *nativeAPI, core uintptr, stop <-chan struct{}, done chan<- struct{}, created chan<- bool) {
-	workers.Add(1)
-	defer func() { workers.Add(-1); close(done) }()
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	var render uintptr
-	sw := []byte{'s', 'w', 0}
-	params := []renderParam{{Kind: 1, Data: unsafe.Pointer(&sw[0])}, {}}
-	result := a.renderCreate(&render, core, unsafe.Pointer(&params[0]))
-	runtime.KeepAlive(sw)
-	runtime.KeepAlive(params)
-	if result < 0 || render == 0 {
-		created <- false
-		return
-	}
-	renderers.Add(1)
-	defer func() { a.renderFree(render); renderers.Add(-1) }()
-	created <- true
-	// No callbacks are registered: bounded polling avoids permanent purego
-	// callback slots and retained per-session callback state entirely.
-	interval := time.Second / 30
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	var rendered image.Point
-	discard := false
-	for {
-		select {
-		case <-stop:
-			return
-		case <-ticker.C:
-		}
-		snapshot := e.Snapshot()
-		size := image.Pt(snapshot.DisplayWidth, snapshot.DisplayHeight)
-		if size == (image.Point{}) {
-			size = image.Pt(width, height)
-		}
-		next := time.Second / 30
-		if snapshot.State == playback.Playing {
-			next = time.Second / 60
-		}
-		if next != interval {
-			ticker.Reset(next)
-			interval = next
-		}
-		// Metadata can arrive after the only frame of a paused video. During
-		// playback, wait for the first picture after a video reconfiguration.
-		paused := snapshot.State == playback.Ready || snapshot.State == playback.Paused
-		resize := paused && !discard && rendered != (image.Point{}) && rendered != size
-		if a.renderUpdate(render)&1 == 0 && !resize {
-			continue
-		}
-		if discard {
-			// A failed target must not strand the VO during control-side teardown.
-			// The public skip parameter consumes the frame without using pixels.
-			skip, block := int32(1), int32(0)
-			params := []renderParam{{Kind: 13, Data: unsafe.Pointer(&skip)}, {Kind: 12, Data: unsafe.Pointer(&block)}, {}}
-			if a.render(render, unsafe.Pointer(&params[0])) < 0 {
-				e.fail(playback.Media)
-			}
-			runtime.KeepAlive(params)
-			continue
-		}
-		if !e.renderFrame(a, render, size) {
-			e.fail(playback.Media)
-			discard = true
-			continue
-		}
-		rendered = size
-		e.wakeSurface()
-	}
-}
 
 // The render worker only posts to the UI thread. Coalesce notifications until
 // the mounted surface can acquire the newest frame.
@@ -107,6 +32,7 @@ func (e *engine) consumePending() (retry bool) {
 		e.front = 1 - e.front
 		if e.bitmap == nil {
 			e.bitmap = gui.NewBitmap(e.frames[e.front])
+			e.clearTexture()
 		} else {
 			e.bitmap.Update(e.frames[e.front])
 		}
@@ -157,20 +83,22 @@ func drawSurface(c *gui.Context, plain playback.Engine, displayWidth, displayHei
 		if closed {
 			return
 		}
+		surface.scheduled.Store(false)
+		// Consume on the notification too. At 60 Hz the later paint may
+		// otherwise always coincide with the next software render's lock.
+		retry := e.consumePending()
 		if prepared {
 			box.Repaint()
 			return
 		}
-		surface.scheduled.Store(false)
-		retry := e.consumePending()
-		if e.bitmap == nil {
+		if e.picture() == nil {
 			if retry && surface.scheduled.CompareAndSwap(false, true) {
 				cancelRetry = c.After(time.Second/60, refresh)
 			}
 			return
 		}
 		prepared = true
-		box.Key(key).Role(gui.RoleImage).Label(label).Draw(e.paintCallback(e.bitmap, surface))
+		box.Key(key).Role(gui.RoleImage).Label(label).Draw(e.paintCallback(surface))
 	}
 	surface.post = func() { c.Post(refresh) }
 	e.surface.Store(surface)

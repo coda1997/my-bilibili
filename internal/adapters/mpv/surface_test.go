@@ -60,6 +60,27 @@ func publishTestFrame(e *engine, red byte) {
 	e.wakeSurface()
 }
 
+func TestSoftwareFrameArrivesBeforeNextRenderLocksOutPaint(t *testing.T) {
+	e := &engine{frames: [2]*image.RGBA{frame(), frame()}, pending: true}
+	var ui *gui.Context
+	view := gui.NewTester(func() {
+		ui = gui.Current()
+		Draw(ui, e)
+	}, width, height)
+	defer view.Close()
+	// The worker finishes one picture, then starts the next between the
+	// posted notification and the window's paint. Both may run at 60 Hz.
+	for _, red := range []byte{10, 20, 30} {
+		publishTestFrame(e, red)
+		ui.Post(e.framesMu.Lock)
+		view.Frame()
+		e.framesMu.Unlock()
+		if got := view.Image().RGBAAt(10, 10).R; got != red {
+			t.Fatalf("displayed %d, newest complete frame is %d", got, red)
+		}
+	}
+}
+
 func TestRetainedSurfacePresentsLateFirstFrameAndResumesWithoutRemount(t *testing.T) {
 	player := &engine{frames: [2]*image.RGBA{frame(), frame()}, s: playback.Snapshot{State: playback.Paused}}
 	visible := gui.NewSignal(true)

@@ -7,6 +7,27 @@ import (
 	"unsafe"
 )
 
+func (e *engine) openSoftware(a *nativeAPI, core uintptr) *renderContext {
+	var handle uintptr
+	sw := []byte{'s', 'w', 0}
+	params := []renderParam{{Kind: 1, Data: unsafe.Pointer(&sw[0])}, {}}
+	result := a.renderCreate(&handle, core, unsafe.Pointer(&params[0]))
+	runtime.KeepAlive(params)
+	if result < 0 || handle == 0 {
+		return nil
+	}
+	return &renderContext{
+		handle: handle,
+		draw: func(size image.Point) frameResult {
+			if !e.renderFrame(a, handle, size) {
+				return frameFailed
+			}
+			return frameReady
+		},
+		free: func() { a.renderFree(handle) },
+	}
+}
+
 // Read aspect-corrected dimensions on the control thread. The render thread
 // must not call mpv_get_property. Keep the last size while the VO is unavailable.
 func (a *nativeAPI) displaySize(core uintptr) image.Point {
