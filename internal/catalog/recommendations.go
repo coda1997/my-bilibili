@@ -285,7 +285,7 @@ func (f *RecommendationFeed) failed(request recommendationRequest, err error) {
 	f.pending = nil
 	f.completed = true
 	f.revision++
-	f.state.Phase, f.state.Refreshing, f.state.Error = RecommendationFailed, false, sourceError(err)
+	f.state.Phase, f.state.Refreshing, f.state.Error = RecommendationFailed, false, FailureCode(err)
 	f.state.LifecycleRevision = f.revision
 	f.state.Retryable, f.state.Blocked = recommendationRetryable(f.state.Error), recommendationBlocked(f.state.Error)
 	f.retry = nil

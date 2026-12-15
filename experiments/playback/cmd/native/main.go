@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"flag"
 	"log"
@@ -27,12 +26,10 @@ func main() {
 		log.Fatal(err)
 	}
 	mygo.App.WhenReady(func() {
-		w := mygo.NewWindow(mygo.WindowOptions{Title: "M1 Playback Lab / libmpv", Width: 760, Height: 840, Content: gui.View(func(c *gui.Context) {
-			v.Render(c)
-			b, _ := json.Marshal(mpv.Owned())
-			gui.Text(c, "resources "+string(b))
-			b, _ = json.Marshal(mpv.Inspect(v.Controller.Engine()))
-			gui.Text(c, "tracks "+string(b))
+		w := mygo.NewWindow(mygo.WindowOptions{Title: "M1 Playback Lab / libmpv", Width: 760, Height: 840, Content: gui.View(func() {
+			v.Render()
+			v.Diagnostic("resources", func() any { return mpv.Owned() })
+			v.Diagnostic("tracks", func() any { return mpv.Inspect(v.Controller.Engine()) })
 		})})
 		v.Quit = w.Close
 		w.OnClose(func(*mygo.CloseEvent) { v.Close() })

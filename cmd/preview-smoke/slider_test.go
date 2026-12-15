@@ -5,30 +5,34 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	gui "github.com/egoist/mygo/ui"
 	"math"
 	"net"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/style"
+	gui "github.com/egoist/mygo/ui"
 )
 
 func TestDriverCoordinatesOperatePinnedNativeSliders(t *testing.T) {
 	for _, tc := range []struct{ width, maximum, target, step float64 }{{80, 1, .35, .05}, {768, 30, 5, .1}, {768, 30, 29, .1}} {
-		value := 0.0
-		ui := gui.NewTester(func(c *gui.Context) {
-			gui.Slider(c.Key("slider"), &value, 0, tc.maximum).Step(tc.step).Width(float32(tc.width)).Height(28).Label("Control")
+		value := gui.NewSignal(0.)
+		ui := gui.NewTester(func() {
+			gui.StepSlider(value, 0, tc.maximum, tc.step).Key("slider").Style(style.Width(float32(tc.width)), style.Height(28)).Label("Control")
 		}, 1120, 760)
+		defer ui.Close()
 		bounds, ok := ui.Find("Control")
 		if !ok {
 			t.Fatal("slider missing")
 		}
 		x, y := sliderCoordinates(rectangle{X: float64(bounds.X), Y: float64(bounds.Y), Width: float64(bounds.W), Height: float64(bounds.H)}, tc.target/tc.maximum)
-		ui.Press(float32(x), float32(y))
+		point := gui.Point{X: float32(x), Y: float32(y)}
+		ui.Press(point, 0)
 		ui.Frame()
-		ui.Release(float32(x), float32(y))
-		if math.Abs(value-tc.target) > .001 {
-			t.Fatalf("width=%g requested=%g observed=%g", tc.width, tc.target, value)
+		ui.Release(point)
+		if math.Abs(value.Peek()-tc.target) > .001 {
+			t.Fatalf("width=%g requested=%g observed=%g", tc.width, tc.target, value.Peek())
 		}
 	}
 }

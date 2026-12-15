@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/account"
 	"my-bilibili/internal/catalog"
@@ -37,7 +38,7 @@ func (s *shellSearch) Retry() error    { s.calls = append(s.calls, "retry"); ret
 type shellCovers struct{}
 
 func (shellCovers) Render(c *gui.Context, _ string, w, h float32) {
-	gui.Box(c).Size(w, h).Label("Synthetic cover")
+	gui.Box().Style(style.Width(w), style.Height(h)).Label("Synthetic cover")
 }
 
 type shellHistory struct {
@@ -126,7 +127,13 @@ func newClientHarness(t *testing.T, width, height int) *clientHarness {
 		t.Fatal(err)
 	}
 	h.client.Account = accountview.NewPane(h.account, h.client.DismissAccount)
-	h.ui = gui.NewTester(func(c *gui.Context) { h.client.Render(c, h.status) }, width, height)
+	h.ui = gui.NewTester(func() {
+		h.client.Render(func() ClientStatus { return h.status })
+		gui.OnFrame(func(gui.Frame) bool {
+			h.client.Refresh()
+			return true
+		})
+	}, float32(width), float32(height))
 	return h
 }
 
@@ -167,7 +174,7 @@ func TestClientCompactWideAccountAndFullscreenLayout(t *testing.T) {
 	if r := rect(t, h.harness, copy); r.X != 192 || r.W != 584 {
 		t.Fatalf("account was squeezed or double padded: %+v", r)
 	}
-	h.ui.SetSize(1320, 800)
+	h.ui.Resize(1320, 800)
 	if r := rect(t, h.harness, copy); r.X != 192 || r.W != 1104 {
 		t.Fatalf("wide account was squeezed: %+v", r)
 	}
@@ -248,6 +255,23 @@ func TestClientTabsRetireCoverDemandAndHistoryConfirmation(t *testing.T) {
 	}
 }
 
+func TestClientRapidReturnRemountsHiddenCatalog(t *testing.T) {
+	shell := newClientHarness(t, 800, 600)
+	shell.ui.Key(gui.Super, gui.KeyF)
+	shell.ui.Type("保留输入")
+	shell.client.ShowHistory()
+	shell.client.ShowCatalog()
+	shell.ui.Frame()
+	if !slices.Equal(shell.client.VisibleCoverIDs(), []string{"synthetic-cover"}) {
+		t.Fatal("return within one frame left the catalog hidden")
+	}
+	shell.status.AccountPhase = account.SignedIn
+	shell.ui.Frame()
+	if !shell.ui.Focused(toolbarLabel) || shell.client.query.Peek() != "保留输入" || !shell.ui.HasText("账号 · 已登录") {
+		t.Fatal("unrelated updates replaced the focused search field or left stale account state")
+	}
+}
+
 func TestClientPlayerVisibilityTracksMountAndCurrentReference(t *testing.T) {
 	h := newClientHarness(t, 800, 600)
 	if h.client.PlayerVisible() {
@@ -307,7 +331,7 @@ func TestClientReplacementAndTabsRetireCapturedAndDeferredInput(t *testing.T) {
 	id := h.openPlayer(h.view)
 	r := rect(t, h.harness, "播放进度")
 	x, y := r.X+r.W/2, r.Y+r.H/2
-	h.ui.Press(x, y)
+	h.ui.Press(gui.Point{X: x, Y: y}, 0)
 	if len(h.player.calls) != 1 || !h.view.seek.pressed {
 		t.Fatal("test did not capture old player slider")
 	}
@@ -315,8 +339,8 @@ func TestClientReplacementAndTabsRetireCapturedAndDeferredInput(t *testing.T) {
 	replacement.player.state.Playback.Position = 3 * time.Second
 	h.client.Mount(id, replacement.view)
 	h.ui.Frame()
-	h.ui.Move(x+40, y)
-	h.ui.Release(x+40, y)
+	h.ui.MoveTo(gui.Point{X: x + 40, Y: y})
+	h.ui.Release(gui.Point{X: x + 40, Y: y})
 	h.ui.Frame()
 	if len(replacement.player.calls) != 0 {
 		t.Fatal("new video inherited old native-generation-one capture")
@@ -359,23 +383,26 @@ func TestClientFeatureInputsOwnKeysBeforePlayerShortcuts(t *testing.T) {
 		h.client.AcceptOpen(NavigationID{1, 1})
 		return nil
 	}
-	h.client.query = "https://www.bilibili.com/video/BV0123456789?p=2"
+	h.client.query.Set("https://www.bilibili.com/video/BV0123456789?p=2")
 	h.ui.Frame()
 	click(t, h.harness, "打开链接或编号")
 	if !slices.Equal(h.opened, []catalog.Entry{{Kind: catalog.BVEntry, ID: "BV0123456789", Page: 2}}) || len(h.search.calls) != 1 {
 		t.Fatal("Open did not use only the parsed entry")
 	}
 	h.client.Mount(NavigationID{1, 1}, h.view)
-	h.client.query = "www.bilibili.com/video/BV0123456789"
+	h.client.query.Set("www.bilibili.com/video/BV0123456789")
 	h.ui.Frame()
 	click(t, h.harness, "打开链接或编号")
 	if len(h.opened) != 1 || len(h.search.calls) != 1 || !h.client.PlayerVisible() || !h.ui.HasText(contentMessage(catalog.Invalid)) {
 		t.Fatal("invalid Open dispatched I/O or retired the player")
 	}
 	h.ui.Key(gui.Super, gui.KeyF)
-	h.ui.TypeKey(0, gui.KeyF, "f")
-	h.ui.TypeKey(0, gui.KeyM, "m")
-	h.ui.TypeKey(0, gui.KeySpace, " ")
+	h.ui.Key(0, gui.KeyF)
+	h.ui.Type("f")
+	h.ui.Key(0, gui.KeyM)
+	h.ui.Type("m")
+	h.ui.Key(0, gui.KeySpace)
+	h.ui.Type(" ")
 	for _, key := range []gui.Key{gui.KeyLeft, gui.KeyRight, gui.KeyUp, gui.KeyDown} {
 		h.ui.Key(0, key)
 	}
@@ -387,10 +414,10 @@ func TestClientFeatureInputsOwnKeysBeforePlayerShortcuts(t *testing.T) {
 		t.Fatal("direct open did not restore the field")
 	}
 	wantCalls(t, h.harness)
-	h.ui.SetSize(800, 600)
+	h.ui.Resize(800, 600)
 	h.openPlayer(h.view)
 	click(t, h.harness, "历史")
-	h.ui.ClickAt(0, 0)
+	h.ui.ClickAt(gui.Point{})
 	for _, key := range []gui.Key{gui.KeySpace, gui.KeyM, gui.KeyF, gui.KeyLeft, gui.KeyRight} {
 		h.ui.Key(0, key)
 	}
@@ -399,7 +426,7 @@ func TestClientFeatureInputsOwnKeysBeforePlayerShortcuts(t *testing.T) {
 	}
 	wantCalls(t, h.harness)
 	click(t, h.harness, "返回播放器")
-	h.ui.ClickAt(0, 0)
+	h.ui.ClickAt(gui.Point{})
 	h.ui.Key(0, gui.KeySpace)
 	h.ui.Key(0, gui.KeyM)
 	h.ui.Key(0, gui.KeyRight)
@@ -415,7 +442,7 @@ func TestClientToleratesSynchronousPaneAndPlayerRetirement(t *testing.T) {
 				if retired {
 					stalePaints++
 				}
-				gui.Box(c).Size(w, height)
+				gui.Box().Style(style.Width(w), style.Height(height))
 			}
 			retire := func() {
 				retired = true
@@ -537,7 +564,7 @@ func TestRecommendationWheelReturnAndReflow(t *testing.T) {
 			}
 			before := h.client.VisibleCoverIDs()
 			grid := rect(t, h.harness, "推荐视频列表")
-			h.ui.Scroll(grid.X+60, grid.Y+100, 0, 459)
+			h.ui.Scroll(gui.Point{X: grid.X + 60, Y: grid.Y + 100}, 0, 459)
 			h.ui.Frame()
 			if got := h.client.VisibleCoverIDs(); len(got) == 0 || slices.Equal(got, before) || slices.Contains(got, "1") || len(got) >= 18 {
 				t.Fatalf("demand did not track the actual viewport: %v", got)
@@ -547,7 +574,11 @@ func TestRecommendationWheelReturnAndReflow(t *testing.T) {
 			label := fmt.Sprintf("合成视频 %02d · 测试 UP 主 · 00:12", target+1)
 			targetRect := rect(t, h.harness, label)
 			anchor := targetRect.Y + targetRect.H - grid.Y
-			h.ui.ClickAt(targetRect.X+20, targetRect.Y+targetRect.H/2)
+			visible := targetRect.Intersect(grid)
+			if visible.W <= 20 || visible.H <= 0 {
+				t.Fatalf("bookmarked card not in viewport: grid=%+v card=%+v", grid, targetRect)
+			}
+			h.ui.ClickAt(gui.Point{X: visible.X + 20, Y: visible.Center().Y})
 			if len(h.opened) != 1 || h.opened[0].ID != string(cards[target].ID) || !h.ui.HasText("正在准备视频…") || len(h.client.VisibleCoverIDs()) != 0 {
 				t.Fatalf("open did not replace the exact visible card: selected=%s opened=%+v grid=%+v card=%+v route=%v demand=%v", label, h.opened, grid, targetRect, h.client.tab, h.client.VisibleCoverIDs())
 			}
@@ -572,7 +603,7 @@ func TestRecommendationWheelReturnAndReflow(t *testing.T) {
 			if width == 1120 {
 				resized = 800
 			}
-			h.ui.SetSize(resized, 600)
+			h.ui.Resize(float32(resized), 600)
 			click(t, h.harness, "返回")
 			if !h.ui.Focused(label) || h.client.feed.columns == mark.columns || !slices.Contains(h.client.VisibleCoverIDs(), cards[target].CoverID) {
 				t.Fatal("reflow did not reveal the original card")
@@ -644,13 +675,13 @@ func TestClientPartSelectorAdaptsToWidthAndPartCount(t *testing.T) {
 	h.openPlayer(h.view)
 	rect(t, h.harness, "分集")
 	rect(t, h.harness, "下一集")
-	h.ui.SetSize(1120, 760)
+	h.ui.Resize(1120, 760)
 	if part := rect(t, h.harness, "P2 · 第二集"); part.X < rect(t, h.harness, "视频画面").X+rect(t, h.harness, "视频画面").W {
 		t.Fatal("wide part list did not sit alongside the player")
 	}
 	h.player.state.Video.Parts = h.player.state.Video.Parts[:1]
 	for _, width := range []int{800, 1120} {
-		h.ui.SetSize(width, 600)
+		h.ui.Resize(float32(width), 600)
 		for _, label := range []string{"分集", "下一集", "P1 · 第一集 · 正在播放"} {
 			if _, shown := h.ui.Find(label); shown {
 				t.Fatalf("single part exposed %s at width %d", label, width)
@@ -744,7 +775,7 @@ func TestClientStatusCopyIsSafeAndNilViewsRemainUsable(t *testing.T) {
 		t.Fatal("shell exposed arbitrary status text")
 	}
 	empty := &Client{}
-	ui := gui.NewTester(func(c *gui.Context) { empty.Render(c, ClientStatus{}) }, 800, 600)
+	ui := gui.NewTester(func() { empty.Render(func() ClientStatus { return ClientStatus{} }) }, 800, 600)
 	for _, show := range []func(){empty.ShowCatalog, empty.ShowHistory, empty.ShowAccount} {
 		show()
 		ui.Frame()

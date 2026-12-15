@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/adapters/mpv"
 	"my-bilibili/internal/app"
@@ -94,10 +95,11 @@ func runFixture(resources string) error {
 			return
 		}
 		a.view = &desktop.View{Player: session, Danmaku: a.danmaku, DoubleClickInterval: interval,
-			Surface: func(c *gui.Context, w, h float32) { mpv.DrawSized(c, session.Engine(), w, h) },
+			AfterTick: func() { a.bindDanmaku(a.session.State()) },
+			Surface:   func(c *gui.Context, w, h float32) { mpv.DrawSized(c, session.Engine(), w, h) },
 			Cover: func(c *gui.Context, id string) {
 				if id == "preview-cover" {
-					gui.Image(c, cover).Size(80, 45)
+					gui.Image(cover).Style(style.Size(80, 45))
 				}
 			},
 			Fullscreen: func() bool { return a.window != nil && a.window.IsFullScreen() },
@@ -106,19 +108,18 @@ func runFixture(resources string) error {
 				a.window.SetFullScreen(enabled)
 			},
 		}
-		a.window = mygo.NewWindow(mygo.WindowOptions{Title: "My Bilibili Preview", Width: 1120, Height: 760, MinWidth: 800, MinHeight: 600, Content: gui.View(func(c *gui.Context) {
-			a.bindDanmaku(a.session.State())
-			a.view.Render(c)
-			a.automationRender(c)
+		a.window = mygo.NewWindow(mygo.WindowOptions{Title: "My Bilibili Preview", Width: 1120, Height: 760, MinWidth: 800, MinHeight: 600, Content: gui.View(func() {
+			a.view.Render()
+			a.automationRender()
 		})})
 		a.automationSetup()
 		a.window.OnEnterFullScreen(func() {
 			a.recordFullscreen("did-enter", nil)
-			a.window.Invalidate()
+			a.view.Refresh()
 		})
 		a.window.OnLeaveFullScreen(func() {
 			a.recordFullscreen("did-exit", nil)
-			a.window.Invalidate()
+			a.view.Refresh()
 		})
 		a.window.OnClose(func(e *mygo.CloseEvent) {
 			if !a.onClose() {

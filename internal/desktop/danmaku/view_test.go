@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/danmaku"
 	"my-bilibili/internal/playback"
@@ -18,7 +19,7 @@ import (
 
 const canvasX, canvasY = 80, 60
 
-var canvasColor = gui.RGB(35, 57, 79)
+var canvasColor = style.RGB(35, 57, 79)
 
 type renderHarness struct {
 	view          *View
@@ -49,24 +50,34 @@ func paused(position time.Duration) playback.Snapshot {
 
 func newHarness(v *View, width, height float32) *renderHarness {
 	h := &renderHarness{view: v, snapshot: paused(2 * time.Second), width: width, height: height}
-	h.ui = gui.NewTester(func(c *gui.Context) {
-		gui.Box(c).Fill().Background(canvasColor).Children(func() {
+	h.ui = gui.NewTester(func() {
+		gui.Box().Style(style.Size(style.Fill), style.Background(canvasColor)).Children(func() {
 			// These containers deliberately have no clip: only the renderer may
 			// prevent a long or tall glyph from escaping the video and its lane.
-			gui.Box(c).Absolute().Left(canvasX).Top(canvasY).Size(h.width, h.height).Children(func() {
-				h.view.Render(c, h.snapshot, h.width, h.height)
+			gui.Box().Style(style.Position(style.Absolute), style.Left(canvasX), style.Top(canvasY), style.Width(h.width), style.Height(h.height)).Children(func() {
+				h.view.Render(gui.Current(), h.snapshot, h.width, h.height)
 			})
 		})
 	}, 640, 480)
 	return h
 }
 
+func (harness *renderHarness) refresh() {
+	harness.view.Refresh(harness.snapshot, harness.width, harness.height)
+	harness.ui.Frame()
+}
+
+func expectedLayout(text string) *gui.TextLayout {
+	return gui.ShapeText(text, style.Of(style.FontSize(24), style.FontWeight(600), style.LineHeight(1.25)), 0)
+}
+
 func painted(draw func(*gui.Painter, gui.Rect), width, height float32) *image.RGBA {
-	ui := gui.NewTester(func(c *gui.Context) {
-		gui.Box(c).Fill().Background(canvasColor).Children(func() {
-			gui.Box(c).Absolute().Left(canvasX).Top(canvasY).Size(width, height).Draw(draw)
+	ui := gui.NewTester(func() {
+		gui.Box().Style(style.Size(style.Fill), style.Background(canvasColor)).Children(func() {
+			gui.Box().Style(style.Position(style.Absolute), style.Left(canvasX), style.Top(canvasY), style.Width(width), style.Height(height)).Draw(draw)
 		})
 	}, 640, 480)
+	defer ui.Close()
 	return cloneImage(ui.Image())
 }
 
@@ -146,12 +157,16 @@ func TestMeasuredGeometryAndMediaTime(t *testing.T) {
 	}
 	v := installed(t, entries)
 	calls := 0
-	v.shape = func(text string, font gui.Font) shapedText {
+	v.shape = func(window *gui.Context, text string, font gui.Font) shapedText {
 		calls++
-		if font.Size != 24 || font.Weight != 600 || font.Lang != "zh-Hans" || font.LineHeight != 1.25 || font.Family != "" {
+		if font.Size != 24 || font.Weight != 600 || font.Lang != "zh-Hans" || font.Family != "" {
 			t.Fatalf("font: %+v", font)
 		}
-		return shapeText(text, font)
+		shaped := shapeText(window, text, font)
+		if actual := shaped.layout.Params.Style; actual.Lang != "zh-Hans" || actual.LineHeight != 1.25 {
+			t.Fatalf("layout font: %+v", actual)
+		}
+		return shaped
 	}
 	h := newHarness(v, 400, 272)
 	s := v.State()
@@ -161,8 +176,8 @@ func TestMeasuredGeometryAndMediaTime(t *testing.T) {
 	wantLanes := []int{0, 2, 3, 7}
 	wantTops := []float64{0, 68, 102, 238}
 	for i, item := range s.Items {
-		layout := gui.ShapeText(entries[i].Text, gui.Font{Size: 24, Weight: 600, Lang: "zh-Hans", LineHeight: 1.25}, 0)
-		w, height := layout.Size()
+		layout := expectedLayout(entries[i].Text)
+		w, height := layout.Width, layout.Height
 		progress, x := .5, (400-float64(w))/2
 		if item.Mode == danmaku.ScrollRTL {
 			progress, x = .25, 400-.25*(400+float64(w))
@@ -178,19 +193,19 @@ func TestMeasuredGeometryAndMediaTime(t *testing.T) {
 	before := cloneImage(h.ui.Image())
 	h.ui.Advance(3 * time.Second)
 	h.snapshot.Rate = 2
-	h.ui.Frame()
+	h.refresh()
 	if !reflect.DeepEqual(s, v.State()) || !bytes.Equal(before.Pix, h.ui.Image().Pix) || calls != 4 {
 		t.Fatal("paused repaint/rate change moved or reshaped text")
 	}
 	h.snapshot.Position = 3 * time.Second
 	h.snapshot.State = playback.Playing
-	h.ui.Frame()
+	h.refresh()
 	advanced := v.State()
 	if advanced.Items[1].X >= s.Items[1].X || advanced.Items[2].X <= s.Items[2].X || calls != 4 {
 		t.Fatal("media-position progression did not move both directions without reshaping")
 	}
 	h.snapshot = paused(2 * time.Second)
-	h.ui.Frame()
+	h.refresh()
 	if !reflect.DeepEqual(s, v.State()) || !bytes.Equal(before.Pix, h.ui.Image().Pix) {
 		t.Fatal("seeking back did not restore the same prepared frame and pixels")
 	}
@@ -212,26 +227,26 @@ func checkVisibilityOpacityAndColorPixels(t *testing.T, text string) {
 	h := newHarness(v, 400, 136)
 	visible := cloneImage(h.ui.Image())
 	configure(t, v, func(s *danmaku.Settings) { s.Visible = false })
-	h.ui.Frame()
+	h.refresh()
 	blank := cloneImage(h.ui.Image())
 	if changedPixels(visible, blank, visible.Rect) < 40 || v.State().Active != 0 || len(v.layouts) != 0 {
 		t.Fatal("visible text did not paint, or hiding retained layouts")
 	}
 	configure(t, v, func(s *danmaku.Settings) { s.Visible, s.Opacity = true, 0 })
-	h.ui.Frame()
+	h.refresh()
 	if !bytes.Equal(blank.Pix, h.ui.Image().Pix) || v.State().Layouts != 0 {
 		t.Fatal("zero opacity still painted or retained active layouts")
 	}
 	for _, opacity := range []float64{.25, 1} {
 		configure(t, v, func(s *danmaku.Settings) { s.Opacity = opacity })
-		h.ui.Frame()
+		h.refresh()
 		got := cloneImage(h.ui.Image())
 		item := v.State().Items[0]
-		layout := gui.ShapeText(entry.Text, gui.Font{Size: 24, Weight: 600, Lang: "zh-Hans", LineHeight: 1.25}, 0)
+		layout := expectedLayout(entry.Text)
 		want := painted(func(p *gui.Painter, r gui.Rect) {
 			x, y := r.X+float32(item.X), r.Y+float32(item.Y)
-			p.TextLayout(layout, x+1, y+1, gui.RGBA(0, 0, 0, float32(opacity)))
-			p.TextLayout(layout, x, y, gui.RGBA(255, 64, 80, float32(opacity)))
+			p.Text(layout, x+1, y+1, style.RGBA(0, 0, 0, float32(opacity)))
+			p.Text(layout, x, y, style.RGBA(255, 64, 80, float32(opacity)))
 		}, 400, 136)
 		if !bytes.Equal(got.Pix, want.Pix) || changedPixels(got, blank, got.Rect) < 40 {
 			t.Fatalf("foreground/shadow color or opacity differs at %v", opacity)
@@ -254,9 +269,9 @@ func TestVideoAndLaneClipping(t *testing.T) {
 	t.Run("tall layout in a valid small lane", func(t *testing.T) {
 		v := installed(t, []danmaku.Entry{comment(danmaku.FixedTop, "MMMM")})
 		configure(t, v, func(s *danmaku.Settings) { s.FontSize = 16 })
-		v.shape = func(text string, font gui.Font) shapedText {
+		v.shape = func(window *gui.Context, text string, font gui.Font) shapedText {
 			font.Size = 80
-			return shapeText(text, font)
+			return shapeText(window, text, font)
 		}
 		h := newHarness(v, 400, 144)
 		got := cloneImage(h.ui.Image())
@@ -291,9 +306,9 @@ func TestActiveLayoutReuseEvictionAndRetirement(t *testing.T) {
 	}
 	v := installed(t, entries)
 	shapes := 0
-	v.shape = func(text string, font gui.Font) shapedText {
+	v.shape = func(window *gui.Context, text string, font gui.Font) shapedText {
 		shapes++
-		return shapeText(text, font)
+		return shapeText(window, text, font)
 	}
 	for i := range entries {
 		sample := paused(entries[i].At + time.Second)
@@ -370,9 +385,9 @@ func TestSixteenActiveLayoutsDoNotAccumulate(t *testing.T) {
 func TestPaintIsImmutableAndClosedCallbackCannotPaint(t *testing.T) {
 	v := installed(t, []danmaku.Entry{comment(danmaku.FixedTop, "retained callback")})
 	shapes := 0
-	v.shape = func(text string, font gui.Font) shapedText {
+	v.shape = func(window *gui.Context, text string, font gui.Font) shapedText {
 		shapes++
-		return shapeText(text, font)
+		return shapeText(window, text, font)
 	}
 	frame := v.prepare(paused(time.Second), 400, 136)
 	callback := v.draw(frame)
@@ -413,7 +428,7 @@ func TestClosedPlaybackSampleClosesView(t *testing.T) {
 		t.Fatal("test never acquired a layout")
 	}
 	h.snapshot.State = playback.Closed
-	h.ui.Frame()
+	h.refresh()
 	if s := v.State(); !s.Closed || s.Layouts != 0 || len(v.layouts) != 0 || s.Stats != (danmaku.Stats{}) {
 		t.Fatalf("closed sample: %+v", s)
 	}
@@ -433,7 +448,7 @@ func TestPersistentErrorsAreOperationSpecific(t *testing.T) {
 	if err := v.Configure(v.Settings()); err != nil || v.State().Error != danmaku.Invalid {
 		t.Fatal("unrelated config success cleared the entry error")
 	}
-	h.ui.Frame()
+	h.refresh()
 	if v.State().Active != 1 || v.State().Error != danmaku.Invalid {
 		t.Fatal("invalid replacement removed prior valid text or the persistent error")
 	}
@@ -488,8 +503,8 @@ func TestInvalidLayoutsSkipOnlyTheBadItemAndRecover(t *testing.T) {
 		t.Run(invalid.name, func(t *testing.T) {
 			v := installed(t, []danmaku.Entry{comment(danmaku.FixedTop, "good"), comment(danmaku.FixedBottom, "bad")})
 			broken := true
-			v.shape = func(text string, font gui.Font) shapedText {
-				s := shapeText(text, font)
+			v.shape = func(window *gui.Context, text string, font gui.Font) shapedText {
+				s := shapeText(window, text, font)
 				if broken && text == "bad" {
 					return invalid.bad(s)
 				}
@@ -504,7 +519,7 @@ func TestInvalidLayoutsSkipOnlyTheBadItemAndRecover(t *testing.T) {
 				t.Fatal("good sibling did not paint")
 			}
 			broken = false
-			h.ui.Frame()
+			h.refresh()
 			if s := v.State(); s.Error != danmaku.NoError || s.Active != 2 || s.Layouts != 2 {
 				t.Fatalf("valid next frame did not recover: %+v", s)
 			}
@@ -514,7 +529,7 @@ func TestInvalidLayoutsSkipOnlyTheBadItemAndRecover(t *testing.T) {
 
 func TestPersistentErrorWinsOverTransientLayoutFailure(t *testing.T) {
 	v := installed(t, []danmaku.Entry{comment(danmaku.FixedTop, "bad layout")})
-	v.shape = func(string, gui.Font) shapedText { return shapedText{} }
+	v.shape = func(*gui.Context, string, gui.Font) shapedText { return shapedText{} }
 	settings := v.Settings()
 	settings.Opacity = -1
 	if err := v.Configure(settings); err != danmaku.Invalid {
@@ -552,15 +567,15 @@ func TestSurfaceAndErrorLabelPassThrough(t *testing.T) {
 				}
 			}
 			clicks := 0
-			ui := gui.NewTester(func(c *gui.Context) {
-				gui.Box(c).Fill().Children(func() {
-					if gui.Button(c.Key("underlying-video"), "Under video").Absolute().Left(0).Top(0).Size(400, 136).Clicked() {
-						clicks++
-					}
-					v.Render(c, paused(time.Second), 400, 136)
+			ui := gui.NewTester(func() {
+				gui.Box().Style(style.Size(style.Fill)).Children(func() {
+					gui.Button("Under video").Key("underlying-video").Style(style.Position(style.Absolute), style.Left(0), style.Top(0),
+						style.Width(400), style.Height(136)).OnClick(func() { clicks++ })
+					v.Render(gui.Current(), paused(time.Second), 400, 136)
 				})
 			}, 500, 300)
-			ui.ClickAt(250, 90)
+			defer ui.Close()
+			ui.ClickAt(gui.Point{X: 250, Y: 90})
 			if clicks != 1 {
 				t.Fatal("surface intercepted underlying video input")
 			}
@@ -569,7 +584,7 @@ func TestSurfaceAndErrorLabelPassThrough(t *testing.T) {
 				if !ok {
 					t.Fatal("safe error label missing")
 				}
-				ui.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+				ui.ClickAt(gui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 				if clicks != 2 {
 					t.Fatal("error label intercepted underlying video input")
 				}

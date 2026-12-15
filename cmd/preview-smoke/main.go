@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"time"
 
 	"my-bilibili/internal/fixture"
@@ -79,15 +80,23 @@ func command(args []string, out, stderr io.Writer) error {
 	appHash := f.String("app-sha256", "", "assigned exact app SHA256")
 	driverHash := f.String("driver-sha256", "", "assigned exact driver SHA256")
 	dir := f.String("output", "", "fresh absolute evidence directory")
-	stage := f.String("stage", "full", "full acceptance, fullscreen diagnostic prefix, synthetic source, danmaku, client, or standalone recommendations scenarios")
+	stages := []string{"full", "fullscreen", "source", "danmaku", "client", "recommendations"}
+	stageChoices := "one of: " + strings.Join(stages, ", ")
+	stage := f.String("stage", "full", stageChoices)
+	help := f.Bool("help", false, "show usage")
+	f.BoolVar(help, "h", false, "show usage")
 	if err := f.Parse(args); err != nil {
 		return err
+	}
+	if *help && f.NArg() == 0 {
+		f.Usage()
+		return nil
 	}
 	if f.NArg() != 0 || !filepath.IsAbs(*app) || !filepath.IsAbs(*dir) || !validDigest(*appHash) || !validDigest(*driverHash) {
 		return errors.New("require absolute -app/-output and exact -app-sha256/-driver-sha256")
 	}
-	if *stage != "full" && *stage != "fullscreen" && *stage != "source" && *stage != "danmaku" && *stage != "client" && *stage != "recommendations" {
-		return errors.New("stage must be full, fullscreen, source, danmaku, client or recommendations")
+	if !slices.Contains(stages, *stage) {
+		return errors.New("stage must be " + stageChoices)
 	}
 	if runtime.GOOS != "darwin" {
 		return errors.New("native preview smoke requires macOS")

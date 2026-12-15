@@ -55,7 +55,7 @@ type harness struct {
 	ui                  *gui.Tester
 	continued, replayed []history.Record
 	closes              []bool
-	closing             bool
+	visible, closing    *gui.Signal[bool]
 	width, height       float32
 }
 
@@ -74,8 +74,18 @@ func newHarness(t *testing.T, state history.State) *harness {
 		t.Fatal(err)
 	}
 	h.view = view
-	h.ui = gui.NewTester(func(c *gui.Context) { h.view.Render(c, h.width, h.height, h.closing) }, 800, 600)
+	h.visible, h.closing = gui.NewSignal(true), gui.NewSignal(false)
+	h.ui = gui.NewTester(func() {
+		gui.Show(h.visible, func() {
+			gui.DynamicOn(h.closing.Get, func(closing bool) { h.view.Render(gui.Current(), h.width, h.height, closing) })
+		})
+	}, 800, 600)
+	t.Cleanup(h.ui.Close)
 	return h
+}
+func (h *harness) refresh() {
+	h.view.Refresh()
+	h.ui.Frame()
 }
 func click(t *testing.T, h *harness, label string) {
 	t.Helper()
@@ -133,13 +143,13 @@ func TestDeleteConfirmCancelStableIdentityAndOnce(t *testing.T) {
 	click(t, h, "删除记录…")
 	h.controller.state.Revision++
 	h.controller.state.Records[0].Position = 22 * time.Second
-	h.ui.Frame()
-	if !h.ui.HasText("确认删除这条本地播放记录？") {
+	h.refresh()
+	if !h.ui.HasText("确认删除这条本地播放记录？") || !h.ui.HasText("0:22 / 2:00") {
 		t.Fatal("progress dismissed question")
 	}
 	h.controller.state.Records = append([]history.Record{record("456")}, h.controller.state.Records...)
 	h.controller.state.Revision++
-	h.ui.Frame()
+	h.refresh()
 	click(t, h, "确认")
 	h.ui.Frame()
 	if !slices.Equal(h.controller.calls, []string{"delete:123"}) || len(h.controller.state.Records) != 1 || h.controller.state.Records[0].Ref.Part != "456" {
@@ -154,9 +164,15 @@ func TestClearResetConfirmationsAndRetirement(t *testing.T) {
 		t.Fatal("clear before confirmation")
 	}
 	h.view.Hide()
+	h.visible.Set(false)
 	h.ui.Frame()
 	if h.ui.HasText("确认清空这台设备上的全部历史记录？") {
 		t.Fatal("hidden pane retained confirmation")
+	}
+	h.visible.Set(true)
+	h.ui.Frame()
+	if h.ui.HasText("确认清空这台设备上的全部历史记录？") {
+		t.Fatal("reopened pane revived confirmation")
 	}
 	click(t, h, "清空历史记录…")
 	click(t, h, "确认")
@@ -223,14 +239,14 @@ func TestHistoryFailureStatesRetryAndCleanupCannotBeDiscarded(t *testing.T) {
 		t.Fatal("explicit discard not routed")
 	}
 	dirty.controller.state.Busy = true
-	dirty.ui.Frame()
+	dirty.refresh()
 	click(t, dirty, "不确认保存并关闭")
 	click(t, dirty, "重试")
 	if len(dirty.closes) != 1 || len(dirty.controller.calls) != 0 {
 		t.Fatal("busy discard/retry accepted")
 	}
 	cleanup := newHarness(t, history.State{Phase: history.Failed, Error: history.Storage})
-	cleanup.closing = true
+	cleanup.closing.Set(true)
 	cleanup.ui.Frame()
 	if !cleanup.ui.HasText("历史记录清理未完成，请重试。") || cleanup.ui.HasText("不确认保存并关闭") || cleanup.ui.HasText("关闭应用") {
 		t.Fatal("cleanup error offered bypass")
@@ -252,13 +268,13 @@ func TestSafeErrorsLayoutAndClosingGates(t *testing.T) {
 		h.ui.SetDark(dark)
 		h.ui.Frame()
 		for _, label := range []string{"继续播放", "从头播放", "删除记录…", "清空历史记录…"} {
-			info, ok := h.ui.Access(label)
+			info, ok := h.ui.AccessNamed(label)
 			if !ok || !info.Focusable || info.Bounds.W < 28 || info.Bounds.H < 28 || info.Bounds.X < 0 || info.Bounds.X+info.Bounds.W > h.width+1 {
 				t.Fatalf("pane action bounds %s %+v", label, info)
 			}
 		}
 	}
-	h.closing = true
+	h.closing.Set(true)
 	h.ui.Frame()
 	before := len(h.continued)
 	click(t, h, "继续播放")
@@ -279,5 +295,116 @@ func TestPlayCallbackCanRetireHistoryView(t *testing.T) {
 	h.ui.Frame()
 	if !h.view.closed || h.view.list != nil || h.view.controller != nil {
 		t.Fatal("retired history view retained ownership")
+	}
+}
+
+func TestHistoryReturnAfterResize(test *testing.T) {
+	state := history.State{Phase: history.Ready}
+	for index := range 30 {
+		state.Records = append(state.Records, record(fmt.Sprint(index+100)))
+	}
+	screen := newHarness(test, state)
+	screen.ui.Scroll(gui.Point{X: 100, Y: 200}, 0, 1200)
+	var target gui.Rect
+	for _, button := range screen.ui.AccessAll() {
+		if button.Name == "从头播放" && button.Focusable && button.Bounds.H >= 28 {
+			target = button.Bounds
+		}
+	}
+	screen.ui.ClickAt(target.Center())
+	if len(screen.replayed) != 1 {
+		test.Fatal("could not replay the bottom visible record")
+	}
+	chosen := screen.replayed[0]
+	for index, height := range []float32{screen.height, 300} {
+		screen.view.Hide()
+		screen.visible.Set(false)
+		screen.ui.Frame()
+		screen.height = height
+		screen.view.RestoreRecord(chosen.Ref, true)
+		screen.visible.Set(true)
+		screen.ui.Frame()
+		buttons := screen.ui.AccessAll()
+		focused := slices.IndexFunc(buttons, func(button gui.AccessInfo) bool { return button.Name == "从头播放" && button.Focused })
+		if focused < 0 || buttons[focused].Bounds.H < 28 {
+			test.Fatalf("focused replay is not visible at height %v", height)
+		}
+		if index == 0 && buttons[focused].Bounds.Y != target.Y {
+			test.Fatal("same-size return moved the history record")
+		}
+		screen.ui.Key(0, gui.KeyEnter)
+		if len(screen.replayed) != index+2 || screen.replayed[index+1] != chosen {
+			test.Fatal("return activated a different history record")
+		}
+	}
+}
+
+func TestReturnRestoresUpdatedRecordByIdentity(test *testing.T) {
+	state := history.State{Phase: history.Ready}
+	for index := range 30 {
+		state.Records = append(state.Records, record(fmt.Sprint(index+100)))
+	}
+	screen := newHarness(test, state)
+	screen.ui.Scroll(gui.Point{X: 100, Y: 200}, 0, 1200)
+	click(test, screen, "继续播放")
+	if len(screen.continued) != 1 {
+		test.Fatal("continue not dispatched")
+	}
+	chosen := screen.continued[0]
+	screen.view.Hide()
+	screen.visible.Set(false)
+	screen.ui.Frame()
+	remaining := slices.DeleteFunc(slices.Clone(state.Records), func(row history.Record) bool { return row.Ref == chosen.Ref })
+	chosen.Position = 25 * time.Second
+	screen.controller.state.Records = append([]history.Record{chosen}, remaining...)
+	if !screen.view.RestoreRecord(chosen.Ref, false) {
+		test.Fatal("restore rejected updated record")
+	}
+	screen.visible.Set(true)
+	screen.ui.Frame()
+	if !screen.ui.Focused("继续播放") || !screen.ui.HasText("0:25 / 2:00") {
+		test.Fatal("focus lost on return to reordered history")
+	}
+	screen.controller.state.Records[0].Position = 37 * time.Second
+	screen.refresh()
+	if !screen.ui.Focused("继续播放") || !screen.ui.HasText("0:37 / 2:00") {
+		test.Fatal("progress refresh lost focus or did not update the row")
+	}
+	screen.ui.Key(0, gui.KeyEnter)
+	if len(screen.continued) != 2 || screen.continued[1] != screen.controller.state.Records[0] {
+		test.Fatal("restored button continued a stale record")
+	}
+	screen.visible.Set(false)
+	screen.ui.Frame()
+	screen.controller.state.Records[0].Completed = true
+	screen.view.RestoreRecord(chosen.Ref, false)
+	screen.visible.Set(true)
+	screen.ui.Frame()
+	if !screen.ui.Focused("从头播放") {
+		test.Fatal("completed record did not focus replay on return")
+	}
+	if len(screen.ui.Untracked()) != 0 || len(screen.ui.OwnedWrites()) != 0 || len(screen.ui.DisposedMemos()) != 0 {
+		test.Fatalf("history binding diagnostics: untracked=%v writes=%v disposed=%v", screen.ui.Untracked(), screen.ui.OwnedWrites(), screen.ui.DisposedMemos())
+	}
+}
+
+func TestConfirmationRetiresOnEscapeRemovalAndClose(test *testing.T) {
+	screen := newHarness(test, history.State{Phase: history.Ready, Records: []history.Record{record("123"), record("456")}})
+	click(test, screen, "删除记录…")
+	screen.ui.Key(0, gui.KeyEscape)
+	if screen.view.confirm != noConfirmation || screen.ui.HasText("确认删除这条本地播放记录？") {
+		test.Fatal("Escape retained confirmation")
+	}
+	click(test, screen, "删除记录…")
+	screen.controller.state.Records = screen.controller.state.Records[1:]
+	screen.refresh()
+	if screen.view.confirm != noConfirmation || screen.ui.HasText("确认删除这条本地播放记录？") {
+		test.Fatal("missing record retained confirmation")
+	}
+	click(test, screen, "清空历史记录…")
+	screen.closing.Set(true)
+	screen.ui.Frame()
+	if screen.view.confirm != noConfirmation || screen.ui.HasText("确认清空这台设备上的全部历史记录？") || len(screen.controller.calls) != 0 {
+		test.Fatal("closing retained or executed confirmation")
 	}
 }

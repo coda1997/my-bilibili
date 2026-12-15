@@ -140,12 +140,14 @@ func TestEmbeddedUnsavedDiscardPreservesStoredDataAndManager(t *testing.T) {
 		v := NewPane(m, func() { dismisses++ })
 		v.Show()
 		ui := gui.NewTester(v.Render, 440, 640)
+		t.Cleanup(ui.Close)
 		testClick(t, ui, "关闭面板")
 		if state := m.Snapshot(); state.Phase != domain.SaveFailed || !state.Unsaved || state.CloseRequested || state.Stored != stored {
 			t.Fatal("pane dismissal changed pending save disposition")
 		}
 		managerStillOpen(t, m)
 		v.Show()
+		v.Refresh()
 		ui.Frame()
 		testClick(t, ui, "放弃本次登录")
 		want := domain.SignedOut
@@ -194,6 +196,7 @@ func TestEmbeddedHideAllowsSaveAndVerificationInBackground(t *testing.T) {
 		v := NewPane(m, nil)
 		v.Show()
 		ui := gui.NewTester(v.Render, 440, 640)
+		t.Cleanup(ui.Close)
 		if v.Hide() != nil || v.Visible() || m.Snapshot().CloseRequested || !m.Snapshot().Busy {
 			t.Fatal("hide canceled or closed background account work")
 		}
@@ -212,6 +215,7 @@ func TestEmbeddedHideAllowsSaveAndVerificationInBackground(t *testing.T) {
 		}
 		managerStillOpen(t, m)
 		v.Show()
+		v.Refresh()
 		ui.Frame()
 		if !ui.HasText("登录已保存") && !ui.HasText("已恢复登录") {
 			t.Fatal("reopened pane lost completed login")
@@ -248,6 +252,7 @@ func TestEmbeddedHideCancelsLateQRCompletionWithoutStoreMutation(t *testing.T) {
 	v := NewPane(m, nil)
 	v.Show()
 	ui := gui.NewTester(v.Render, 440, 640)
+	t.Cleanup(ui.Close)
 	if v.bitmap == nil {
 		t.Fatal("active QR not shown")
 	}
@@ -261,6 +266,7 @@ func TestEmbeddedHideCancelsLateQRCompletionWithoutStoreMutation(t *testing.T) {
 	}
 	managerStillOpen(t, m)
 	v.Show()
+	v.Refresh()
 	ui.Frame()
 	if g.begins.Load() != 1 || v.bitmap != nil || !ui.HasText("开始扫码登录") {
 		t.Fatal("reopening pane revived canceled QR or auto-started login")

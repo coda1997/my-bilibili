@@ -43,12 +43,12 @@ func (c *clientCore) tickFeed() {
 		// example Begin then Cancel). Rejoin first and start with no old intent.
 		feed, err := catalog.NewRecommendationFeed(c.config.newFeed(g.scope, g.catalog))
 		if err != nil {
-			c.navigationError = contentCode(err)
+			c.navigationError = catalog.FailureCode(err)
 			return
 		}
 		if err = feed.Start(g.scope.Context()); err != nil {
 			feed.Close()
-			c.navigationError = contentCode(err)
+			c.navigationError = catalog.FailureCode(err)
 			return
 		}
 		c.collectFeedMetrics()
@@ -68,10 +68,7 @@ func (c *clientCore) recommendationRoute(visible bool) {
 	c.feedRoute = visible
 	if g := c.group; g != nil && g.feed != nil && !visible {
 		g.feed.LeaveRoute()
-		c.coverDemand = nil
-		if g.covers != nil && !g.coverRetiring {
-			_ = g.covers.SetVisible(nil)
-		}
+		c.clearCoverDemand()
 	}
 	c.tickFeed()
 }

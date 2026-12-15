@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/playback"
 )
@@ -37,12 +38,13 @@ func TestTargetPictureRequiresActualRasterPaint(t *testing.T) {
 		t.Fatal("pending native render was mistaken for a painted bitmap")
 	}
 	firstBuild, preparedObservation := true, true
-	tt := gui.NewTester(func(c *gui.Context) {
-		DrawTargetSized(c, e, 320, 180)
+	tt := gui.NewTester(func() {
+		DrawTargetSized(gui.Current(), e, 320, 180)
 		if firstBuild {
 			firstBuild, preparedObservation = false, PicturePresented(e)
 		}
 	}, 640, 360)
+	defer tt.Close()
 	if preparedObservation || !PicturePresented(e) {
 		t.Fatal("presentation did not distinguish node construction from actual paint")
 	}
@@ -53,7 +55,8 @@ func TestTargetPictureRequiresActualRasterPaint(t *testing.T) {
 	if pixel := tt.Image().RGBAAt(int(r.X+r.W/2), int(r.Y+r.H/2)); pixel != (color.RGBA{R: 33, G: 33, B: 33, A: 255}) {
 		t.Fatal("actual target raster did not contain the successful render", pixel)
 	}
-	legacy := gui.NewTester(func(c *gui.Context) { DrawTarget(c, e) }, 800, 600)
+	legacy := gui.NewTester(func() { DrawTarget(gui.Current(), e) }, 800, 600)
+	defer legacy.Close()
 	r, ok = legacy.Find("Authorized target video")
 	if !ok || r.W != width || r.H != height {
 		t.Fatal("fixed-size target compatibility changed", r, ok)
@@ -62,16 +65,17 @@ func TestTargetPictureRequiresActualRasterPaint(t *testing.T) {
 
 func TestPreparedOffscreenPictureDoesNotCountUntilPaint(t *testing.T) {
 	e := pendingPicture(t)
-	left := float32(-20000)
-	tt := gui.NewTester(func(c *gui.Context) {
-		gui.Column(c.Key("mount")).Absolute().Left(left).Top(0).Size(320, 180).Children(func() {
-			DrawTargetSized(c, e, 320, 180)
+	left := gui.NewSignal(float32(-20000))
+	tt := gui.NewTester(func() {
+		gui.Column().Key("mount").Style(style.Position(style.Absolute), style.Left(left), style.Top(0), style.Size(320, 180)).Children(func() {
+			DrawTargetSized(gui.Current(), e, 320, 180)
 		})
 	}, 640, 360)
+	defer tt.Close()
 	if e.bitmap == nil || e.pending || PicturePresented(e) {
 		t.Fatal("a prepared but culled image became picture evidence")
 	}
-	left = 0
+	left.Set(0)
 	tt.Frame()
 	if !PicturePresented(e) || tt.Image().RGBAAt(160, 90) != (color.RGBA{R: 33, G: 33, B: 33, A: 255}) {
 		t.Fatal("visible prepared image did not paint")
@@ -80,7 +84,8 @@ func TestPreparedOffscreenPictureDoesNotCountUntilPaint(t *testing.T) {
 
 func TestSelectedTracksAndAdvancingTimeDoNotProvePicture(t *testing.T) {
 	e := &engine{s: playback.Snapshot{Generation: 7, State: playback.Playing, Position: time.Second, Duration: 30 * time.Second, Rate: 1, Volume: 1}, tracks: Tracks{Video: true, Audio: true}}
-	tt := gui.NewTester(func(c *gui.Context) { DrawTargetSized(c, e, 320, 180) }, 640, 360)
+	tt := gui.NewTester(func() { DrawTargetSized(gui.Current(), e, 320, 180) }, 640, 360)
+	defer tt.Close()
 	e.s.Position += time.Second
 	tt.Frame()
 	if !Inspect(e).Video || !Inspect(e).Audio || e.Snapshot().Position <= time.Second {
@@ -94,13 +99,15 @@ func TestSelectedTracksAndAdvancingTimeDoNotProvePicture(t *testing.T) {
 func TestPresentationRejectsInvalidSizesAndRetainedCallbacks(t *testing.T) {
 	for _, size := range [][2]float32{{0, 180}, {-1, 180}, {320, 0}, {320, -1}, {float32(math.NaN()), 180}, {320, float32(math.NaN())}, {float32(math.Inf(1)), 180}, {320, float32(math.Inf(1))}} {
 		e := &engine{frames: [2]*image.RGBA{frame(), frame()}, pending: true}
-		tt := gui.NewTester(func(c *gui.Context) { DrawTargetSized(c, e, size[0], size[1]) }, 640, 360)
+		tt := gui.NewTester(func() { DrawTargetSized(gui.Current(), e, size[0], size[1]) }, 640, 360)
 		if _, ok := tt.Find("Authorized target video"); ok || e.bitmap != nil || !e.pending || PicturePresented(e) {
 			t.Fatal("invalid presentation size consumed a frame or created picture evidence")
 		}
+		tt.Close()
 	}
 	e := pendingPicture(t)
-	gui.NewTester(func(c *gui.Context) { DrawTargetSized(c, e, 320, 180) }, 640, 360)
+	tt := gui.NewTester(func() { DrawTargetSized(gui.Current(), e, 320, 180) }, 640, 360)
+	defer tt.Close()
 	prepared := e.bitmap
 	callback := e.presentationCallback(prepared)
 	e.picturePresented = false
@@ -144,17 +151,18 @@ func TestPicturePresentedRejectsNilOtherAndWorkerClosed(t *testing.T) {
 		if PicturePresented(plain) {
 			t.Fatal("nil, other or closed engine produced picture evidence")
 		}
-		gui.NewTester(func(c *gui.Context) { DrawTargetSized(c, plain, 320, 180) }, 640, 360)
+		gui.NewTester(func() { DrawTargetSized(gui.Current(), plain, 320, 180) }, 640, 360).Close()
 	}
 }
 
 func TestWorkerClosedRejectsRetainedUnpaintedCallback(t *testing.T) {
 	e := pendingPicture(t)
-	gui.NewTester(func(c *gui.Context) {
-		gui.Column(c.Key("offscreen")).Absolute().Left(-20000).Top(0).Size(320, 180).Children(func() {
-			DrawTargetSized(c, e, 320, 180)
+	tt := gui.NewTester(func() {
+		gui.Column().Key("offscreen").Style(style.Position(style.Absolute), style.Left(-20000), style.Top(0), style.Size(320, 180)).Children(func() {
+			DrawTargetSized(gui.Current(), e, 320, 180)
 		})
 	}, 640, 360)
+	defer tt.Close()
 	prepared := e.bitmap
 	if prepared == nil || e.picturePresented {
 		t.Fatal("worker-exit case did not prepare an unpainted bitmap")

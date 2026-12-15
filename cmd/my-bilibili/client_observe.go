@@ -1,6 +1,7 @@
 package main
 
 import (
+	"my-bilibili/cmd/my-bilibili/internal/liveverify"
 	"my-bilibili/internal/adapters/mpv"
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
@@ -11,9 +12,9 @@ import (
 
 // Only this private snapshot contains product data. The e2e/public receipt
 // mapping below exports fixed enums, booleans and numeric counters.
-func (a *clientApplication) verificationSnapshot() verificationSnapshot {
+func (a *clientApplication) verificationSnapshot() liveverify.Snapshot {
 	c := a.core
-	s := verificationSnapshot{Account: c.account.Snapshot(), History: c.history.State(),
+	s := liveverify.Snapshot{Account: c.account.Snapshot(), History: c.history.State(),
 		Search: catalog.SearchState{Phase: catalog.SearchInitial}, Player: app.State{DetailPhase: app.DetailInitial, Playback: c.lastPlayback},
 		Danmaku: danmaku.LoadState{Phase: danmaku.LoadInitial}, Navigation: c.navigation, ScopeRevision: c.config.service.State().Revision,
 		PendingOwners: a.pendingOwners(), Resources: mpv.Owned(), Closing: c.closing, Closed: a.closed, Error: c.navigationError}

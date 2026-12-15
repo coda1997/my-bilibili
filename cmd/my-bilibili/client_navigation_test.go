@@ -20,6 +20,14 @@ func shellForCore(h *coreHarness) *clientApplication {
 	return a
 }
 
+func (a *clientApplication) testView() {
+	a.render()
+	gui.OnFrame(func(gui.Frame) bool {
+		a.refresh()
+		return true
+	})
+}
+
 func TestClientBackWhileDetailHeldAndStaleRetryCannotStealNewVisit(t *testing.T) {
 	h := newCoreHarness(t, false)
 	gate := make(chan struct{})
@@ -29,7 +37,7 @@ func TestClientBackWhileDetailHeldAndStaleRetryCannotStealNewVisit(t *testing.T)
 	h.sources[string(first.id)] = first
 	startCore(t, h)
 	a := shellForCore(h)
-	ui := gui.NewTester(a.render, 800, 600)
+	ui := gui.NewTester(a.testView, 800, 600)
 	if err := h.core.OpenEntry(catalog.Entry{Kind: catalog.BVEntry, ID: string(first.id)}); err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +100,7 @@ func TestClientUnavailableInitialPageKeepsPartPickerInSameVisit(t *testing.T) {
 		a.syncViews()
 		return h.core.group.video != nil && h.core.group.video.session.State().SelectionError == catalog.Unavailable
 	})
-	ui := gui.NewTester(a.render, 800, 600)
+	ui := gui.NewTester(a.testView, 800, 600)
 	ui.Frame()
 	if !a.shell.PlayerVisible() || !ui.HasText("分集") || len(h.opener.engines) != 0 {
 		t.Fatal("unavailable initial page hid the part picker or started media")
@@ -162,7 +170,7 @@ func TestTemporaryPaneWaitsForCurrentPauseAndRejectsLateWitness(t *testing.T) {
 	openCore(t, h, "BV0000000001")
 	a.syncViews()
 	id := h.core.lastRequest.id
-	visible := gui.NewTester(a.render, 800, 600)
+	visible := gui.NewTester(a.testView, 800, 600)
 	witness := false
 	h.core.config.pauseSettled = func(engine playback.Engine) bool {
 		return engine == h.opener.engines[0] && witness
@@ -199,7 +207,7 @@ func TestTemporaryPaneStaysVisibleUntilQueuedPlayAndPauseBothSettle(t *testing.T
 	a := shellForCore(h)
 	openCore(t, h, "BV0000000001")
 	a.syncViews()
-	visible := gui.NewTester(a.render, 800, 600)
+	visible := gui.NewTester(a.testView, 800, 600)
 	owner, engine := h.core.group.video, h.opener.engines[0]
 	engine.state.State, engine.holdTransport = playback.Paused, true
 	h.core.Tick()

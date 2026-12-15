@@ -79,6 +79,7 @@ type engine struct {
 	frames           [2]*image.RGBA
 	front            int
 	pending          bool
+	surface          atomic.Pointer[surfaceWake]
 	bitmap           *gui.Bitmap // UI thread only
 	picturePresented bool        // UI thread only; true only after the bitmap's image paints.
 }
@@ -157,6 +158,7 @@ func (e *engine) Close() error {
 	e.s.State, e.s.Error = playback.Closed, playback.NoError
 	e.mu.Unlock()
 	// Close and Draw are UI-thread operations. Worker buffer ownership ended.
+	e.surface.Store(nil)
 	e.frames, e.bitmap = [2]*image.RGBA{}, nil
 	e.picturePresented = false
 	return nil

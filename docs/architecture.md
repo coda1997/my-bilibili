@@ -40,13 +40,14 @@ from depending on `experiments/`.
 | --- | --- |
 | `internal/account`; `internal/adapters/credentials` | Login, restore and revocation; the platform adapter stores and verifies session material in Keychain. |
 | `internal/adapters/bilibili` | Private session encoding and scoped read-only web transport. Catalog, playback and danmaku adapters turn service responses into plain feature types. |
-| `internal/catalog` | Parse direct entries, search and paginate. Own video and part identities, results and the cover boundary. |
+| `internal/catalog` | Parse direct entries, search and paginate, and replace recommendation batches. Own video and part identities, results and the cover boundary. |
 | `internal/app` | Own one video's details, selected versus playing part/quality, source requests and confirmed resume seek. |
 | `internal/playback`; `internal/adapters/mpv` | Validate input under the chosen policy and own the native playback engine. The mpv adapter reports when the current engine has actually painted a picture. |
 | `internal/danmaku` | Load bounded segments for the accepted part/generation and schedule visible comments against native playback time. |
 | `internal/history`; `internal/adapters/localhistory` | Track visits and progress; acquire exclusive ownership before reading or mutating the local history file and release it after the final save. |
-| `internal/desktop` | Native discovery, history, account and player views. Render fitted video and Chinese text without owning transport data. |
+| `internal/desktop` | Native recommendations, discovery, history, account and player views. Render fitted video and Chinese text without owning transport data. |
 | `cmd/my-bilibili` | Compose the normal or synthetic backends, publish verified account changes, retire outgoing work and close the window after ownership ends. |
+| [`cmd/my-bilibili/internal/liveverify`](../cmd/my-bilibili/internal/liveverify) | Run the fixed `--verify-readonly` plan. Own the account restrictions, request limits, restart checks and sanitized receipts. |
 | `internal/fixture`; `internal/previewbundle` | Verified bundled media, runtime checks, developer packaging and strict evidence formats. Product code does not import the probes in `experiments/`. |
 
 A verified account publishes a service scope that can be revoked. Switching
@@ -72,6 +73,38 @@ History saves progress locally under an exclusive lock; deleting the current
 visit suppresses its recreation on a quality change. A later explicit visit can
 create a new record. See [the P0 contract](../specs/0027-p0-real-client/spec.md)
 and [verification on macOS](../reports/0039-p0-real-client.md).
+
+## Window and playback updates
+
+The normal client mounts a retained mygo view once. The [client pump](../cmd/my-bilibili/client_pump.go)
+dispatches one acknowledged UI-thread update at a time, on a 40 ms timer.
+The [window controller](../cmd/my-bilibili/client_runtime.go) samples visible
+covers, advances the core, synchronizes the mounted views and publishes their
+state through signals. Navigation and input can refresh a view before the next
+tick. Painting the window does not advance the session or start network work.
+The standalone fixture player owns its own timer instead of using this pump.
+
+An [account scope](../cmd/my-bilibili/client_scope.go) owns the browser,
+recommendation feed and [cover worker](../cmd/my-bilibili/client_cover.go).
+The [client core](../cmd/my-bilibili/client_core.go) checks the scope before
+processing results. A [queued video](../cmd/my-bilibili/client_video.go) waits
+for the previous video and cover worker to finish. Each tick advances the
+active session before updating [danmaku](../cmd/my-bilibili/client_danmaku.go)
+and [history](../cmd/my-bilibili/client_history.go).
+
+The [navigation ID](../internal/desktop/client_navigation.go) pairs the scope
+revision with a visit sequence. A video session also checks the playback
+generation when replacing its engine. These checks distinguish a new account,
+a new visit to the same video and a quality change within a visit. Back restores
+the originating list's focus and scroll position only in the same scope.
+
+The [mpv surface](../internal/adapters/mpv/surface.go) polls for frames at
+30 Hz on a separate thread. It renders into a pair of 640×360 software buffers
+and wakes the mounted view when a frame is ready. The UI thread creates the
+retained bitmap on the first frame. Subsequent [paint callbacks](../internal/adapters/mpv/presentation.go)
+reuse it and retry if the renderer still owns the back buffer. Unmounting the
+view detaches its wake-up handler. Danmaku uses playback-position samples
+independently of these repaints.
 
 ## Async contract requirements
 

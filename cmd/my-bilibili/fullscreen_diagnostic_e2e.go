@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	gui "github.com/egoist/mygo/ui"
 )
 
 const fullscreenEventLimit = 64
@@ -87,9 +86,11 @@ func (f *fullscreenTelemetry) snapshot() fullscreenObservation {
 	}
 	return fullscreenObservation{SchemaVersion: 1, Sequence: f.sequence, Requests: f.requests, DidEnter: f.didEnter, DidExit: f.didExit, Dropped: f.sequence - uint64(len(events)), Events: events}
 }
-func (a *application) renderFullscreen(c *gui.Context) {
+func (a *application) renderFullscreen() {
 	// This is a render-cached copy of prior recorded events. Reading the node
 	// does not query native state, acknowledge an action, or trigger a new one.
-	data, _ := json.Marshal(a.fullscreen.snapshot())
-	gui.Text(c.Key("e2e-fullscreen"), string(data)).Absolute().Left(-20000).Top(-20000).Size(1, 1)
+	automationText("e2e-fullscreen", func() string {
+		data, _ := json.Marshal(a.fullscreen.snapshot())
+		return string(data)
+	})
 }

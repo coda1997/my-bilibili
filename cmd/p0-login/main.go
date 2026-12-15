@@ -51,6 +51,7 @@ type backend struct {
 	close   func()
 	before  func(*gui.Context)
 	after   func(*gui.Context, *application)
+	updated func(account.State)
 }
 type receipt struct {
 	Event    string        `json:"event"`
@@ -107,8 +108,8 @@ func (a *application) emit(event string, s account.State) {
 func (a *application) requestClose(discard bool) {
 	if a.manager.RequestClose(discard) && a.window != nil {
 		a.queueClose()
-	} else if a.window != nil {
-		a.window.Invalidate()
+	} else if a.view != nil {
+		a.view.Refresh()
 	}
 }
 func (a *application) queueClose() {
@@ -139,23 +140,24 @@ func (a *application) observe() {
 			a.requestClose(false)
 		}
 	}
-	if a.manager.Snapshot().Phase == account.Done {
+	state := a.manager.Snapshot()
+	a.view.Refresh()
+	if a.backend.updated != nil {
+		a.backend.updated(state)
+	}
+	if state.Phase == account.Done {
 		a.queueClose()
 	}
 }
-func (a *application) render(c *gui.Context) {
+func (a *application) render() {
+	ctx := gui.Current()
 	if a.backend.before != nil {
-		a.backend.before(c)
+		a.backend.before(ctx)
 	}
-	s := a.manager.Snapshot()
-	a.view.Render(c)
+	a.view.Render()
 	if a.backend.after != nil {
-		a.backend.after(c, a)
+		a.backend.after(ctx, a)
 	}
-	if s.Phase == account.Done {
-		a.queueClose()
-	}
-	c.After(100 * time.Millisecond)
 }
 func run(args []string, out, diagnostics io.Writer) int {
 	o, err := parseOptions(args, syntheticBuild)
@@ -186,7 +188,7 @@ func run(args []string, out, diagnostics io.Writer) int {
 		a.window.OnClose(func(e *mygo.CloseEvent) {
 			if !a.manager.RequestClose(false) {
 				e.PreventDefault()
-				a.window.Invalidate()
+				a.view.Refresh()
 			}
 		})
 		a.window.OnClosed(func() {
@@ -200,7 +202,7 @@ func run(args []string, out, diagnostics io.Writer) int {
 			if !a.manager.RequestClose(false) {
 				e.PreventDefault()
 				a.window.Show()
-				a.window.Invalidate()
+				a.view.Refresh()
 			}
 		})
 		stopState = watchState(a.manager.Snapshot, func() { a.window.Update(a.observe) }, 100*time.Millisecond)

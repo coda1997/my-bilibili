@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
@@ -87,18 +88,18 @@ func newHarness() *harness {
 	}}}
 	h.view = &View{Player: h.player, DoubleClickInterval: 500 * time.Millisecond, Fullscreen: func() bool { return h.full }, SetFullscreen: func(b bool) { h.full = b; h.fullscreenCalls++ }, Surface: func(c *gui.Context, w, hgt float32) {
 		h.surfaceW, h.surfaceH = w, hgt
-		gui.Box(c).Size(w, hgt).Label("Injected surface")
+		gui.Box().Style(style.Width(w), style.Height(hgt)).Label("Injected surface")
 	}}
-	h.view.Now = func() time.Time {
-		if h.ui == nil {
-			return time.Unix(0, 0)
-		}
-		return h.ui.Now()
-	}
 	h.ui = gui.NewTester(h.view.Render, 1120, 760)
 	h.view.active()
 	return h
 }
+
+func (harness *harness) refresh() {
+	harness.view.Refresh()
+	harness.ui.Frame()
+}
+
 func rect(t *testing.T, h *harness, label string) gui.Rect {
 	t.Helper()
 	r, ok := h.ui.Find(label)
@@ -109,7 +110,7 @@ func rect(t *testing.T, h *harness, label string) gui.Rect {
 }
 func access(t *testing.T, h *harness, label string) gui.AccessInfo {
 	t.Helper()
-	a, ok := h.ui.Access(label)
+	a, ok := h.ui.AccessNamed(label)
 	if !ok {
 		t.Fatalf("missing accessibility %q", label)
 	}
@@ -130,7 +131,13 @@ func wantCalls(t *testing.T, h *harness, want ...call) {
 func videoClick(t *testing.T, h *harness) {
 	t.Helper()
 	r := rect(t, h, "Video surface")
-	h.ui.ClickAt(r.X+r.W/2, r.Y+30)
+	h.ui.ClickAt(gui.Point{X: r.X + r.W/2, Y: r.Y + 30})
+}
+
+func secondVideoClick(t *testing.T, harness *harness) {
+	t.Helper()
+	video := rect(t, harness, "Video surface")
+	harness.ui.ClickCount(gui.Point{X: video.X + video.W/2, Y: video.Y + 30}, 2)
 }
 
 func TestResponsiveLayoutAndFullscreenPreservePlayer(t *testing.T) {
@@ -140,7 +147,7 @@ func TestResponsiveLayoutAndFullscreenPreservePlayer(t *testing.T) {
 		w, h int
 		wide bool
 	}{{1120, 760, true}, {1048, 760, true}, {1047, 760, false}, {800, 600, false}} {
-		h.ui.SetSize(size.w, size.h)
+		h.ui.Resize(float32(size.w), float32(size.h))
 		video, part := rect(t, h, "Video surface"), rect(t, h, "P1 · First · playing")
 		if size.wide {
 			if part.X < video.X+video.W {
@@ -179,9 +186,9 @@ func TestResponsiveLayoutAndFullscreenPreservePlayer(t *testing.T) {
 		}
 	}
 	h.full = true
-	h.ui.Frame()
+	h.refresh()
 	h.full = false
-	h.ui.Frame()
+	h.refresh()
 	if !reflect.DeepEqual(before, h.player.state) || len(h.player.calls) != 0 || h.fullscreenCalls != 4 {
 		t.Fatal("layout/fullscreen changed player")
 	}
@@ -195,7 +202,7 @@ func TestControlsMenusAndErrors(t *testing.T) {
 	wantCalls(t, h, call{name: "toggle"}, call{name: "next"}, call{name: "mute"})
 	click(t, h, "Parts")
 	click(t, h, "P2 · Second")
-	if h.view.partsOpen || h.player.calls[len(h.player.calls)-1].part != "part-2" {
+	if h.view.partsOpen.Peek() || h.player.calls[len(h.player.calls)-1].part != "part-2" {
 		t.Fatal("part selection")
 	}
 	for _, rate := range []struct {
@@ -204,7 +211,7 @@ func TestControlsMenusAndErrors(t *testing.T) {
 	}{{"0.5×", .5}, {"0.75×", .75}, {"1×", 1}, {"1.25×", 1.25}, {"1.5×", 1.5}, {"2×", 2}} {
 		click(t, h, "Playback speed")
 		click(t, h, "Set speed "+rate.label)
-		if h.view.speedOpen || h.player.calls[len(h.player.calls)-1] != (call{name: "rate", value: rate.value}) {
+		if h.view.speedOpen.Peek() || h.player.calls[len(h.player.calls)-1] != (call{name: "rate", value: rate.value}) {
 			t.Fatalf("rate %v: %+v", rate, h.player.calls)
 		}
 	}
@@ -217,7 +224,7 @@ func TestControlsMenusAndErrors(t *testing.T) {
 	h.player.state.SelectionError = catalog.Unavailable
 	h.player.state.Playback.State = playback.Failed
 	h.player.state.Playback.Error = playback.Unsupported
-	h.ui.Frame()
+	h.refresh()
 	rect(t, h, "Playing: P1 · First")
 	rect(t, h, "P2 · Second · requested")
 	if !access(t, h, "Next").Disabled {
@@ -239,17 +246,48 @@ func TestControlsMenusAndErrors(t *testing.T) {
 func TestSingleAndDoubleVideoClicks(t *testing.T) {
 	t.Run("single delayed", func(t *testing.T) {
 		h := newHarness()
+		start := h.view.now()
 		videoClick(t, h)
-		h.ui.Advance(499 * time.Millisecond)
+		h.ui.Advance(499*time.Millisecond - h.view.now().Sub(start) - 16*time.Millisecond)
+		if elapsed := h.view.now().Sub(start); elapsed != 499*time.Millisecond {
+			t.Fatalf("clock before delayed click = %v", elapsed)
+		}
 		wantCalls(t, h)
 		h.ui.Advance(20 * time.Millisecond)
 		wantCalls(t, h, call{name: "toggle"})
 	})
+	t.Run("resize preserves single click deadline", func(t *testing.T) {
+		harness := newHarness()
+		defer harness.ui.Close()
+		videoClick(t, harness)
+		harness.ui.Advance(200 * time.Millisecond)
+		harness.ui.Resize(800, 600)
+		wantCalls(t, harness)
+		harness.ui.Advance(300 * time.Millisecond)
+		wantCalls(t, harness, call{name: "toggle"})
+		harness.ui.Advance(time.Second)
+		wantCalls(t, harness, call{name: "toggle"})
+	})
+	for _, change := range []string{"video", "generation"} {
+		t.Run("resize cancels click after changing "+change, func(t *testing.T) {
+			harness := newHarness()
+			defer harness.ui.Close()
+			videoClick(t, harness)
+			if change == "video" {
+				harness.player.state.Video.ID = "other-video"
+			} else {
+				harness.player.state.Playback.Generation++
+			}
+			harness.ui.Resize(800, 600)
+			harness.ui.Advance(time.Second)
+			wantCalls(t, harness)
+		})
+	}
 	t.Run("double fullscreen only", func(t *testing.T) {
 		h := newHarness()
 		videoClick(t, h)
 		h.ui.Advance(100 * time.Millisecond)
-		videoClick(t, h)
+		secondVideoClick(t, h)
 		h.ui.Advance(time.Second)
 		wantCalls(t, h)
 		if !h.full || h.fullscreenCalls != 1 {
@@ -269,7 +307,7 @@ func TestSingleAndDoubleVideoClicks(t *testing.T) {
 		videoClick(t, h)
 		h.ui.Advance(time.Second)
 		wantCalls(t, h)
-		if h.view.partsOpen {
+		if h.view.partsOpen.Peek() {
 			t.Fatal("popup remains open")
 		}
 	})
@@ -292,10 +330,10 @@ func TestKeyboardRoutingAndPopupEscape(t *testing.T) {
 		t.Fatalf("focused slider key stolen: %+v", h.player.calls)
 	}
 	h.full = true
-	h.ui.Frame()
+	h.refresh()
 	click(t, h, "Parts")
 	h.ui.Key(0, gui.KeyEscape)
-	if h.view.partsOpen || !h.full {
+	if h.view.partsOpen.Peek() || !h.full {
 		t.Fatal("escape must dismiss popup first")
 	}
 	h.ui.Key(0, gui.KeyEscape)
@@ -304,21 +342,70 @@ func TestKeyboardRoutingAndPopupEscape(t *testing.T) {
 	}
 }
 
+func TestPlayerSliderPageKeys(t *testing.T) {
+	harness := newHarness()
+	defer harness.ui.Close()
+	for _, label := range []string{"Seek position", "Volume"} {
+		if err := harness.ui.Focus(label); err != nil {
+			t.Fatal(err)
+		}
+		harness.ui.Key(gui.Shift, gui.KeyPageUp)
+		harness.ui.Key(0, gui.KeyPageUp)
+		harness.ui.Key(0, gui.KeyPageDown)
+	}
+	wantCalls(t, harness, call{name: "seek", value: 2}, call{name: "seek", value: 0}, call{name: "volume", value: .3}, call{name: "volume", value: .1})
+	harness.player.calls = nil
+	harness.player.state.Playback.Duration = 750 * time.Millisecond
+	harness.player.state.Playback.Position = 600 * time.Millisecond
+	harness.refresh()
+	if err := harness.ui.Focus("Seek position"); err != nil {
+		t.Fatal(err)
+	}
+	harness.ui.Key(0, gui.KeyPageUp)
+	harness.player.state.Resuming = true
+	harness.refresh()
+	harness.ui.Key(0, gui.KeyPageDown)
+	wantCalls(t, harness, call{name: "seek", value: .7})
+}
+
+func TestSeekCaptureRetiresOnDurationChange(t *testing.T) {
+	harness := newHarness()
+	defer harness.ui.Close()
+	point := rect(t, harness, "Seek position").Center()
+	harness.ui.Press(point, 0)
+	wantCalls(t, harness, call{name: "seek", value: 5})
+	harness.player.state.Playback.Duration = 8 * time.Second
+	harness.player.state.Playback.Position = 2 * time.Second
+	harness.refresh()
+	if seek := access(t, harness, "Seek position"); seek.Now != 2 || seek.Max != 8 {
+		t.Fatalf("duration correction retained drag target: %+v", seek)
+	}
+	point.X += 30
+	harness.ui.MoveTo(point)
+	harness.ui.Release(point)
+	harness.player.state.Playback.Position = 3 * time.Second
+	harness.refresh()
+	if seek := access(t, harness, "Seek position"); seek.Now != 3 {
+		t.Fatalf("old capture blocked subsequent position: %+v", seek)
+	}
+	wantCalls(t, harness, call{name: "seek", value: 5})
+}
+
 func TestSliderCaptureSamplesAndReplacement(t *testing.T) {
 	for _, label := range []string{"Seek position", "Volume"} {
 		t.Run(label, func(t *testing.T) {
 			h := newHarness()
 			r := rect(t, h, label)
 			x, y := r.X+r.W/2, r.Y+r.H/2
-			h.ui.Press(x, y)
-			h.ui.Move(x, y+100)
+			h.ui.Press(gui.Point{X: x, Y: y}, 0)
+			h.ui.MoveTo(gui.Point{X: x, Y: y + 100})
 			if len(h.player.calls) != 1 {
 				t.Fatalf("press=%+v", h.player.calls)
 			}
 			h.player.state.Playback.Position = 2 * time.Second
 			h.player.state.Volume = .8
-			h.ui.Frame()
-			h.ui.Frame()
+			h.refresh()
+			h.refresh()
 			held := 5.
 			if label == "Volume" {
 				held = .5
@@ -326,8 +413,8 @@ func TestSliderCaptureSamplesAndReplacement(t *testing.T) {
 			if a := access(t, h, label); a.Now != held || len(h.player.calls) != 1 {
 				t.Fatalf("held=%v calls=%+v", a.Now, h.player.calls)
 			}
-			h.ui.Release(x, y+100)
-			h.ui.Frame()
+			h.ui.Release(gui.Point{X: x, Y: y + 100})
+			h.refresh()
 			want := 2.
 			if label == "Volume" {
 				want = .8
@@ -335,15 +422,15 @@ func TestSliderCaptureSamplesAndReplacement(t *testing.T) {
 			if a := access(t, h, label); a.Now != want || len(h.player.calls) != 1 {
 				t.Fatalf("release=%v calls=%+v", a.Now, h.player.calls)
 			}
-			h.ui.Press(x, y)
+			h.ui.Press(gui.Point{X: x, Y: y}, 0)
 			count := len(h.player.calls)
 			h.player.state.Playback.Generation++
 			h.player.state.Playback.Position = 3 * time.Second
 			h.player.state.Volume = .7
-			h.ui.Frame()
-			h.ui.Move(x+20, y)
-			h.ui.Release(x+20, y)
-			h.ui.Frame()
+			h.refresh()
+			h.ui.MoveTo(gui.Point{X: x + 20, Y: y})
+			h.ui.Release(gui.Point{X: x + 20, Y: y})
+			h.refresh()
 			want = 3.
 			if label == "Volume" {
 				want = .7
@@ -360,7 +447,7 @@ func TestOverlayClockAndState(t *testing.T) {
 		t.Run(string(state), func(t *testing.T) {
 			h := newHarness()
 			h.player.state.Playback.State = state
-			h.ui.Frame()
+			h.refresh()
 			h.ui.Advance(3100 * time.Millisecond)
 			_, visible := h.ui.Find("Seek position")
 			if visible != (state != playback.Playing) {
@@ -368,7 +455,7 @@ func TestOverlayClockAndState(t *testing.T) {
 			}
 			if state == playback.Playing {
 				r := rect(t, h, "Video surface")
-				h.ui.Move(r.X+20, r.Y+20)
+				h.ui.MoveTo(gui.Point{X: r.X + 20, Y: r.Y + 20})
 				h.ui.Frame()
 				rect(t, h, "Seek position")
 			}
@@ -378,21 +465,21 @@ func TestOverlayClockAndState(t *testing.T) {
 		t.Run(keep, func(t *testing.T) {
 			h := newHarness()
 			h.player.state.Playback.State = playback.Playing
-			h.ui.Frame()
+			h.refresh()
 			switch keep {
 			case "hover":
 				r := rect(t, h, "Play")
-				h.ui.Move(r.X+r.W/2, r.Y+r.H/2)
+				h.ui.MoveTo(r.Center())
 			case "focus":
 				click(t, h, "Play")
-				h.ui.Move(0, 0)
+				h.ui.MoveTo(gui.Point{})
 			case "drag":
 				r := rect(t, h, "Seek position")
-				h.ui.Press(r.X+r.W/2, r.Y+r.H/2)
-				h.ui.Move(0, 0)
+				h.ui.Press(r.Center(), 0)
+				h.ui.MoveTo(gui.Point{})
 			case "popup":
 				click(t, h, "Parts")
-				h.ui.Move(0, 0)
+				h.ui.MoveTo(gui.Point{})
 			}
 			h.ui.Advance(3100 * time.Millisecond)
 			rect(t, h, "Seek position")
@@ -405,8 +492,8 @@ func TestSampledUpdatesAndDisabledControls(t *testing.T) {
 	h.player.state.Playback.Position = 2500 * time.Millisecond
 	h.player.state.Volume = .75
 	h.player.state.Rate = 1.5
-	h.ui.Frame()
-	h.ui.Frame()
+	h.refresh()
+	h.refresh()
 	wantCalls(t, h)
 	if access(t, h, "Seek position").Now != 2.5 || access(t, h, "Volume").Now != .75 {
 		t.Fatal("sample not presented")
@@ -415,7 +502,7 @@ func TestSampledUpdatesAndDisabledControls(t *testing.T) {
 		for _, duration := range []time.Duration{0, 10 * time.Second} {
 			h.player.state.Playback.State = state
 			h.player.state.Playback.Duration = duration
-			h.ui.Frame()
+			h.refresh()
 			seekEnabled := duration > 0 && (state == playback.Ready || state == playback.Paused || state == playback.Playing)
 			if access(t, h, "Seek position").Disabled == seekEnabled {
 				t.Fatalf("seek disabled state=%s duration=%s", state, duration)
@@ -434,12 +521,12 @@ func TestShortcutClampsAndRepeatedToggle(t *testing.T) {
 	h := newHarness()
 	h.player.state.Playback.Position = 9 * time.Second
 	h.player.state.Volume = .99
-	h.ui.Frame()
+	h.refresh()
 	h.ui.Key(0, gui.KeyRight)
 	h.ui.Key(0, gui.KeyUp)
 	h.player.state.Playback.Position = time.Second
 	h.player.state.Volume = .01
-	h.ui.Frame()
+	h.refresh()
 	h.ui.Key(0, gui.KeyLeft)
 	h.ui.Key(0, gui.KeyDown)
 	wantCalls(t, h, call{name: "seek", value: 10}, call{name: "volume", value: 1}, call{name: "seek", value: 0}, call{name: "volume", value: 0})

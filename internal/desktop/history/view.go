@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/history"
@@ -38,23 +39,36 @@ const (
 type View struct {
 	controller  Controller
 	actions     Actions
-	list        *gui.ListState
+	list        *gui.ListElement[catalog.PartRef, catalog.PartRef]
+	scroll      *gui.ScrollState
+	paneSize    gui.Size
+	first, last int
+	status      *gui.Signal[historyStatus]
+	rows        *gui.Signal[[]history.Record]
+	closing     bool
 	confirm     confirmation
 	ref         catalog.PartRef
+	popup       *gui.Signal[bool]
 	actionError string
 	closed      bool
-	epoch       uint64
 	opening     catalog.PartRef
 	replay      bool
 	restore     catalog.PartRef
 	focusReplay bool
 }
 
+type historyStatus struct {
+	phase                       history.Phase
+	message, actionError        string
+	mutable, empty, reset, busy bool
+	dirty                       bool
+}
+
 func New(controller Controller, actions Actions) (*View, error) {
 	if controller == nil || actions.Continue == nil || actions.Replay == nil || actions.RequestClose == nil {
 		return nil, history.Invalid
 	}
-	return &View{controller: controller, actions: actions, list: &gui.ListState{}}, nil
+	return &View{controller: controller, actions: actions, scroll: gui.NewScrollState()}, nil
 }
 
 func storageText(s history.State, closing bool) string {
@@ -107,37 +121,66 @@ func safeAction(err error) string {
 	return "操作未完成，请重试。"
 }
 
-func (v *View) action(c *gui.Context, fn func() error) {
-	if v.closed {
+func (v *View) action(fn func() error) {
+	if v.status == nil {
 		return
 	}
 	v.actionError = ""
-	if err := fn(); err != nil {
+	if err := fn(); err != nil && v.status != nil {
 		v.actionError = safeAction(err)
 	}
-	c.Invalidate()
+	v.Refresh()
 }
 
-func (v *View) ask(c *gui.Context, anchor gui.Element, kind confirmation, question string, disabled bool, fn func() error) {
-	wasOpen := v.confirm == kind
-	open := wasOpen
-	key := map[confirmation]string{deleteRecord: "history-delete-confirmation", clearRecords: "history-clear-confirmation", resetRecords: "history-reset-confirmation"}[kind]
-	gui.Popover(c.Key(key), anchor, &open, func() {
-		gui.Column(c).Width(240).Gap(8).Children(func() {
-			gui.Text(c, question).Width(240).FontSize(13)
-			if gui.Button(c.Key("confirm"), "确认").Width(240).Height(32).Disabled(disabled).Clicked() {
-				v.confirm = noConfirmation
-				v.action(c, fn)
-			}
-			if gui.Button(c.Key("cancel"), "取消").Width(240).Height(32).Clicked() {
-				v.confirm = noConfirmation
-				c.Invalidate()
-			}
+func (v *View) dismiss() {
+	open := v.popup
+	v.confirm, v.ref, v.popup = noConfirmation, catalog.PartRef{}, nil
+	if open != nil {
+		open.Set(false)
+	}
+}
+
+func (v *View) ask(anchor gui.Element, kind confirmation, ref catalog.PartRef, disabled func() bool, fn func() error) {
+	var key, question string
+	switch kind {
+	case deleteRecord:
+		key, question = "history-delete-confirmation", "确认删除这条本地播放记录？"
+	case clearRecords:
+		key, question = "history-clear-confirmation", "确认清空这台设备上的全部历史记录？"
+	case resetRecords:
+		key, question = "history-reset-confirmation", "重置会删除这台设备上的历史记录，是否继续？"
+	}
+	status := v.status
+	open := gui.NewSignal(v.confirm == kind && v.ref == ref)
+	if open.Peek() {
+		v.popup = open
+	}
+	anchor.Disabled(disabled).OnClick(func() {
+		if v.status != status {
+			return
+		}
+		v.dismiss()
+		v.confirm, v.ref, v.popup = kind, ref, open
+		open.Set(true)
+	})
+	gui.Watch(open.Get, func(shown, _ bool) {
+		if !shown && v.popup == open {
+			v.dismiss()
+		}
+	})
+	gui.Popover(anchor, open, func(panel gui.Element) {
+		panel.Key(key)
+		gui.Column().Style(style.Width(240), style.Gap(8)).Children(func() {
+			gui.Text(question).Style(style.Width(240), style.FontSize(13))
+			gui.Button("确认").Key("confirm").Style(style.Width(240), style.Height(32)).Disabled(disabled).OnClick(func() {
+				if v.status == status && v.popup == open && open.Peek() {
+					v.dismiss()
+					v.action(fn)
+				}
+			})
+			gui.Button("取消").Key("cancel").Style(style.Width(240), style.Height(32)).OnClick(func() { open.Set(false) })
 		})
 	})
-	if wasOpen && !open {
-		v.confirm = noConfirmation
-	}
 }
 
 func progress(position, duration time.Duration) string {
@@ -158,156 +201,213 @@ func (v *View) RestoreRecord(ref catalog.PartRef, replay bool) bool {
 	return true
 }
 
-func (v *View) open(c *gui.Context, record history.Record, replay bool) {
+func (v *View) open(record history.Record, replay bool) {
+	if v.status == nil || !v.status.Peek().mutable || record.Ref == (catalog.PartRef{}) {
+		return
+	}
 	v.opening, v.replay = record.Ref, replay
 	action := v.actions.Continue
 	if replay {
 		action = v.actions.Replay
 	}
-	v.action(c, func() error { return action(record) })
+	v.action(func() error { return action(record) })
 	v.opening, v.replay = catalog.PartRef{}, false
 }
 
-func (v *View) Render(c *gui.Context, width, height float32, closing bool) {
+func (v *View) snapshot() ([]history.Record, historyStatus) {
+	state := v.controller.State()
+	return state.Records, historyStatus{
+		phase: state.Phase, message: storageText(state, v.closing), actionError: v.actionError,
+		mutable: !v.closing && (state.Phase == history.Ready || state.Phase == history.Failed && state.Dirty),
+		reset:   !v.closing && state.Phase == history.Failed && (state.Error == history.Corrupt || state.Error == history.UnsupportedVersion),
+		empty:   len(state.Records) == 0, busy: state.Busy, dirty: state.Dirty,
+	}
+}
+
+func (v *View) validConfirmation(records []history.Record, status historyStatus) bool {
+	switch v.confirm {
+	case deleteRecord:
+		return status.mutable && slices.ContainsFunc(records, func(record history.Record) bool { return record.Ref == v.ref })
+	case clearRecords:
+		return status.mutable && !status.empty
+	case resetRecords:
+		return status.reset
+	default:
+		return true
+	}
+}
+
+func (v *View) Refresh() {
+	if v.status == nil {
+		return
+	}
+	records, status := v.snapshot()
+	if !v.validConfirmation(records, status) {
+		v.dismiss()
+	}
+	v.status.Set(status)
+	v.rows.Set(records)
+}
+
+func (v *View) Render(_ *gui.Context, width, height float32, closing bool) {
 	if v.closed {
 		return
 	}
-	s := v.controller.State()
-	rows := slices.Clone(s.Records)
-	epoch := v.epoch
-	restore := v.restore
-	restoreIndex := -1
-	if restore != (catalog.PartRef{}) {
-		restoreIndex = slices.IndexFunc(rows, func(row history.Record) bool { return row.Ref == restore })
-		first, last := v.list.Visible()
-		if restoreIndex >= 0 && (restoreIndex < first || restoreIndex > last) {
-			v.list.ScrollIntoView(restoreIndex)
+	size := gui.Size{Width: width, Height: height}
+	if size != v.paneSize {
+		v.paneSize = size
+		v.first, v.last = 0, 0
+	}
+	v.closing = closing
+	records, initial := v.snapshot()
+	if !v.validConfirmation(records, initial) {
+		v.confirm, v.ref, v.popup = noConfirmation, catalog.PartRef{}, nil
+	}
+	status := gui.NewSignal(initial)
+	v.status, v.rows = status, gui.NewSignalFunc(records, slices.Equal[[]history.Record])
+	gui.OnCleanup(func() {
+		if v.status == status {
+			v.status, v.list, v.rows, v.popup = nil, nil, nil, nil
 		}
-	}
-	mutable := !closing && (s.Phase == history.Ready || s.Phase == history.Failed && s.Dirty)
-	if !mutable && v.confirm != resetRecords || v.confirm == deleteRecord && !slices.ContainsFunc(rows, func(record history.Record) bool { return record.Ref == v.ref }) {
-		v.confirm = noConfirmation
-	}
-	if v.confirm == resetRecords && (closing || s.Error != history.Corrupt && s.Error != history.UnsupportedVersion) {
-		v.confirm = noConfirmation
-	}
-	v.list.Key = func(i int) any { return rows[i].Ref }
-	v.list.Label = func(i int) string { return rows[i].Title + " · " + rows[i].PartTitle }
-	width, height = max(width, 1), max(height, 1)
+	})
 	content := max(width-24, 1)
-	theme := c.Theme()
-	gui.Column(c.Key("history-pane")).Size(width, height).Padding(12).Gap(10).Children(func() {
-		gui.Text(c, "本地历史记录").FontSize(18).TextColor(theme.Text)
-		clearButton := gui.Button(c.Key("history-clear"), "清空历史记录…").Width(content).Height(32).Disabled(!mutable || len(rows) == 0)
-		if clearButton.Clicked() {
-			v.confirm = clearRecords
-			c.Invalidate()
-		}
-		v.ask(c, clearButton, clearRecords, "确认清空这台设备上的全部历史记录？", !mutable, v.controller.Clear)
-		if text := storageText(s, closing); text != "" {
-			gui.Text(c.Key("history-error"), text).Width(content).FontSize(12).TextColor(theme.Danger)
-		}
-		if v.actionError != "" {
-			gui.Text(c.Key("history-action-error"), v.actionError).Width(content).FontSize(12).TextColor(theme.Danger)
-		}
-		if s.Phase == history.Initial || s.Phase == history.Loading {
-			gui.Text(c, "正在读取本地历史记录…").Width(content).FontSize(12).TextColor(theme.TextMuted)
-		}
-		if s.Phase == history.Closing {
-			gui.Text(c, "正在结束历史记录操作…").Width(content).FontSize(12).TextColor(theme.TextMuted)
-		}
-		if s.Phase == history.Ready && len(rows) == 0 {
-			gui.Text(c.Key("history-empty"), "还没有播放记录。").Width(content).FontSize(12).TextColor(theme.TextMuted)
-		}
-		if s.Phase == history.Failed {
-			if gui.Button(c.Key("history-retry"), "重试").Width(content).Height(32).Disabled(s.Busy).Clicked() {
-				v.action(c, v.controller.Retry)
-			}
-			if !closing && (s.Error == history.Corrupt || s.Error == history.UnsupportedVersion) {
-				resetButton := gui.Button(c.Key("history-reset"), "重置历史记录…").Width(content).Height(32).Disabled(s.Busy)
-				if resetButton.Clicked() {
-					v.confirm = resetRecords
-					c.Invalidate()
-				}
-				v.ask(c, resetButton, resetRecords, "重置会删除这台设备上的历史记录，是否继续？", s.Busy, v.controller.ResetCorrupt)
-			}
-			if s.Dirty {
-				if gui.Button(c.Key("history-discard-close"), "不确认保存并关闭").Width(content).Height(32).Disabled(s.Busy).Clicked() {
-					v.actions.RequestClose(true)
-				}
-			} else if !closing {
-				if gui.Button(c.Key("history-close"), "关闭应用").Width(content).Height(32).Clicked() {
-					v.actions.RequestClose(false)
-				}
-			}
-		}
-		if v.closed {
-			return
-		}
-		list := gui.List(c.Key("history-records"), v.list, len(rows)).Width(content).Grow(1).Label("本地历史列表")
-		list.Rows(func(row gui.ListRow) {
-			if v.closed || epoch != v.epoch {
-				return
-			}
-			rc, record := row.Context, rows[row.Index]
-			key := "-" + string(record.Ref.Video) + "-" + string(record.Ref.Part)
-			gui.Column(rc).Width(content).PaddingY(8).Gap(5).Children(func() {
-				gui.Text(rc, record.Title).Width(content).MaxLines(2).FontSize(13).TextColor(theme.Text)
-				gui.Text(rc, record.PartTitle).Width(content).SingleLine().FontSize(12).TextColor(theme.TextMuted)
-				text := progress(record.Position, record.Duration)
-				if record.Completed {
-					text += " · 已看完"
-				}
-				gui.Text(rc, text).Width(content).FontSize(12).TextColor(theme.TextMuted)
-				restoreRow := record.Ref == v.restore && mutable
-				if !record.Completed {
-					resume := gui.Button(rc.Key("history-continue"+key), "继续播放").Width(content).Height(30).Disabled(!mutable)
-					if restoreRow && !v.focusReplay {
-						resume.Focus()
-						v.restore = catalog.PartRef{}
-					}
-					if resume.Clicked() {
-						v.open(c, record, false)
-					}
-				}
-				if v.closed || epoch != v.epoch {
-					return
-				}
-				replay := gui.Button(rc.Key("history-replay"+key), "从头播放").Width(content).Height(30).Disabled(!mutable)
-				if restoreRow && (v.focusReplay || record.Completed) {
-					replay.Focus()
-					v.restore = catalog.PartRef{}
-				}
-				if replay.Clicked() {
-					v.open(c, record, true)
-				}
-				if v.closed || epoch != v.epoch {
-					return
-				}
-				remove := gui.Button(rc.Key("history-delete"+key), "删除记录…").Width(content).Height(30).Disabled(!mutable)
-				if remove.Clicked() {
-					v.confirm, v.ref = deleteRecord, record.Ref
-					c.Invalidate()
-				}
-				if v.ref == record.Ref {
-					v.ask(rc, remove, deleteRecord, "确认删除这条本地播放记录？", !mutable, func() error { return v.controller.Delete(record.Ref) })
+	button := style.Of(style.Width(content), style.Height(32))
+	muted := style.Of(style.Width(content), style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+	danger := style.Of(style.Width(content), style.FontSize(12), style.TextColor(style.Palette.Danger))
+	gui.Column().Key("history-pane").Style(style.Width(max(width, 1)), style.Height(max(height, 1)), style.Padding(12), style.Gap(10)).Children(func() {
+		gui.Text("本地历史记录").Style(style.FontSize(18), style.TextColor(style.Palette.Text))
+		clearButton := gui.Button("清空历史记录…").Key("history-clear").Style(button)
+		v.ask(clearButton, clearRecords, catalog.PartRef{}, func() bool { return !status.Get().mutable || status.Get().empty }, func() error { return v.controller.Clear() })
+		gui.Show(func() bool { return status.Get().message != "" }, func() {
+			gui.Text(func() string { return status.Get().message }).Key("history-error").Style(danger)
+		})
+		gui.Show(func() bool { return status.Get().actionError != "" }, func() {
+			gui.Text(func() string { return status.Get().actionError }).Key("history-action-error").Style(danger)
+		})
+		gui.Show(func() bool { return status.Get().phase == history.Initial || status.Get().phase == history.Loading }, func() {
+			gui.Text("正在读取本地历史记录…").Style(muted)
+		})
+		gui.Show(func() bool { return status.Get().phase == history.Closing }, func() {
+			gui.Text("正在结束历史记录操作…").Style(muted)
+		})
+		gui.Show(func() bool { return status.Get().phase == history.Ready && status.Get().empty }, func() {
+			gui.Text("还没有播放记录。").Key("history-empty").Style(muted)
+		})
+		gui.Show(func() bool { return status.Get().phase == history.Failed }, func() {
+			busy := func() bool { return status.Get().busy }
+			gui.Button("重试").Key("history-retry").Style(button).Disabled(busy).OnClick(func() {
+				v.action(func() error { return v.controller.Retry() })
+			})
+			gui.Show(func() bool { return status.Get().reset }, func() {
+				resetButton := gui.Button("重置历史记录…").Key("history-reset").Style(button)
+				v.ask(resetButton, resetRecords, catalog.PartRef{}, busy, func() error { return v.controller.ResetCorrupt() })
+			})
+			gui.Show(func() bool { return status.Get().dirty }, func() {
+				gui.Button("不确认保存并关闭").Key("history-discard-close").Style(button).Disabled(busy).OnClick(func() { v.requestClose(true) })
+			}, func() {
+				if !closing {
+					gui.Button("关闭应用").Key("history-close").Style(button).OnClick(func() { v.requestClose(false) })
 				}
 			})
 		})
-		if restore != (catalog.PartRef{}) && (restoreIndex < 0 || !mutable) && !v.closed && epoch == v.epoch {
-			v.restore = catalog.PartRef{}
-			list.Focus()
+		v.renderList(content)
+	})
+}
+
+func (v *View) requestClose(discard bool) {
+	if v.status != nil {
+		v.actions.RequestClose(discard)
+		v.Refresh()
+	}
+}
+
+func (v *View) renderList(content float32) {
+	rows, status := v.rows, v.status
+	refs := gui.NewMemoFunc(func() []catalog.PartRef {
+		records := rows.Get()
+		refs := make([]catalog.PartRef, len(records))
+		for index, record := range records {
+			refs[index] = record.Ref
 		}
+		return refs
+	}, slices.Equal[[]catalog.PartRef])
+	byRef := gui.NewMemoFunc(func() map[catalog.PartRef]history.Record {
+		records := rows.Get()
+		index := make(map[catalog.PartRef]history.Record, len(records))
+		for _, record := range records {
+			index[record.Ref] = record
+		}
+		return index
+	}, nil)
+	list := gui.List(refs, func(ref catalog.PartRef) catalog.PartRef { return ref }, func(ref catalog.PartRef, row gui.ListRow) {
+		if v.status != status {
+			return
+		}
+		current := gui.NewMemo(func() history.Record { return byRef.Get()[ref] })
+		row.Element().Label(func() string { return current.Get().Title + " · " + current.Get().PartTitle })
+		v.renderRow(content, ref, current)
+	})
+	list.Key("history-records").Label("本地历史列表").Style(style.Width(content), style.Grow(1), style.Height(0)).TabStop(false)
+	v.list = list
+	if v.restore != (catalog.PartRef{}) {
+		index := slices.Index(refs.Peek(), v.restore)
+		if index < 0 || !status.Peek().mutable {
+			v.restore = catalog.PartRef{}
+			list.AutoFocus()
+		} else if index < v.first || index >= v.last {
+			v.scroll = gui.NewScrollState()
+			list.ScrollTo(index, 0)
+		}
+	}
+	list.TrackScroll(v.scroll)
+}
+
+func (v *View) renderRow(content float32, ref catalog.PartRef, current *gui.Memo[history.Record]) {
+	key := "-" + string(ref.Video) + "-" + string(ref.Part)
+	status := v.status
+	disabled := func() bool { return !status.Get().mutable }
+	button := style.Of(style.Width(content), style.Height(30))
+	muted := style.Of(style.Width(content), style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+	gui.Column().Style(style.Width(content), style.PaddingY(8), style.Gap(5)).Children(func() {
+		gui.Text(func() string { return current.Get().Title }).Style(style.Width(content), style.MaxLines(2), style.FontSize(13), style.TextColor(style.Palette.Text))
+		gui.Text(func() string { return current.Get().PartTitle }).Style(muted, style.SingleLine(true))
+		gui.Text(func() string {
+			record := current.Get()
+			text := progress(record.Position, record.Duration)
+			if record.Completed {
+				text += " · 已看完"
+			}
+			return text
+		}).Style(muted)
+		gui.Show(func() bool { return !current.Get().Completed }, func() {
+			resume := gui.Button("继续播放").Key("history-continue" + key).Style(button).Disabled(disabled)
+			if ref == v.restore && !v.focusReplay {
+				v.restore = catalog.PartRef{}
+				resume.AutoFocus(gui.FocusOptions{PreventScroll: true})
+			}
+			resume.OnClick(func() { v.open(current.Peek(), false) })
+		})
+		replay := gui.Button("从头播放").Key("history-replay" + key).Style(button).Disabled(disabled)
+		if ref == v.restore && (v.focusReplay || current.Peek().Completed) {
+			v.restore = catalog.PartRef{}
+			replay.AutoFocus(gui.FocusOptions{PreventScroll: true})
+		}
+		replay.OnClick(func() { v.open(current.Peek(), true) })
+		remove := gui.Button("删除记录…").Key("history-delete" + key).Style(button)
+		v.ask(remove, deleteRecord, ref, disabled, func() error { return v.controller.Delete(ref) })
 	})
 }
 
 func (v *View) Hide() {
-	v.confirm, v.ref, v.actionError = noConfirmation, catalog.PartRef{}, ""
-	v.restore = catalog.PartRef{}
-	v.epoch++
+	if v.list != nil {
+		v.first, v.last = v.list.Visible()
+	}
+	v.dismiss()
+	v.restore, v.actionError = catalog.PartRef{}, ""
+	v.list, v.rows, v.status = nil, nil, nil
 }
 func (v *View) Close() {
 	v.Hide()
 	v.closed = true
-	v.controller, v.actions, v.list = nil, Actions{}, nil
+	v.controller, v.actions, v.scroll = nil, Actions{}, nil
 }

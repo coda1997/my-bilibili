@@ -1,10 +1,11 @@
-package main
+package liveverify
 
 import (
 	"context"
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -30,13 +31,13 @@ func (s verificationAccountStore) Load() (account.Material, error) {
 }
 func (verificationAccountStore) Save(account.Material) error { return account.ServiceRejected }
 func (verificationAccountStore) Delete() error               { return account.ServiceRejected }
-func (*verificationRun) AccountStore(store account.Store) account.Store {
+func (*Run) AccountStore(store account.Store) account.Store {
 	return verificationAccountStore{store: store}
 }
 
 type verificationAccount struct{ controller account.Controller }
 
-func (*verificationRun) AccountController(controller account.Controller) *verificationAccount {
+func (*Run) AccountController(controller account.Controller) *verificationAccount {
 	return &verificationAccount{controller: controller}
 }
 func (v *verificationAccount) Snapshot() account.State {
@@ -70,6 +71,23 @@ func (*verificationAccount) Begin() error          { return account.ServiceRejec
 func (*verificationAccount) RetrySave() error      { return account.ServiceRejected }
 func (*verificationAccount) Logout() error         { return account.ServiceRejected }
 func (*verificationAccount) DiscardUnsaved() error { return account.ServiceRejected }
+
+// FilterCovers keeps the first two distinct covers seen in this launch. The
+// UI thread owns the IDs and supplies a scratch slice. The transport separately
+// limits actual requests across both launches.
+func (r *Run) FilterCovers(ids []string) []string {
+	accepted := ids[:0]
+	for _, id := range ids {
+		if !slices.Contains(r.coverIDs, id) {
+			if len(r.coverIDs) >= 2 {
+				continue
+			}
+			r.coverIDs = append(r.coverIDs, id)
+		}
+		accepted = append(accepted, id)
+	}
+	return accepted
+}
 
 type verificationCounts struct {
 	APIRequests, BootstrapRequests, CoverRequests, MediaOpens int
@@ -183,10 +201,10 @@ type verificationTransport struct {
 	cover  bool
 }
 
-func (r *verificationRun) APITransport(base http.RoundTripper) http.RoundTripper {
+func (r *Run) APITransport(base http.RoundTripper) http.RoundTripper {
 	return &verificationTransport{budget: r.budget, base: base}
 }
-func (r *verificationRun) CoverTransport(base http.RoundTripper) http.RoundTripper {
+func (r *Run) CoverTransport(base http.RoundTripper) http.RoundTripper {
 	return &verificationTransport{budget: r.budget, base: base, cover: true}
 }
 
@@ -311,7 +329,7 @@ type verificationOpener struct {
 	base   playback.Opener
 }
 
-func (r *verificationRun) Opener(base playback.Opener) playback.Opener {
+func (r *Run) Opener(base playback.Opener) playback.Opener {
 	return verificationOpener{budget: r.budget, base: base}
 }
 func (o verificationOpener) Open(ctx context.Context, input playback.Input) (playback.Engine, error) {

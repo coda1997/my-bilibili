@@ -187,60 +187,64 @@ func (s *syntheticClient) setup(a *clientApplication) {
 		}
 	})
 }
-func (s *syntheticClient) render(c *gui.Context, a *clientApplication) {
-	gui.Column(c.Key("e2e-client-controls")).Absolute().Left(-20000).Top(-20000).Children(func() {
-		if gui.Button(c.Key("e2e-close-window"), "Close synthetic window").Clicked() {
-			a.window.Close()
-		}
-		if gui.Button(c.Key("e2e-narrow"), "Narrow window").Clicked() {
-			a.window.SetContentSize(800, 600)
-		}
-		if gui.Button(c.Key("e2e-wide"), "Wide window").Clicked() {
-			a.window.SetContentSize(1120, 760)
-		}
+func (s *syntheticClient) render(a *clientApplication) {
+	gui.Column().Key("e2e-client-controls").Style(automationPosition).Children(func() {
+		gui.Button("Close synthetic window").Key("e2e-close-window").OnClick(func() { a.window.Close() })
+		gui.Button("Narrow window").Key("e2e-narrow").OnClick(func() { a.window.SetContentSize(800, 600) })
+		gui.Button("Wide window").Key("e2e-wide").OnClick(func() { a.window.SetContentSize(1120, 760) })
 		if s.scene == "account-expiry" {
-			if gui.Button(c.Key("e2e-expire-account"), "Synthetic account expiration").Clicked() {
+			gui.Button("Synthetic account expiration").Key("e2e-expire-account").OnClick(func() {
 				a.core.account.SessionExpired(a.core.account.Snapshot().SessionEpoch)
-			}
+			})
 		}
 		if s.scene == "history-in-use" {
-			if gui.Button(c.Key("e2e-release-history"), "Release synthetic history holder").Clicked() && s.holderDone == nil {
-				s.releaseHolder()
-			}
+			gui.Button("Release synthetic history holder").Key("e2e-release-history").OnClick(func() {
+				if s.holderDone == nil {
+					s.releaseHolder()
+				}
+			})
 		}
 		if s.scene == "close-held" {
-			if gui.Button(c.Key("e2e-minimized-close"), "Close after native minimize").Clicked() {
+			gui.Button("Close after native minimize").Key("e2e-minimized-close").OnClick(func() {
 				s.closeOnMinimize = true
 				a.window.Minimize()
-			}
+			})
 		}
 	})
-	data, err := json.Marshal(a.clientObservation())
-	if err != nil {
-		a.closeError = catalog.Invalid
-		a.requestClose(false)
-		return
-	}
-	gui.Text(c.Key("e2e-client-observation"), string(data)).Absolute().Left(-20000).Top(-20000).Size(1, 1)
-	if s.scene == "history-in-use" && s.holderDone != nil && channelDone(s.holderDone) && s.holderError == nil {
-		gui.Text(c.Key("e2e-history-holder-released"), "released").Absolute().Left(-20000).Top(-20000).Size(1, 1)
+	automationText("e2e-client-observation", func() string {
+		data, err := json.Marshal(a.clientObservation())
+		if err != nil {
+			a.closeError = catalog.Invalid
+			a.requestClose(false)
+			return ""
+		}
+		return string(data)
+	})
+	if s.scene == "history-in-use" {
+		automationText("e2e-history-holder-released", func() string {
+			if s.holderDone != nil && channelDone(s.holderDone) && s.holderError == nil {
+				return "released"
+			}
+			return ""
+		})
 	}
 	if s.scene == "browse" || s.scene == "recommendations" {
-		s.renderBrowseIdentity(c, a)
-		mode := strconv.FormatUint(s.browseEntered, 10) + "/" + strconv.FormatUint(s.browseExited, 10)
-		gui.Text(c.Key("e2e-browse-fullscreen"), mode).Absolute().Left(-20000).Top(-20000).Size(1, 1)
+		automationText("e2e-browse-media", a.browseIdentity)
+		automationText("e2e-browse-fullscreen", func() string {
+			return strconv.FormatUint(s.browseEntered, 10) + "/" + strconv.FormatUint(s.browseExited, 10)
+		})
 	}
 }
 
-func (s *syntheticClient) renderBrowseIdentity(c *gui.Context, a *clientApplication) {
+func (a *clientApplication) browseIdentity() string {
 	if v := a.mounted; v != nil && a.core.accepts(v.navigation) {
 		state := v.session.State()
 		if state.Video.ID != "" && state.PlaybackPart != "" {
-			identity := string(state.Video.ID) + "/" + string(state.PlaybackPart) + "/" +
+			return string(state.Video.ID) + "/" + string(state.PlaybackPart) + "/" +
 				strconv.FormatUint(v.navigation.Sequence, 10) + "/" + strconv.FormatUint(state.Playback.Generation, 10)
-			gui.Text(c.Key("e2e-browse-media"), identity).Absolute().Left(-20000).Top(-20000).Size(1, 1)
 		}
 	}
+	return ""
 }
 func (s *syntheticClient) tick(a *clientApplication, now time.Time) {
 	if !s.releaseAt.IsZero() && !now.Before(s.releaseAt) {

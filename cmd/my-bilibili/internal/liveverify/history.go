@@ -1,4 +1,4 @@
-package main
+package liveverify
 
 import (
 	"path/filepath"
@@ -33,7 +33,7 @@ type verificationHistory struct {
 
 var _ history.Store = (*verificationHistory)(nil)
 
-func (r *verificationRun) HistoryStore(base history.Store) (history.Store, error) {
+func (r *Run) HistoryStore(base history.Store) (history.Store, error) {
 	if base == nil || r.history != nil {
 		return nil, history.Invalid
 	}

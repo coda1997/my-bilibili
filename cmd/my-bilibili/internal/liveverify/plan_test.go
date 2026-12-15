@@ -1,4 +1,4 @@
-package main
+package liveverify
 
 import (
 	"bytes"
@@ -59,7 +59,7 @@ func (f verifyTestFiles) writePlan(t *testing.T, p map[string]any) {
 		t.Fatal("synthetic plan write failed")
 	}
 }
-func (f verifyTestFiles) prepare(t *testing.T) *verificationRun {
+func (f verifyTestFiles) prepare(t *testing.T) *Run {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("successful on-disk verification requires POSIX private file modes")
@@ -71,7 +71,7 @@ func (f verifyTestFiles) prepare(t *testing.T) *verificationRun {
 	t.Cleanup(r.Stop)
 	return r
 }
-func verifyTestRun(t *testing.T) (*verificationRun, verifyTestFiles) {
+func verifyTestRun(t *testing.T) (*Run, verifyTestFiles) {
 	t.Helper()
 	f := verifyTestPaths(t)
 	return f.prepare(t), f
@@ -145,14 +145,14 @@ func TestVerificationPlanExactFieldsSelectorsAndBounds(t *testing.T) {
 
 func TestVerificationOptionIsExplicitAbsoluteAndBuildIsolated(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "plan.json")
-	if validateVerificationOption("", true, true) != nil || validateVerificationOption(path, false, false) != nil {
+	if ValidateOption("", true, true) != nil || ValidateOption(path, false, false) != nil {
 		t.Fatal("normal optional flag validation failed")
 	}
 	for _, value := range []struct {
 		path         string
 		fixture, e2e bool
 	}{{path, true, false}, {path, false, true}, {"relative.json", false, false}, {path + "\n", false, false}, {"/tmp/../plan", false, false}, {"/" + strings.Repeat("a", 4096), false, false}} {
-		if validateVerificationOption(value.path, value.fixture, value.e2e) != catalog.Invalid {
+		if ValidateOption(value.path, value.fixture, value.e2e) != catalog.Invalid {
 			t.Fatal("verification escaped explicit build/path boundary")
 		}
 	}
@@ -174,7 +174,7 @@ func TestVerificationSetupRefusesNonPrivateDirectoryBeforeAdmission(t *testing.T
 func TestVerificationSetupOwnsFreshRunWithoutReadingHistory(t *testing.T) {
 	r, f := verifyTestRun(t)
 	canonical, err := filepath.EvalSymlinks(f.directory)
-	if err != nil || r.Plan().Launch != 1 || r.HistoryDirectory() != canonical || !verificationDirectory(r.runDirectory) || r.budget.snapshot().verificationCounts != (verificationCounts{}) {
+	if err != nil || r.plan.Launch != 1 || r.HistoryDirectory() != canonical || !verificationDirectory(r.runDirectory) || r.budget.snapshot().verificationCounts != (verificationCounts{}) {
 		t.Fatal("fresh plan setup lost identity or budgets")
 	}
 	if _, err := os.Stat(filepath.Join(f.directory, "history.json")); !os.IsNotExist(err) {
@@ -191,7 +191,7 @@ func TestVerificationSetupOwnsFreshRunWithoutReadingHistory(t *testing.T) {
 	if duplicate, err := prepareVerification(f.planPath, f.directory, f.executable); err == nil || duplicate != nil {
 		t.Fatal("run ID reused after first admission")
 	}
-	if !strings.Contains(fmt.Sprintf("%+v", r), "private verification run") || strings.Contains(fmt.Sprintf("%#v", r.Plan()), "synthetic query") {
+	if !strings.Contains(fmt.Sprintf("%+v", r), "private verification run") || strings.Contains(fmt.Sprintf("%#v", r.plan), "synthetic query") {
 		t.Fatal("private setup fields formatted")
 	}
 	encoded, _ := json.Marshal(r)
@@ -248,7 +248,7 @@ func TestVerificationSecondLaunchAdmission(t *testing.T) {
 	p["video_id"] = "BV0000000002"
 	f.writePlan(t, p)
 	second := f.prepare(t)
-	if second.continuation.ref() != c.ref() || second.budget.snapshot().MediaOpens != 1 || second.Plan().VideoID == string(second.continuation.ref().Video) {
+	if second.continuation.ref() != c.ref() || second.budget.snapshot().MediaOpens != 1 || second.plan.VideoID == string(second.continuation.ref().Video) {
 		t.Fatal("second plan target replaced private continuation or reset counts")
 	}
 	if duplicate, err := prepareVerification(f.planPath, f.directory, f.executable); err == nil || duplicate != nil {

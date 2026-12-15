@@ -19,7 +19,7 @@ func NewPane(controller PaneController, dismiss func()) *View {
 }
 
 // Show, Hide and Visible belong to the UI thread, as does Render. Composition
-// invalidates its window after external Show/Hide calls, including when minimized.
+// refreshes a mounted pane after Show, including when minimized.
 func (v *View) Show()               { v.visible = true }
 func (v *View) Visible() bool       { return v.visible }
 func (v *View) DismissFailed() bool { return !v.visible && v.actionError != domain.None }
@@ -37,6 +37,7 @@ func (v *View) Hide() error {
 	v.clearQR()
 	v.confirmLogout = false
 	v.actionError = domain.None
+	v.Refresh()
 	s := v.controller.Snapshot()
 	switch s.Phase {
 	case domain.Generating, domain.Waiting, domain.Scanned:

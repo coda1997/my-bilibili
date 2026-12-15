@@ -333,15 +333,23 @@ func TestDisplayedPixelsAreNotRecycledAndDrawDoesNotWait(t *testing.T) {
 	// NewTester eagerly invokes the callback. Keep Draw disabled until the
 	// test can place every draw of the held render inside its timed boundary.
 	var drawEngine playback.Engine
-	tt := gui.NewTester(func(c *gui.Context) {
-		if drawEngine != nil {
-			Draw(c, drawEngine)
-		}
+	revision := gui.NewSignal(0)
+	tt := gui.NewTester(func() {
+		gui.DynamicOn(revision.Get, func(int) {
+			if drawEngine != nil {
+				Draw(gui.Current(), drawEngine)
+			}
+		})
 	}, 640, 360)
+	defer tt.Close()
 	assertDrawReturns := func(unblock func(), message string) {
 		t.Helper()
 		finished := make(chan struct{})
-		go func() { tt.Frame(); close(finished) }()
+		go func() {
+			revision.Set(revision.Peek() + 1)
+			tt.Frame()
+			close(finished)
+		}()
 		select {
 		case <-finished:
 		case <-time.After(100 * time.Millisecond):

@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/catalog"
 )
@@ -40,8 +41,9 @@ func (v *Client) SetScope(revision uint64) {
 		return
 	}
 	v.scope = revision
+	v.paneEpoch++
 	v.feed.hide()
-	v.feed.scroll.Y = 0
+	v.feed.scroll = gui.NewScrollState()
 	v.feed.restore = nil
 	if v.Catalog != nil {
 		v.Catalog.Hide()
@@ -55,6 +57,7 @@ func (v *Client) SetScope(revision uint64) {
 	}
 	v.clearNavigation()
 	v.navigationError = catalog.None
+	v.invalidate()
 }
 
 func (v *Client) AcceptOpen(id NavigationID) bool {
@@ -87,6 +90,7 @@ func (v *Client) AcceptOpen(id NavigationID) bool {
 	v.clearNavigation()
 	v.sequence, v.navigation, v.bookmark = id.Sequence, id, mark
 	v.navigationError = catalog.None
+	v.invalidate()
 	return true
 }
 
@@ -101,6 +105,7 @@ func (v *Client) Mount(id NavigationID, player *View) bool {
 	if v.player != player {
 		v.detachPlayer()
 		v.player = player
+		v.invalidate()
 	}
 	return true
 }
@@ -113,7 +118,10 @@ func (v *Client) OpenFailed(id NavigationID, code catalog.Code, retryable bool) 
 		v.detachPlayer()
 		v.player = nil
 	}
-	v.openError, v.canRetry = code, retryable
+	if v.openError != code || v.canRetry != retryable {
+		v.openError, v.canRetry = code, retryable
+		v.invalidate()
+	}
 	return true
 }
 
@@ -168,6 +176,7 @@ func (v *Client) CommitSuspend(id NavigationID, pane TemporaryPane) bool {
 func (v *Client) SuspendFailed(id NavigationID) {
 	if v.matches(id) && v.tab == playerTab {
 		v.suspendFailed = true
+		v.invalidate()
 	}
 }
 
@@ -207,25 +216,29 @@ func (v *Client) browse(route clientRoute) {
 	v.show(route)
 }
 
-func (v *Client) renderDetail(c *gui.Context, s ClientStatus, width, height float32, shortcuts bool) {
-	if v.player != nil {
-		v.paintPlayer(c, v.player, width, height, false, shortcuts)
+func (v *Client) renderDetail(context *gui.Context, pane clientPane, width, height float32, shortcuts func() bool) {
+	if pane.player != nil {
+		v.paintPlayer(context, pane.player, width, height, false, shortcuts)
 		return
 	}
 	text := "正在准备视频…"
-	if v.openError != catalog.None {
-		text = contentMessage(v.openError)
+	if pane.openError != catalog.None {
+		text = contentMessage(pane.openError)
 	}
-	gui.Column(c.Key("client-detail-state")).Size(width, height).Padding(24).Gap(12).Children(func() {
-		gui.Text(c, text).FontSize(15).TextColor(c.Theme().TextMuted)
-		id := v.navigation
-		if v.canRetry && v.RetryOpen != nil && gui.Button(c.Key("client-retry-navigation"), "重试打开视频").Height(32).
-			Disabled(s.Switching || s.Closing).Clicked() && v.matches(id) {
-			err := v.RetryOpen(id)
-			if v.matches(id) {
-				v.navigationError = contentCode(err)
-			}
-			c.Invalidate()
+	gui.Column().Key("client-detail-state").Style(style.Width(width), style.Height(height), style.Padding(24), style.Gap(12)).Children(func() {
+		gui.Text(text).Style(style.FontSize(15), style.TextColor(style.Palette.TextMuted))
+		if pane.canRetry {
+			gui.Button("重试打开视频").Key("client-retry-navigation").Style(style.Height(32)).
+				Disabled(func() bool { return pane.closing || v.presentation.Get().Switching }).OnClick(func() {
+				if !v.matches(pane.navigation) || !v.canRetry || v.RetryOpen == nil {
+					return
+				}
+				err := v.RetryOpen(pane.navigation)
+				if v.matches(pane.navigation) {
+					v.navigationError = contentCode(err)
+				}
+				v.invalidate()
+			})
 		}
 	})
 }

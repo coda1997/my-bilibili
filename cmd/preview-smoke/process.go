@@ -230,7 +230,7 @@ func scenarioInvocation(ctx context.Context, app, name, seam, clientScenario, hi
 	defer c.conn.Close()
 	c.report, c.phase = r, name
 	c.clientMode = p.clientReceipts != nil
-	// The automation socket starts before App.WhenReady. The first windows RPC
+	// The first windows RPC
 	// may wait for native initialization, so it has the startup budget, not the
 	// ordinary RPC limit. Cancellation checks below retain their strict 200ms.
 	c.callLimit = 20 * time.Second

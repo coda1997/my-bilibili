@@ -1,0 +1,111 @@
+package main
+
+import (
+	"slices"
+
+	gui "github.com/egoist/mygo/ui"
+	"my-bilibili/internal/app"
+	"my-bilibili/internal/catalog"
+	"my-bilibili/internal/desktop/covers"
+)
+
+const maxVisibleCovers = 20
+
+type scopeCoverView struct{ owner *clientScope }
+
+func (v scopeCoverView) Render(c *gui.Context, id string, w, h float32) {
+	if v.owner.coverView == nil {
+		v.owner.coverView = gui.NewSignal(v.owner.covers)
+	}
+	gui.DynamicOn(v.owner.coverView.Get, func(presenter *covers.Presenter) {
+		if presenter != nil {
+			presenter.Render(c, id, w, h)
+		}
+	})
+}
+
+func (a *clientApplication) coverDemand() {
+	g := a.core.group
+	if a.core.closing || g == nil || g.retiring {
+		return
+	}
+	if g.feed != nil && a.shell.RecommendationsVisible() && !a.core.feedEligible() {
+		a.core.clearCoverDemand()
+		return
+	}
+	if a.backend.verify != nil && (g.video == nil || g.video.session.State().DetailPhase != app.DetailReady) {
+		return
+	}
+	ids := []string{}
+	if a.mounted != nil && a.shell.PlayerVisible() && !a.mounted.player.Fullscreen() {
+		state := a.mounted.session.State()
+		if state.DetailPhase == app.DetailReady && state.Video.CoverID != "" {
+			ids = append(ids, state.Video.CoverID)
+		}
+	}
+	for _, id := range a.shell.VisibleCoverIDs() {
+		if !slices.Contains(ids, id) && len(ids) < maxVisibleCovers {
+			ids = append(ids, id)
+		}
+	}
+	if a.backend.verify != nil {
+		ids = a.backend.verify.FilterCovers(ids)
+	}
+	if err := a.core.SetCoverDemand(ids); err != nil {
+		a.core.navigationError = catalog.FailureCode(err)
+	}
+}
+
+func (c *clientCore) SetCoverDemand(ids []string) error {
+	if c.closing {
+		return catalog.Closed
+	}
+	if len(ids) > maxVisibleCovers {
+		return catalog.Invalid
+	}
+	c.coverDemand = append(c.coverDemand[:0], ids...)
+	return nil
+}
+
+func (c *clientCore) clearCoverDemand() {
+	c.coverDemand = nil
+	if g := c.group; g.covers != nil && !g.coverRetiring {
+		_ = g.covers.SetVisible(nil)
+	}
+}
+
+// A replacement presenter becomes visible to mounted views only after Start.
+// Return false if setup failed so the core can retry on the next tick.
+func (c *clientCore) tickCovers() bool {
+	g := c.group
+	if g.covers == nil {
+		presenter, err := covers.New(g.coverSource)
+		if err == nil {
+			err = presenter.Start(g.scope.Context())
+		}
+		if err != nil {
+			if presenter != nil {
+				presenter.Close()
+			}
+			c.navigationError = catalog.FailureCode(err)
+			return false
+		}
+		g.covers = presenter
+		if g.coverView != nil {
+			g.coverView.Set(presenter)
+		}
+	}
+	if err := g.covers.SetVisible(c.coverDemand); err != nil {
+		c.navigationError = catalog.FailureCode(err)
+	}
+	g.covers.Tick()
+	return true
+}
+
+func (c *clientCore) retireCovers() {
+	c.coverDemand = nil
+	if c.group != nil && c.group.covers != nil && !c.group.coverRetiring {
+		c.group.covers.Close()
+		c.group.coverRetiring = true
+	}
+}

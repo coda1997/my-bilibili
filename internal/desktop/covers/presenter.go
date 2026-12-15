@@ -8,6 +8,7 @@ import (
 	"math"
 	"slices"
 
+	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/catalog"
 )
@@ -55,6 +56,7 @@ type Presenter struct {
 	attempted       map[string]uint64
 	failures        map[string]catalog.Code
 	cache           map[string]bitmapEntry
+	cacheVersion    *gui.Signal[uint64]
 	pending         []string
 	active          *request
 	requests        chan request
@@ -197,6 +199,9 @@ func (p *Presenter) accept(value result) {
 	bitmap := p.makeBitmap(&image.RGBA{Pix: cover.RGBA, Stride: cover.Width * 4, Rect: image.Rect(0, 0, cover.Width, cover.Height)})
 	p.cache[id] = bitmapEntry{bitmap: bitmap, order: p.age}
 	delete(p.failures, id)
+	if p.cacheVersion != nil {
+		p.cacheVersion.Set(p.age)
+	}
 }
 
 func (p *Presenter) Tick() {
@@ -244,18 +249,27 @@ func (p *Presenter) State() State {
 	return state
 }
 
-func (p *Presenter) Render(c *gui.Context, id string, width, height float32) {
+func (p *Presenter) Render(_ *gui.Context, id string, width, height float32) {
 	if width <= 0 || height <= 0 || math.IsNaN(float64(width)) || math.IsNaN(float64(height)) ||
 		math.IsInf(float64(width), 0) || math.IsInf(float64(height), 0) {
 		return
 	}
-	if entry, found := p.cache[id]; found && !p.closed {
-		gui.Image(c, entry.bitmap).Size(width, height).Fit(gui.Contain).Label("视频封面")
-		return
+	if p.cacheVersion == nil {
+		p.cacheVersion = gui.NewSignal(p.age)
 	}
-	gui.Box(c).Size(width, height).Background(c.Theme().Surface).Role(gui.RoleImage).Label("暂无封面").
-		AlignItems(gui.Center).Justify(gui.Center).Children(func() {
-		gui.Text(c, "暂无封面").FontSize(12).TextColor(c.Theme().TextMuted)
+	version := p.cacheVersion
+	gui.DynamicOn(func() *gui.Bitmap {
+		version.Get()
+		return p.cache[id].bitmap
+	}, func(bitmap *gui.Bitmap) {
+		if bitmap != nil {
+			gui.Image(bitmap).Fit(gui.Contain).Style(style.Width(width), style.Height(height)).Label("视频封面")
+			return
+		}
+		gui.Box().Style(style.Width(width), style.Height(height), style.Background(style.Palette.Surface),
+			style.Align(style.Center), style.Justify(style.Center)).Role(gui.RoleImage).Label("暂无封面").Children(func() {
+			gui.Text("暂无封面").Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+		})
 	})
 }
 
@@ -272,6 +286,10 @@ func (p *Presenter) Close() {
 	p.active, p.source = nil, nil
 	p.visible, p.wanted, p.pending = nil, nil, nil
 	p.cache, p.episodes, p.attempted, p.failures = nil, nil, nil, nil
+	if p.cacheVersion != nil {
+		p.cacheVersion.Set(p.age + 1)
+		p.cacheVersion = nil
+	}
 	if p.cancel != nil {
 		p.cancel()
 	} else {

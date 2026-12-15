@@ -25,7 +25,7 @@ func TestDetailLoadingAndExplicitRetry(t *testing.T) {
 			h.player.state = earlyState(state.phase)
 			coverCalls := 0
 			h.view.Cover = func(*gui.Context, string) { coverCalls++ }
-			h.ui.Frame()
+			h.refresh()
 			rect(t, h, state.label)
 			if h.ui.HasText("Fixture preview") || coverCalls != 0 {
 				t.Fatal("metadata or cover rendered before detail acceptance")
@@ -42,7 +42,7 @@ func TestDetailLoadingAndExplicitRetry(t *testing.T) {
 			videoClick(t, h)
 			h.ui.Advance(time.Second)
 			wantCalls(t, h)
-			if h.view.partsOpen || h.view.speedOpen {
+			if h.view.partsOpen.Peek() || h.view.speedOpen.Peek() {
 				t.Fatal("unavailable controls opened a menu")
 			}
 			h.ui.Key(0, gui.KeyF)
@@ -51,7 +51,7 @@ func TestDetailLoadingAndExplicitRetry(t *testing.T) {
 			}
 			h.ui.Key(0, gui.KeyEscape)
 			h.player.state.DetailPhase, h.player.state.DetailError = app.DetailFailed, catalog.Timeout
-			h.ui.Frame()
+			h.refresh()
 			rect(t, h, "Could not load video details · timeout")
 			a := access(t, h, "Retry details")
 			if a.Disabled || !a.Focusable || a.Bounds.W < 28 || a.Bounds.H < 28 {
@@ -62,7 +62,7 @@ func TestDetailLoadingAndExplicitRetry(t *testing.T) {
 			click(t, h, "Retry details")
 			wantCalls(t, h, call{name: "retry-detail"})
 			h.player.state.DetailPhase, h.player.state.DetailError = app.DetailLoading, catalog.None
-			h.ui.Frame()
+			h.refresh()
 			rect(t, h, "Loading video details…")
 			if _, found := h.ui.Find("Retry details"); found {
 				t.Fatal("retry remains available during detail loading")
@@ -76,7 +76,7 @@ func TestFirstPendingResolutionAcceptsIntentAndSettings(t *testing.T) {
 	h.player.state.PlaybackPart = ""
 	h.player.state.ResolvingPart = "part-1"
 	h.player.state.Playback = playback.Snapshot{State: playback.Idle}
-	h.ui.Frame()
+	h.refresh()
 	rect(t, h, "Loading playback address for P1 · First")
 	rect(t, h, "P1 · First · requested")
 	for _, label := range []string{"Play", "Next", "Parts", "Mute", "Volume", "Playback speed"} {
@@ -89,13 +89,13 @@ func TestFirstPendingResolutionAcceptsIntentAndSettings(t *testing.T) {
 	}
 	click(t, h, "Play")
 	h.player.state.DesiredPlaying = true
-	h.ui.Frame()
+	h.refresh()
 	click(t, h, "Pause")
 	click(t, h, "Mute")
 	click(t, h, "Playback speed")
 	click(t, h, "Set speed 1.5×")
 	// Clear button focus before exercising the window-level setting shortcuts.
-	h.ui.ClickAt(0, 0)
+	h.ui.ClickAt(gui.Point{})
 	h.ui.Key(0, gui.KeyUp)
 	h.ui.Key(0, gui.KeyRight)
 	click(t, h, "Next")
@@ -110,7 +110,7 @@ func TestPendingSelectionKeepsAcceptedPlaybackControls(t *testing.T) {
 	h.player.state.SelectedPart, h.player.state.ResolvingPart = "part-2", "part-2"
 	h.player.state.Playback.State = playback.Playing
 	h.player.state.DesiredPlaying = true
-	h.ui.Frame()
+	h.refresh()
 	h.ui.Advance(4 * time.Second)
 	rect(t, h, "Loading playback address for P2 · Second")
 	rect(t, h, "Playing: P1 · First")
@@ -120,7 +120,7 @@ func TestPendingSelectionKeepsAcceptedPlaybackControls(t *testing.T) {
 		t.Fatal("accepted playback controls unavailable during resolution")
 	}
 	click(t, h, "Pause")
-	h.ui.ClickAt(0, 0)
+	h.ui.ClickAt(gui.Point{})
 	h.ui.Key(0, gui.KeyRight)
 	click(t, h, "P1 · First · playing")
 	wantCalls(t, h, call{name: "toggle"}, call{name: "seek", value: 6}, call{name: "part", part: "part-1"})
@@ -135,7 +135,7 @@ func TestSeparateSourceRetryStatesAndConflictingRetries(t *testing.T) {
 	h.player.state.PlaybackRetryError = catalog.Timeout
 	// A refresh can fail while the accepted engine remains ended rather than Failed.
 	h.player.state.Playback.State = playback.Ended
-	h.ui.Frame()
+	h.refresh()
 	rect(t, h, "Could not select P2 · Second")
 	rect(t, h, "Could not reload playback · timeout")
 	for _, label := range []string{"Retry selection", "Retry playback"} {
@@ -150,7 +150,7 @@ func TestSeparateSourceRetryStatesAndConflictingRetries(t *testing.T) {
 	h.player.state.ResolvingPart = "part-1"
 	h.player.state.PlaybackRetryError = catalog.None
 	h.player.state.Playback.State, h.player.state.Playback.Error = playback.Failed, playback.Unsupported
-	h.ui.Frame()
+	h.refresh()
 	rect(t, h, "Loading playback address for P1 · First")
 	rect(t, h, "Could not select P2 · Second")
 	for _, label := range []string{"Retry selection", "Retry playback"} {
@@ -176,7 +176,7 @@ func TestFirstResolutionFailureStillAllowsPartSelection(t *testing.T) {
 	h.player.state.PlaybackPart = ""
 	h.player.state.Playback = playback.Snapshot{State: playback.Idle}
 	h.player.state.SelectionError = catalog.Unavailable
-	h.ui.Frame()
+	h.refresh()
 	if !access(t, h, "Play").Disabled {
 		t.Fatal("failed first resolution offered transport without a target")
 	}
@@ -201,21 +201,21 @@ func TestClosingRetiresGesturesMenusAndActions(t *testing.T) {
 				videoClick(t, h)
 			case "Volume":
 				slider = rect(t, h, "Volume")
-				h.ui.Press(slider.X+slider.W/2, slider.Y+slider.H/2)
+				h.ui.Press(slider.Center(), 0)
 			default:
 				click(t, h, pending)
 			}
 			h.player.calls = nil
 			h.player.state.Closing = true
 			h.player.state.Playback.State = playback.Closed
-			h.ui.Frame()
+			h.refresh()
 			rect(t, h, "Closing…")
-			if h.view.partsOpen || h.view.speedOpen || !h.view.pendingClick.IsZero() {
+			if h.view.partsOpen.Peek() || h.view.speedOpen.Peek() || !h.view.pendingClick.IsZero() {
 				t.Fatal("closing left a menu or deferred click active")
 			}
 			if pending == "Volume" {
-				h.ui.Move(slider.X+slider.W, slider.Y)
-				h.ui.Release(slider.X+slider.W, slider.Y)
+				h.ui.MoveTo(gui.Point{X: slider.X + slider.W, Y: slider.Y})
+				h.ui.Release(gui.Point{X: slider.X + slider.W, Y: slider.Y})
 			}
 			for _, label := range []string{"Play", "Next", "Parts", "Mute", "Volume", "Playback speed", "Seek position", "Fullscreen", "P2 · Second"} {
 				if !access(t, h, label).Disabled {
@@ -228,7 +228,7 @@ func TestClosingRetiresGesturesMenusAndActions(t *testing.T) {
 			}
 			videoClick(t, h)
 			h.ui.Advance(100 * time.Millisecond)
-			videoClick(t, h)
+			secondVideoClick(t, h)
 			h.ui.Advance(time.Second)
 			wantCalls(t, h)
 			if h.full || h.fullscreenCalls != 0 {
@@ -241,7 +241,7 @@ func TestClosingRetiresGesturesMenusAndActions(t *testing.T) {
 		h.player.state = earlyState(app.DetailFailed)
 		h.player.state.DetailError = catalog.Timeout
 		h.player.state.Closing = true
-		h.ui.Frame()
+		h.refresh()
 		if !access(t, h, "Retry details").Disabled {
 			t.Fatal("detail retry enabled while closing")
 		}

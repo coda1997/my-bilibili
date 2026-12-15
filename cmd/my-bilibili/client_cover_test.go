@@ -7,6 +7,7 @@ import (
 	"time"
 
 	gui "github.com/egoist/mygo/ui"
+	"my-bilibili/cmd/my-bilibili/internal/liveverify"
 	catalogapi "my-bilibili/internal/adapters/bilibili/catalog"
 	"my-bilibili/internal/adapters/bilibili/transport"
 	"my-bilibili/internal/app"
@@ -15,11 +16,14 @@ import (
 	catalogview "my-bilibili/internal/desktop/catalog"
 )
 
-type coverTestSource struct{ app.Source }
+type coverTestSource struct {
+	app.Source
+	coverID string
+}
 
 func (s coverTestSource) Detail(ctx context.Context) (catalog.Video, error) {
 	v, err := s.Source.Detail(ctx)
-	v.CoverID = "synthetic-detail-cover"
+	v.CoverID = s.coverID
 	return v, err
 }
 
@@ -32,6 +36,141 @@ func (coverTestBrowser) Search(string) error { return nil }
 func (coverTestBrowser) NextPage() error     { return nil }
 func (coverTestBrowser) Retry() error        { return nil }
 
+func TestClientOpenWaitsForRetiringCoverWorker(test *testing.T) {
+	harness := newCoreHarness(test, false)
+	cover := heldFeedCover{entered: make(chan context.Context, 1), release: make(chan struct{})}
+	defer close(cover.release)
+	core := harness.core
+	core.config.newCoverSource = func(*transport.Scope, catalog.CoverSource) catalog.CoverSource { return cover }
+	startCore(test, harness)
+	previous := core.group.covers
+	if err := core.SetCoverDemand([]string{"outgoing-cover"}); err != nil {
+		test.Fatal(err)
+	}
+	waitCore(test, core, func() bool { return len(cover.entered) != 0 })
+	request := <-cover.entered
+	entry := catalog.Entry{Kind: catalog.BVEntry, ID: "BV0000000001"}
+	if err := core.OpenEntry(entry); err != nil {
+		test.Fatal(err)
+	}
+	core.Tick()
+	source := harness.sources[entry.ID]
+	if request.Err() == nil || channelDone(previous.Done()) || core.group.video != nil || source.detailCalls.Load() != 0 {
+		test.Fatal("navigation did not cancel the cover and wait for its worker")
+	}
+	cover.release <- struct{}{}
+	waitCore(test, core, func() bool { return len(harness.opener.engines) != 0 })
+	if !channelDone(previous.Done()) || source.detailCalls.Load() != 1 || core.group.covers.State().Cached != 0 {
+		test.Fatal("navigation repeated the detail request or retained an old cover")
+	}
+}
+
+func TestMountedCoverFollowsPresenterReplacement(t *testing.T) {
+	harness := newCoreHarness(t, false)
+	source := heldFeedCover{entered: make(chan context.Context, 2), release: make(chan struct{})}
+	close(source.release)
+	harness.core.config.newCoverSource = func(*transport.Scope, catalog.CoverSource) catalog.CoverSource { return source }
+	startCore(t, harness)
+	group := harness.core.group
+	view := scopeCoverView{group}
+	ui := gui.NewTester(func() { view.Render(gui.Current(), "cover", 80, 45) }, 80, 45)
+	defer ui.Close()
+	load := func() {
+		t.Helper()
+		if err := harness.core.SetCoverDemand([]string{"cover"}); err != nil {
+			t.Fatal(err)
+		}
+		waitCore(t, harness.core, func() bool { return group.covers != nil && group.covers.State().Cached == 1 })
+		ui.Frame()
+		if !ui.HasText("视频封面") || ui.HasText("暂无封面") {
+			t.Fatal("mounted cover did not receive the active presenter's bitmap")
+		}
+	}
+	load()
+	first := group.covers
+	harness.core.retireCovers()
+	ui.Frame()
+	if ui.HasText("视频封面") {
+		t.Fatal("retired presenter still showing its bitmap")
+	}
+	if placeholder, ok := ui.AccessNamed("暂无封面"); !ok || placeholder.Bounds.W != 80 || placeholder.Bounds.H != 45 {
+		t.Fatal("replacing the presenter collapsed the cover slot", placeholder.Bounds)
+	}
+	load()
+	if group.covers == first || !channelDone(first.Done()) || len(source.entered) != 2 {
+		t.Fatal("replacement did not wait for the original cover worker and load fresh pixels")
+	}
+}
+
+func TestClientTickSkipsCoversAfterLeavingCatalog(t *testing.T) {
+	harness := newCoreHarness(t, false)
+	source := heldFeedCover{entered: make(chan context.Context, 1), release: make(chan struct{})}
+	defer close(source.release)
+	harness.core.config.newCoverSource = func(*transport.Scope, catalog.CoverSource) catalog.CoverSource { return source }
+	startCore(t, harness)
+	group := harness.core.group
+	group.view.Close()
+	var err error
+	group.view, err = catalogview.New(coverTestBrowser{}, harness.core.OpenEntry, scopeCoverView{group})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := shellForCore(harness)
+	ui := gui.NewTester(client.render, 800, 600)
+	defer ui.Close()
+	ui.Frame()
+	client.coverDemand()
+	if !slices.Equal(harness.core.coverDemand, []string{"synthetic-search-cover"}) {
+		t.Fatal("missing visible search cover", harness.core.coverDemand)
+	}
+	client.shell.ShowHistory()
+	ui.Frame()
+	client.tick()
+	if state := group.covers.State(); state.Active != 0 || state.Pending != 0 || len(harness.core.coverDemand) != 0 {
+		t.Fatal("tick handed a hidden search cover to the worker", state)
+	}
+}
+
+func TestClientVerificationCoversWaitForDetailAndKeepTheFirstTwoIDs(t *testing.T) {
+	h := newCoreHarness(t, false)
+	h.core.config.newSource = func(_ *transport.Scope, _ *catalogapi.Client, entry catalog.Entry) (app.Source, error) {
+		return coverTestSource{&coreSource{id: catalog.VideoID(entry.ID)}, "cover-" + entry.ID}, nil
+	}
+	startCore(t, h)
+	group := h.core.group
+	group.view.Close()
+	var err error
+	group.view, err = catalogview.New(coverTestBrowser{}, h.core.OpenEntry, scopeCoverView{group})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := shellForCore(h)
+	client.backend.verify = &liveverify.Run{}
+	ui := gui.NewTester(client.testView, 800, 600)
+	defer ui.Close()
+	ui.Frame()
+	client.coverDemand()
+	if len(client.shell.VisibleCoverIDs()) != 1 || len(h.core.coverDemand) != 0 {
+		t.Fatal("verification must skip visible search covers before opening a video")
+	}
+	for _, video := range []string{"BV0000000001", "BV0000000002", "BV0000000003", "BV0000000001"} {
+		openCore(t, h, video)
+		client.syncViews()
+		ui.Frame()
+		client.coverDemand()
+		if !client.shell.PlayerVisible() {
+			t.Fatal("expected a mounted player")
+		}
+		want := []string{"cover-" + video}
+		if video == "BV0000000003" {
+			want = nil
+		}
+		if !slices.Equal(h.core.coverDemand, want) {
+			t.Fatalf("cover demand for %s = %v, want %v", video, h.core.coverDemand, want)
+		}
+	}
+}
+
 func TestClientCoversFollowActuallyMountedPanesAcrossLayoutChanges(t *testing.T) {
 	h := newCoreHarness(t, true)
 	original := h.core.config.newSource
@@ -40,7 +179,7 @@ func TestClientCoversFollowActuallyMountedPanesAcrossLayoutChanges(t *testing.T)
 		if err != nil {
 			return nil, err
 		}
-		return coverTestSource{source}, nil
+		return coverTestSource{source, "synthetic-detail-cover"}, nil
 	}
 	startCore(t, h)
 	openCore(t, h, "BV0000000001")
@@ -59,7 +198,7 @@ func TestClientCoversFollowActuallyMountedPanesAcrossLayoutChanges(t *testing.T)
 	full := false
 	g.video.player.Fullscreen = func() bool { return full }
 	g.video.player.SetFullscreen = func(value bool) { full = value }
-	ui := gui.NewTester(a.render, 1120, 760)
+	ui := gui.NewTester(a.testView, 1120, 760)
 	ui.Frame()
 	if !slices.Equal(h.core.coverDemand, []string{"synthetic-detail-cover"}) {
 		t.Fatal("wide player demanded covers outside the primary content", h.core.coverDemand)
@@ -71,7 +210,7 @@ func TestClientCoversFollowActuallyMountedPanesAcrossLayoutChanges(t *testing.T)
 	}
 	full = false
 	ui.Frame()
-	ui.SetSize(800, 600)
+	ui.Resize(800, 600)
 	ui.Frame()
 	if !slices.Equal(h.core.coverDemand, []string{"synthetic-detail-cover"}) {
 		t.Fatal("compact player retained stale sidebar demand", h.core.coverDemand)

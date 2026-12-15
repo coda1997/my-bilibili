@@ -10,6 +10,9 @@ import (
 	"image/png"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -117,7 +120,7 @@ func TestNormalRecommendationCompositionUsesGuestAdapterAndVisiblePublicCovers(t
 			if coldCalls != 3 {
 				t.Fatal("cold load made extra calls or fetched hidden covers", coldCalls)
 			}
-			ui := gui.NewTester(a.render, 800, 600)
+			ui := gui.NewTester(a.testView, 800, 600)
 			ui.Frame()
 			if picture == "http://i0.hdslb.com/bfs/archive/synthetic.png" {
 				if len(c.coverDemand) != 1 {
@@ -147,14 +150,32 @@ func TestNormalRecommendationCompositionUsesGuestAdapterAndVisiblePublicCovers(t
 }
 
 func TestNormalReadonlyVerifierDoesNotConstructRecommendations(t *testing.T) {
-	r, _ := verifyTestRun(t)
-	b, err := composeNormalClient(r)
+	if runtime.GOOS == "windows" {
+		t.Skip("successful on-disk verification requires POSIX private file modes")
+	}
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_CONFIG_HOME", root)
+	planPath := filepath.Join(root, "plan.json")
+	const plan = `{"version":1,"run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","query":"synthetic query","video_id":"BV0000000001","selected_result":0,"part_page":0,"quality_index":0,"launch":1}`
+	if err := os.WriteFile(planPath, []byte(plan), 0600); err != nil {
+		t.Fatal(err)
+	}
+	options, err := parseClientOptions([]string{"--verify-readonly", planPath}, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := composeClient("", options)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer b.config.closeGateway()
 	defer b.config.service.Close()
-	if b.verify != r || b.config.newFeed != nil || len(b.config.feed) != 0 {
+	if b.verify == nil {
+		t.Fatal("normal client ignored the requested verification plan")
+	}
+	t.Cleanup(b.verify.Stop)
+	if b.config.newFeed != nil || len(b.config.feed) != 0 {
 		t.Fatal("P0 verifier enabled recommendation source")
 	}
 	b.config.gateway = &coreGateway{}
@@ -172,7 +193,7 @@ func TestNormalReadonlyVerifierDoesNotConstructRecommendations(t *testing.T) {
 	a := &clientApplication{core: c, backend: b}
 	a.wireShell()
 	a.syncViews()
-	ui := gui.NewTester(a.render, 800, 600)
+	ui := gui.NewTester(a.testView, 800, 600)
 	ui.Frame()
 	if c.group.feed != nil || a.shell.RecommendationsVisible() || c.config.metrics.api.snapshot().calls != 0 || c.config.metrics.cover.snapshot().calls != 0 {
 		t.Fatal("P0 verifier admitted feed or cover work")

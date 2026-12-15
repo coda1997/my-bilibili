@@ -30,10 +30,11 @@ func TestLayoutUsesActualAccessibleDesktopGeometry(t *testing.T) {
 			s := completeObservation(t).State
 			s.Playback.State = playback.Paused
 			view := &desktop.View{Player: layoutPlayer{state: s}, Fullscreen: func() bool { return false }, DoubleClickInterval: 500 * time.Millisecond}
-			ui := gui.NewTester(view.Render, width, height)
+			ui := gui.NewTester(view.Render, float32(width), float32(height))
+			defer ui.Close()
 			var nodes []node
 			for _, element := range []struct{ key, label string }{{"preview-video", "Video surface"}, {"list-part-part-1", fmt.Sprintf("P1 · %s · playing", s.Video.Parts[0].Title)}} {
-				a, ok := ui.Access(element.label)
+				a, ok := ui.AccessNamed(element.label)
 				if !ok {
 					t.Fatal("accessible desktop element absent", element.label)
 				}
