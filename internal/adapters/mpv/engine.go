@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo/native"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/playback"
 )
@@ -53,8 +54,13 @@ func (o Opener) Open(ctx context.Context, in playback.Input) (playback.Engine, e
 	if loader == nil {
 		loader = load
 	}
-	e := &engine{commands: make([]queuedCommand, 0, 32), stop: make(chan struct{}), done: make(chan struct{}),
-		s: playback.Snapshot{State: playback.Loading, Rate: 1, Volume: 1}}
+	e := &engine{
+		commands: make([]queuedCommand, 0, 32),
+		stop:     make(chan struct{}),
+		done:     make(chan struct{}),
+		painted:  make(chan struct{}, 1),
+		s:        playback.Snapshot{State: playback.Loading, Rate: 1, Volume: 1},
+	}
 	go e.run(ctx, in, o.Library, loader)
 	return e, nil
 }
@@ -72,7 +78,11 @@ type engine struct {
 	stop                        chan struct{}
 	done                        chan struct{}
 
-	// Two frames total. A render holds framesMu while writing the non-displayed
+	// Only a successfully presented GPU frame publishes a texture to the UI.
+	texture atomic.Pointer[native.Texture]
+	painted chan struct{}
+
+	// Software rendering holds framesMu while writing the non-displayed
 	// buffer; Draw uses TryLock and keeps the previous bitmap if rendering waits.
 	// Bitmap.Update retains its pixels, so the displayed index is never written.
 	framesMu         sync.Mutex
@@ -81,7 +91,7 @@ type engine struct {
 	pending          bool
 	surface          atomic.Pointer[surfaceWake]
 	bitmap           *gui.Bitmap // UI thread only
-	picturePresented bool        // UI thread only; true only after the bitmap's image paints.
+	picturePresented bool        // UI thread only, after an image paints.
 }
 
 type queuedCommand struct {
@@ -159,6 +169,7 @@ func (e *engine) Close() error {
 	e.mu.Unlock()
 	// Close and Draw are UI-thread operations. Worker buffer ownership ended.
 	e.surface.Store(nil)
+	e.clearTexture()
 	e.frames, e.bitmap = [2]*image.RGBA{}, nil
 	e.picturePresented = false
 	return nil
@@ -168,6 +179,25 @@ func (e *engine) fail(code playback.ErrorCode) {
 	e.mu.Lock()
 	e.failure = code
 	e.mu.Unlock()
+}
+
+func (e *engine) stopping(ctx context.Context) bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.closed || ctx.Err() != nil
+}
+
+func (e *engine) dequeue() queuedCommand {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.commands) == 0 {
+		return queuedCommand{}
+	}
+	command := e.commands[0]
+	copy(e.commands, e.commands[1:])
+	e.commands[len(e.commands)-1] = queuedCommand{}
+	e.commands = e.commands[:len(e.commands)-1]
+	return command
 }
 
 func (e *engine) run(ctx context.Context, in playback.Input, path string, loader func(string) (*nativeAPI, error)) {
@@ -211,7 +241,7 @@ func (e *engine) run(ctx context.Context, in playback.Input, path string, loader
 		{"audio-file-auto", "no"}, {"sub-auto", "no"}, {"cover-art-auto", "no"},
 		{"autoload-files", "no"}, {"input-default-bindings", "no"}, {"input-vo-keyboard", "no"},
 		{"load-unsafe-playlists", "no"}, {"access-references", "no"}, {"demuxer-lavf-format", "mov"},
-		{"terminal", "no"}, {"msg-level", "all=no"}, {"vo", "libmpv"}, {"hwdec", "no"}, {"force-window", "no"},
+		{"terminal", "no"}, {"msg-level", "all=no"}, {"vo", "libmpv"}, {"hwdec", "auto"}, {"force-window", "no"},
 		{"pause", "yes"}, {"idle", "yes"}, {"keep-open", "yes"}, {"network-timeout", "3"},
 		{"osd-level", "0"}} {
 		result := a.option(core, option[0], option[1])
@@ -246,31 +276,29 @@ func (e *engine) run(ctx context.Context, in playback.Input, path string, loader
 			return
 		}
 	}
-	renderStop, renderDone := make(chan struct{}), make(chan struct{})
-	created := make(chan bool, 1)
-	go e.renderLoop(a, core, renderStop, renderDone, created)
-	renderCreated := <-created
+	video := videoOutput{worker: e.startRenderer(a, core, true)}
 	defer func() {
 		e.mu.Lock()
 		e.closed = true
 		e.mu.Unlock()
 		// Keep the render owner servicing frames while vid=no destroys the VO.
 		// Sending quit alone does not acknowledge that native video has stopped.
-		if renderCreated && !a.stopVideo(core) {
+		if video.worker != nil && !a.stopVideo(core) {
 			e.fail(playback.Media)
 		}
 		if a.send(core, 0, []string{"quit"}) < 0 {
 			e.fail(playback.Media)
 		}
-		close(renderStop)
-		<-renderDone
+		video.worker.close()
 	}()
-	if !renderCreated {
+	if video.worker == nil {
 		e.fail(playback.Media)
 		return
 	}
-	if ctx.Err() != nil {
-		e.fail(contextError(ctx))
+	if e.stopping(ctx) {
+		if ctx.Err() != nil {
+			e.fail(contextError(ctx))
+		}
 		return
 	}
 	source := in.URL
@@ -334,7 +362,7 @@ func (e *engine) run(ctx context.Context, in playback.Input, path string, loader
 				tracks, ok := a.tracks(core)
 				// mpv can keep playing video after a failed optional audio-files
 				// load. This presentation explicitly requires its external audio.
-				if !ok || !tracks.Video || in.AudioURL != "" && (!tracks.Audio || !tracks.ExternalAudio) {
+				if !ok || !tracks.Video || !tracks.validAudio(in) {
 					e.fail(playback.Media)
 					return
 				}
@@ -358,14 +386,15 @@ func (e *engine) run(ctx context.Context, in playback.Input, path string, loader
 								return
 							}
 							tracks, ok := selectedTracks((*nodeValue)(p.Data))
-							if !ok || !tracks.Video || in.AudioURL != "" && (!tracks.Audio || !tracks.ExternalAudio) {
+							if !ok || !tracks.validAudio(in) || !tracks.Video && video.track == 0 {
 								e.fail(playback.Media)
 								return
 							}
 							e.mu.Lock()
 							e.tracks = tracks
 							e.mu.Unlock()
-						} else {
+						} else if ev.Reply != 6 || video.track == 0 {
+							// Disabling the only video track can briefly report EOF.
 							e.update(ev.Reply, p, &paused)
 						}
 					}
@@ -390,27 +419,42 @@ func (e *engine) run(ctx context.Context, in playback.Input, path string, loader
 		if loaded && pending != 1 && pendingPause == 0 {
 			e.witnessPause(a, core, acknowledgedPause)
 		}
-		if pending == 0 {
-			e.mu.Lock()
-			var command queuedCommand
-			if len(e.commands) > 0 {
-				command = e.commands[0]
-				copy(e.commands, e.commands[1:])
-				e.commands[len(e.commands)-1] = queuedCommand{}
-				e.commands = e.commands[:len(e.commands)-1]
+		var command queuedCommand
+		if video.recovering() {
+			if time.Now().After(video.deadline) {
+				e.fail(playback.Media)
+				return
 			}
-			e.mu.Unlock()
-			if command.args != nil {
-				if command.pauseRevision != 0 {
-					commanded = true
-				}
-				id++
-				if a.send(core, id, command.args) < 0 {
-					e.fail(playback.Media)
-					return
-				}
-				pending, pendingPause = id, command.pauseRevision
+			if !loaded || pending != 0 {
+				continue
 			}
+			args, ok := video.next(ctx, e, a, core, in)
+			// The old renderer can take time to release. Never re-enable a
+			// video that was closed while the control thread joined it.
+			if e.stopping(ctx) {
+				if ctx.Err() != nil && usesHTTPS(in) {
+					e.fail(contextError(ctx))
+				}
+				return
+			}
+			if !ok {
+				e.fail(playback.Media)
+				return
+			}
+			command.args = args
+		} else if pending == 0 {
+			command = e.dequeue()
+		}
+		if command.args != nil {
+			if command.pauseRevision != 0 {
+				commanded = true
+			}
+			id++
+			if a.send(core, id, command.args) < 0 {
+				e.fail(playback.Media)
+				return
+			}
+			pending, pendingPause = id, command.pauseRevision
 		}
 	}
 }

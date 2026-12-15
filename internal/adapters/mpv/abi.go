@@ -44,6 +44,7 @@ type nativeAPI struct {
 	renderUpdate func(uintptr) uint64
 	render       func(uintptr, unsafe.Pointer) int32
 	renderFree   func(uintptr)
+	openGPU      func(core uintptr) *renderContext
 	unload       func()
 }
 

@@ -13,10 +13,10 @@ import (
 	"my-bilibili/internal/fixture"
 )
 
-const Library = "/Users/dadachen/workspace/my-bilibili/.agent/runtime/mpv-0.42.0/m2-rebuild-r1/prefix/lib/libmpv.2.dylib"
-const RuntimeManifest = "/Users/dadachen/workspace/my-bilibili/.agent/runtime/mpv-0.42.0/m2-rebuild-r1/runtime-manifest.json"
-const RuntimeSHA256 = "a5fb151f6c41d6c0eb12f214ec187581b0589dc57f37911887cf133eda99fb54"
-const LibrarySHA256 = "e92b86a0c9a239d05ef0127081007d1bc7cca56b54337388302ed9c83a5532da"
+const Library = "/Users/dadachen/workspace/my-bilibili/.agent/runtime/mpv-0.42.0/gpu-r1/prefix/lib/libmpv.2.dylib"
+const RuntimeManifest = "/Users/dadachen/workspace/my-bilibili/.agent/runtime/mpv-0.42.0/gpu-r1/runtime-manifest.json"
+const RuntimeSHA256 = "a43aec042e7b5b787db3a0250f1643a2b02a21edaa3c9510f6ac89e7aab4f3ae"
+const LibrarySHA256 = "15538693da3fc4a1036f69637b4855290c2744ee074e9c2a1be782e60f6893f3"
 
 var assetNames = []string{"manifest.json", "metadata.json", "part-1.mp4", "part-2.mp4", "cover.png"}
 

@@ -8,17 +8,17 @@ Updated 2026-12-15.
 - The desktop client supports signed-in home recommendations, public archive
   covers and [HD playback](docs/architecture.md#window-and-playback-updates)
   for landscape and portrait videos.
-- The client uses Go 1.27.3, MyGo `v1.0.0-beta.13` and libmpv with software
-  decoding and rendering.
+- The client uses Go 1.27.3, MyGo `v1.0.0-beta.13` and libmpv. On Apple
+  silicon, libmpv prefers hardware decoding and renders into shared IOSurfaces
+  with OpenGL. MyGo composites video and danmaku with Metal. GPU setup or
+  rendering failures trigger software rendering in the same session.
 
 ## Next actions
 
 1. Review the client architecture with the owner.
 2. Check the signed-in feed and the transition back from playback on macOS.
    Confirm account isolation, visible covers and playback smoothness.
-3. For GPU playback, measure hardware decoding, frame transfer and actual
-   display cadence with danmaku in a macOS window.
-4. After signed-in recommendations, prioritize followed updates, cloud history,
+3. After signed-in recommendations, prioritize followed updates, cloud history,
    watch later and favorites. Select multi-part queue, read-only comments or
    creator pages before a dedicated macOS 27 UX pass.
 
@@ -38,7 +38,14 @@ confirmed the restored covers and Chinese danmaku for both parts. The `nativehd`
 `TestNativeHDDetail` verified single-pixel detail offscreen at 1280 × 720,
 1920 × 1080 and 1080 × 1920 with local ffmpeg and the pinned arm64 libmpv.
 Tagged race tests, MyGo UI vet and the [four cross-build targets](docs/testing.md#desktop-and-platform-checks)
-passed. Actual HD display cadence with danmaku needs a separate measurement.
+passed.
+
+The [GPU runtime](internal/adapters/mpv/runtime/README.md#gpu-developer-build)
+passed native tests for normal playback and recovery after initialization,
+first-frame and mid-playback failures. In four eight-second window measurements
+on an M5 Mac with danmaku, H.264 and HEVC 1080p60 fixtures in both orientations
+used VideoToolbox and IOSurfaces. The display showed 59.46–60 distinct frames
+per second. Landscape H.264 skipped three frames.
 
 The [developer build](README.md#run-the-macos-developer-app) requires the local
 libmpv installation. Portable bundling, signing and notarization remain open.

@@ -113,19 +113,33 @@ generation when replacing its engine. These checks distinguish a new account,
 a new visit to the same video and a quality change within a visit. Back restores
 the originating list's focus and scroll position only in the same scope.
 
-The [mpv surface](../internal/adapters/mpv/surface.go) polls on a separate
-thread at 60 Hz while playing and 30 Hz otherwise. The control thread reads
-the display dimensions from libmpv. The [software renderer](../internal/adapters/mpv/frame.go)
-fits each frame to a 1920-pixel long edge and a 1920 × 1080 pixel budget,
-using 640 × 360 until dimensions arrive. It resizes only the back buffer and
-wakes the mounted view when a picture is ready. The UI thread creates a
-retained bitmap on the first frame. Subsequent [paint callbacks](../internal/adapters/mpv/presentation.go)
-reuse it and retry if the renderer still owns the back buffer. Unmounting the
-view detaches its wake-up handler. The picture and danmaku use the current
-engine's display aspect ratio, including portrait video and non-square pixels.
-The playing quality supplies the initial dimensions until libmpv reports the
-display size. Danmaku timing follows playback-position samples independently
-of repaints.
+The [mpv control thread](../internal/adapters/mpv/engine.go) requests automatic
+hardware decoding and reads the aspect-corrected display size. Both renderers
+fit frames to a 1920-pixel long edge and a 1920 × 1080 pixel budget, starting
+at 640 × 360 until dimensions arrive. The picture and danmaku share the display
+aspect ratio, including portrait video and non-square pixels. The selected
+quality supplies the initial aspect ratio. Danmaku follows the sampled playback
+position independently of repaints.
+
+On Apple silicon, the [render worker](../internal/adapters/mpv/render.go) owns
+libmpv's [OpenGL context](../internal/adapters/mpv/gl_darwin_arm64.go) on one
+OS thread. It renders into a pool of up to six IOSurfaces, waits for the GPU
+to finish writing and presents a retained surface to MyGo's Metal renderer.
+It reuses a surface only after MyGo releases it for writing. During playback,
+the [visible view](../internal/adapters/mpv/presentation.go) requests 60 Hz
+updates and signals the worker to prepare the next frame after each paint.
+When paint signals stop, the worker resumes polling at 60 Hz while playing
+and 30 Hz otherwise.
+
+If GPU setup fails, the worker opens the [software renderer](../internal/adapters/mpv/frame.go).
+On a render error or a full second without a free surface, the control thread
+[switches renderers](../internal/adapters/mpv/fallback.go) in the same session.
+It disables video, joins the old worker, starts software rendering and restores
+the selected video track. Recovery requires a new frame and valid tracks within
+three seconds. The UI keeps the last GPU picture until it can acquire the first
+software frame. Later frames update a retained bitmap. The [mounted view](../internal/adapters/mpv/surface.go)
+retries busy buffers without blocking the UI and detaches its wake-up handler
+on unmount.
 
 ## Async contract requirements
 

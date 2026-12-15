@@ -42,5 +42,6 @@ func load(path string) (*nativeAPI, error) {
 		a.unload()
 		return nil, playback.Unsupported
 	}
+	a.openGPU = a.openGL
 	return a, nil
 }
