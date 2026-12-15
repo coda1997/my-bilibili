@@ -202,7 +202,20 @@ func (s *Scope) checkLocked(ctx context.Context) error {
 	return s.live()
 }
 
-// Only the current request can revoke its own session. A guest rejection has
+// ExpireIfNeeded checks the bound credential even when no request is due.
+// The session is immutable. Sample the clock outside the publisher lock and
+// recheck scope ownership before revoking it.
+func (s *Scope) ExpireIfNeeded() bool {
+	s.client.mu.Lock()
+	session := s.session
+	s.client.mu.Unlock()
+	if session == nil || !session.Expired(s.client.now()) {
+		return false
+	}
+	return s.expireSession(s.ctx) == catalog.SessionExpired
+}
+
+// Only the current scope can revoke its own session. A guest rejection has
 // no account to expire, and a late response cannot retire a replacement scope.
 func (s *Scope) expireSession(ctx context.Context) error {
 	s.client.mu.Lock()

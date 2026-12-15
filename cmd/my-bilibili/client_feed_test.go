@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	gui "github.com/egoist/mygo/ui"
@@ -242,6 +243,27 @@ func TestClientFeedRequiresConfirmedAccountAndMatchingScope(t *testing.T) {
 			t.Errorf("account %+v with scope %+v: eligible = %t", test.state, test.scope, got)
 		}
 	}
+}
+
+func TestClientFeedExpiresBeforeAcceptingQueuedBatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newCoreHarness(t, true)
+		source := configureHeldFeed(h)
+		defer close(source.replies)
+		startCore(t, h)
+		old := h.core.group
+		// Queue a successful result while the credential is still valid.
+		time.Sleep(time.Hour - time.Second)
+		h.core.recommendationRoute(true)
+		receiveFeedCall(t, source)
+		source.replies <- feedReply{cards: feedCards("BV0000000001")}
+		synctest.Wait()
+		time.Sleep(time.Second)
+		h.core.Tick()
+		if state := old.feed.State(); state.Phase != catalog.RecommendationClosed || len(state.Videos) != 0 || h.core.feedEligible() {
+			t.Fatal("expired batch survived the first UI tick after its result was queued")
+		}
+	})
 }
 
 func TestClientFeedSignedInStopsOnLogoutBeforeNextTick(t *testing.T) {

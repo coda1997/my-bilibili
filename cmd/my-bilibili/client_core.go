@@ -157,11 +157,11 @@ func (c *clientCore) Tick() {
 		return
 	}
 	c.syncScope()
+	c.tickFeed()
 	g := c.group
 	if g == nil || g.retiring {
 		return
 	}
-	c.tickFeed()
 	g.browser.Tick()
 
 	// Browsing stays responsive while the previous video and cover worker

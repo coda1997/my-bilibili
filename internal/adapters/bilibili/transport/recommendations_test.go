@@ -218,6 +218,31 @@ func TestRecommendationsLocalExpiryStopsBeforeHTTP(t *testing.T) {
 	}
 }
 
+func TestRecommendationsLocalExpiryCannotRevokeReplacement(t *testing.T) {
+	now := time.Now()
+	material, err := sessiondata.Parse([]string{"SESSDATA=SYNTHETIC; Domain=bilibili.com; Path=/; Max-Age=60"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := testClient(t, func(*http.Request) (*http.Response, error) {
+		t.Error("checking session lifetime performed HTTP")
+		return nil, catalog.Invalid
+	})
+	if err := c.Activate(7, material); err != nil {
+		t.Fatal(err)
+	}
+	old := bind(t, c)
+	c.now = func() time.Time {
+		if err := c.Activate(8, testMaterial()); err != nil {
+			t.Fatal(err)
+		}
+		return now.Add(time.Minute)
+	}
+	if old.ExpireIfNeeded() || c.State().AccountEpoch != 8 || c.State().ExpiredEpoch != 0 {
+		t.Fatal("late local expiry affected the replacement session")
+	}
+}
+
 func TestRecommendationsLocalExpiryRejectsLateSuccess(t *testing.T) {
 	for _, path := range []string{"/x/web-interface/nav", recommendationPath} {
 		t.Run(path, func(t *testing.T) {

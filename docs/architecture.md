@@ -96,6 +96,8 @@ The [home feed](../cmd/my-bilibili/client_feed.go) admits a signed-in request
 only when the verified account and service scope share the same session epoch.
 The feed and its signing-key request use that session. A confirmed guest uses
 an anonymous identity held in memory. Pending account changes hide the batch.
+The visible feed checks local expiry on updates, return and input, even when
+it can reuse a completed batch. A hidden feed leaves playback and search alone.
 Session expiry retires the matching scope and clears its cards and covers.
 The read-only verifier omits the feed.
 

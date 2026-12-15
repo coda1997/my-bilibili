@@ -30,13 +30,26 @@ func feedAccountMatches(s account.State, bound transport.SessionState) bool {
 	}
 }
 
+// Check cached recommendations on UI updates and input. A hidden feed must
+// not interrupt the user's search or playback. Painting only reads eligibility.
+func (c *clientCore) checkFeedSession() bool {
+	if !c.feedEligible() {
+		return false
+	}
+	if c.feedRoute && c.group.scope.ExpireIfNeeded() {
+		c.syncScope()
+		return false
+	}
+	return true
+}
+
 // Recheck before accepting worker results, not just when rendering or clicking.
 func (c *clientCore) tickFeed() {
+	eligible := c.checkFeedSession()
 	g := c.group
 	if g == nil || g.feed == nil || g.retiring {
 		return
 	}
-	eligible := c.feedEligible()
 	if !eligible && g.feedEligible {
 		if state := g.feed.State(); state.Blocked {
 			g.feedBlocked = state.Error

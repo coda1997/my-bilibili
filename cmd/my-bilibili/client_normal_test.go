@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	gui "github.com/egoist/mygo/ui"
@@ -214,6 +215,70 @@ func TestNormalSignedInRecommendationsExpireOnRefresh(t *testing.T) {
 	defer rt.mu.Unlock()
 	if rt.invalid || len(rt.paths) != 4 {
 		t.Fatal("expected one feed preparation, two feed reads and one public cover", rt.paths)
+	}
+}
+
+func TestNormalSignedInRecommendationsLocalExpiry(t *testing.T) {
+	for _, event := range []string{"tick", "return", "open", "refresh"} {
+		t.Run(event, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				rt := &normalRecommendationRT{signedIn: true, picture: "http://i0.hdslb.com/bfs/archive/synthetic.png"}
+				a := startNormalRecommendations(t, rt)
+				c, old := a.core, a.core.group
+				ui := gui.NewTester(a.testView, 800, 600)
+				defer ui.Close()
+				ui.Frame()
+				waitCore(t, c, func() bool { return old.covers.State().Cached == 1 })
+				if !ui.HasText("合成普通视频") || !ui.HasText("换一换") {
+					t.Fatal("signed-in batch did not mount")
+				}
+				if event == "return" {
+					a.shell.ShowCatalog()
+					ui.Frame()
+				}
+				// The synthetic session lasts one hour. Input and navigation can
+				// arrive before the next scheduled UI update.
+				time.Sleep(time.Hour)
+				switch event {
+				case "tick":
+					a.tick()
+				case "return":
+					a.tick()
+					if old.scope.State().Closed {
+						t.Fatal("hidden feed interrupted Discover")
+					}
+					a.shell.ShowRecommendations()
+				case "open":
+					if err := ui.Click("合成普通视频 · 合成作者 · 00:30"); err != nil {
+						t.Fatal(err)
+					}
+				case "refresh":
+					if err := ui.Click("换一换"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				ui.Frame()
+				if s := c.account.Snapshot(); s.Phase != account.Expired || !s.Stored || s.SessionEpoch != 0 || !old.scope.State().Closed {
+					t.Fatal("local expiry left a usable account or lost the stored login")
+				}
+				if !ui.HasText(c.feedNotice()) || ui.HasText("合成普通视频") || ui.HasText("换一换") || c.pending != nil ||
+					len(a.shell.VisibleCoverIDs()) != 0 || old.covers.State().Cached != 0 || len(c.coverDemand) != 0 {
+					t.Fatal("expired recommendations remained visible or actionable")
+				}
+				if ui.HasText("输入内容不符合要求") {
+					t.Fatal("an expired card reported invalid input alongside the login notice")
+				}
+				waitCore(t, c, func() bool { return c.group != nil && c.group != old })
+				if !scopeDone(old) || old.feed.Metrics().Calls != 1 || c.group.feed.Metrics().Calls != 0 {
+					t.Fatal("expiry left a worker or triggered another request")
+				}
+				rt.mu.Lock()
+				defer rt.mu.Unlock()
+				if rt.invalid || len(rt.paths) != 3 {
+					t.Fatal("expected one feed preparation, one feed read and one public cover", rt.paths)
+				}
+			})
+		})
 	}
 }
 

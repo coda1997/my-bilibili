@@ -361,8 +361,12 @@ func (g *recommendationGrid) card(c *gui.Context, card catalog.Summary, width, h
 			return
 		}
 		g.opening = card.ID
-		g.error = contentCode(g.open(catalog.Entry{Kind: catalog.BVEntry, ID: string(card.ID)}))
+		err := g.open(catalog.Entry{Kind: catalog.BVEntry, ID: string(card.ID)})
 		g.opening = ""
-		g.publish()
+		// Opening a card can retire its batch when the session has expired.
+		if g.batch == batch {
+			g.error = contentCode(err)
+			g.publish()
+		}
 	})
 }
