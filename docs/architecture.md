@@ -119,9 +119,11 @@ using 640 × 360 until dimensions arrive. It resizes only the back buffer and
 wakes the mounted view when a picture is ready. The UI thread creates a
 retained bitmap on the first frame. Subsequent [paint callbacks](../internal/adapters/mpv/presentation.go)
 reuse it and retry if the renderer still owns the back buffer. Unmounting the
-view detaches its wake-up handler. The picture and danmaku use the aspect
-ratio of the playing quality, including portrait video. Danmaku timing follows
-playback-position samples independently of repaints.
+view detaches its wake-up handler. The picture and danmaku use the current
+engine's display aspect ratio, including portrait video and non-square pixels.
+The playing quality supplies the initial dimensions until libmpv reports the
+display size. Danmaku timing follows playback-position samples independently
+of repaints.
 
 ## Async contract requirements
 

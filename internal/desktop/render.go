@@ -249,10 +249,13 @@ func (v *View) realPage(width, height float32, trailing bool) {
 	})
 }
 
-// Keep the overlay aligned with the playing stream while a new choice resolves.
+// Use the same display aspect as the renderer, including non-square pixels.
+// Until it arrives, use the playing quality even while a new choice resolves.
 func fittedVideoSize(state app.State, width, height float32) gui.Size {
 	w, h := float32(16), float32(9)
-	if q, ok := qualityByID(state, state.PlaybackQuality); ok && q.Width > 0 && q.Height > 0 {
+	if s := state.Playback; s.DisplayWidth > 0 && s.DisplayHeight > 0 {
+		w, h = float32(s.DisplayWidth), float32(s.DisplayHeight)
+	} else if q, ok := qualityByID(state, state.PlaybackQuality); ok && q.Width > 0 && q.Height > 0 {
 		w, h = float32(q.Width), float32(q.Height)
 	}
 	return gui.Size{Width: min(width, height*w/h), Height: min(height, width*h/w)}

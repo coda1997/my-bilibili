@@ -43,11 +43,13 @@ func (e *engine) renderLoop(a *nativeAPI, core uintptr, stop <-chan struct{}, do
 			return
 		case <-ticker.C:
 		}
-		e.mu.RLock()
-		size, state := e.renderSize, e.s.State
-		e.mu.RUnlock()
+		snapshot := e.Snapshot()
+		size := image.Pt(snapshot.DisplayWidth, snapshot.DisplayHeight)
+		if size == (image.Point{}) {
+			size = image.Pt(width, height)
+		}
 		next := time.Second / 30
-		if state == playback.Playing {
+		if snapshot.State == playback.Playing {
 			next = time.Second / 60
 		}
 		if next != interval {
@@ -56,7 +58,7 @@ func (e *engine) renderLoop(a *nativeAPI, core uintptr, stop <-chan struct{}, do
 		}
 		// Metadata can arrive after the only frame of a paused video. During
 		// playback, wait for the first picture after a video reconfiguration.
-		paused := state == playback.Ready || state == playback.Paused
+		paused := snapshot.State == playback.Ready || snapshot.State == playback.Paused
 		resize := paused && !discard && rendered != (image.Point{}) && rendered != size
 		if a.renderUpdate(render)&1 == 0 && !resize {
 			continue

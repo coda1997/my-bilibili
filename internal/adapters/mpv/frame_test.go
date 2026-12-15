@@ -57,6 +57,9 @@ func TestLateVideoSizeRedrawsPausedPictureOnce(t *testing.T) {
 		if !e.pending || e.consumePending() || !PauseSettled(e) {
 			t.Fatal("missing initial paused picture")
 		}
+		if s := e.Snapshot(); s.DisplayWidth != 0 || s.DisplayHeight != 0 {
+			t.Fatal("initial render buffer was reported as the video size")
+		}
 		bitmap := e.bitmap
 		var posts int
 		e.surface.Store(&surfaceWake{post: func() { posts++ }})
@@ -68,6 +71,9 @@ func TestLateVideoSizeRedrawsPausedPictureOnce(t *testing.T) {
 		}
 		if want := []image.Point{{640, 360}, {1920, 1080}, {1080, 1920}}; !slices.Equal(sizes, want) {
 			t.Fatalf("render targets %v, want %v", sizes, want)
+		}
+		if s := e.Snapshot(); image.Pt(s.DisplayWidth, s.DisplayHeight) != sizes[2] {
+			t.Fatalf("playback snapshot size %dx%d does not match the picture", s.DisplayWidth, s.DisplayHeight)
 		}
 		if posts != 1 || e.consumePending() || e.bitmap != bitmap || image.Pt(bitmap.Size()) != image.Pt(1080, 1920) {
 			t.Fatal("resize did not coalesce to the latest frame on the retained bitmap")

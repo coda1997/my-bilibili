@@ -132,6 +132,28 @@ func TestPictureAndDanmakuFitTheAcceptedPortraitQuality(t *testing.T) {
 	wantCalls(t, h)
 }
 
+func TestPictureAndDanmakuFollowLateDisplayAspect(t *testing.T) {
+	h := newRealHarness(t)
+	h.full = true
+	s := &h.player.state
+	s.Qualities[0].Width, s.Qualities[0].Height = 1440, 1080
+	h.refresh()
+	if picture := rect(t, h, "Injected surface"); picture.W != 800 || picture.H != 600 || rect(t, h, "Danmaku overlay") != picture {
+		t.Fatal("missing quality fallback before display size was known", picture)
+	}
+
+	// Non-square pixels make this 1440 × 1080 stream a 16:9 picture.
+	s.Playback.DisplayWidth, s.Playback.DisplayHeight = 1920, 1080
+	h.refresh()
+	picture := rect(t, h, "Injected surface")
+	if picture != (gui.Rect{Y: 75, W: 800, H: 450}) || rect(t, h, "Danmaku overlay") != picture {
+		t.Fatal("picture and overlay did not fit the display aspect together", picture)
+	}
+	if overlay := h.view.Danmaku.State(); overlay.Width != 800 || overlay.Height != 450 || overlay.Active != 1 {
+		t.Fatal("active comment did not follow the resized picture", overlay)
+	}
+}
+
 func TestQualityEligibilityAndSamePartPendingReplacement(t *testing.T) {
 	for _, test := range []struct {
 		name    string
