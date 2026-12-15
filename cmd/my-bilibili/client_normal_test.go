@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -267,6 +268,14 @@ func TestNormalSignedInRecommendationsLocalExpiry(t *testing.T) {
 				}
 				if ui.HasText("输入内容不符合要求") {
 					t.Fatal("an expired card reported invalid input alongside the login notice")
+				}
+				if n := strings.Count(strings.Join(ui.Texts(), "\n"), "登录已失效"); n != 1 {
+					t.Fatalf("got %d login expiry notices on the home screen, want one", n)
+				}
+				a.shell.ShowCatalog()
+				ui.Frame()
+				if !ui.HasText("登录已失效，请在账号页重新登录。") {
+					t.Fatal("leaving home lost the account expiry banner")
 				}
 				waitCore(t, c, func() bool { return c.group != nil && c.group != old })
 				if !scopeDone(old) || old.feed.Metrics().Calls != 1 || c.group.feed.Metrics().Calls != 0 {
