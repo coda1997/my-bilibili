@@ -265,6 +265,15 @@ func TestSearchSkipsCourseCardsAndPreservesVideoCovers(t *testing.T) {
 	}
 }
 
+func TestSearchCourseOnlyFirstPagePreservesPagination(t *testing.T) {
+	data := searchData()
+	data["result"] = []any{map[string]any{"type": "ketang"}}
+	page, covers, err := decodeSearch(envelope(data), 1)
+	if err != nil || len(page.Videos) != 0 || len(covers) != 0 || page.Number != 1 || page.TotalPages != 2 {
+		t.Fatal("course-only page lost pagination", page, err)
+	}
+}
+
 func TestSearchKeepsValidVideosBesideUnsupportedDurations(t *testing.T) {
 	data := searchData()
 	data["page"] = 2
