@@ -11,7 +11,7 @@ Updated 2026-12-16.
 - The local macOS UI update adds a material sidebar, a shared search toolbar,
   duration filters, grid and list views, and a responsive player with theater
   mode. The player can request up to 12 related videos and the first 20
-  top-level comments. Both public reads have been exercised offline only.
+  top-level comments. Both public reads worked during live macOS checks.
 - Signed-in users can browse followed videos, cloud history, watch later and
   their own favorite folders in the local build. These pages are read-only.
   History and watch later can resume a video from a recorded part and time.
@@ -26,11 +26,12 @@ Updated 2026-12-16.
 ## Next actions
 
 1. Review the client architecture with the owner.
-2. Check the signed-in feed and the transition back from playback on macOS.
-   Confirm account isolation, visible covers, playback smoothness and live
-   compatibility of related videos and comments.
-3. Verify the four library pages against a live account, including pagination,
-   folder selection and resume on a multi-part video.
+2. Check live account isolation across account changes and multi-part resume
+   from cloud history when a suitable record is available.
+
+For daily use, the personal library only needs browsing favorites and viewing
+history. Further work on followed videos, watch later and other account
+features is P3. Release and distribution are outside the project scope.
 
 ## Owner action queue
 
@@ -38,6 +39,19 @@ The owner architecture review is pending. Live guest and signed-in checks
 each need separate approval. P0, Phase 3, `0028` and `0029` are complete.
 
 ## Verification and availability
+
+**December 16, live macOS checks.** A temporary native harness isolated guest
+and signed-in sessions and used disposable local history. Both feeds loaded,
+refreshed and restored the scroll position after playback. Favorite folders,
+pagination, playback from favorites, cloud history pagination and single-part
+resume worked. A 1080p video advanced for ten minutes with no observed
+position stall over one second. Four short samples with active danmaku
+measured 59.21–60 presentations per second. Guest search required service
+verification. After filtering course cards and videos with unsupported
+durations, two signed-in searches returned 48 videos across three pages and
+38 across two. The thumbnail fix loaded all 12 home covers and the previously
+failing related-video sidebar. Local history resumed part 2 of a 30-part video
+at the saved 51-second position. Cloud history returned to page 2 after playback.
 
 **December 16, local build.** Offline tests covered the four library pages,
 navigation, resume, stale requests and sign-out. Tagged race tests, MyGo UI
@@ -75,9 +89,8 @@ used VideoToolbox and IOSurfaces. The display showed 59.46–60 distinct frames
 per second. Landscape H.264 skipped three frames.
 
 The [developer build](README.md#run-the-macos-developer-app) requires the local
-libmpv installation. Portable bundling, signing and notarization remain open.
-There is no public release. [Windows is P2](docs/adr/0005-platform-priority.md);
-native playback and packaging are untested.
+libmpv installation. [Windows is P2](docs/adr/0005-platform-priority.md) and
+native Windows playback is untested.
 
 ## Product
 

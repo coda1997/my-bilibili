@@ -99,7 +99,7 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 			return nil, catalog.Invalid
 		}
 		for number := 1; number <= s.limit(); number++ {
-			if req.URL.Path == fmt.Sprintf("/bfs/archive/synthetic_%d.png", number) {
+			if req.URL.Path == fmt.Sprintf("/bfs/archive/synthetic_%d.png@320w_180h_1c.jpg", number) {
 				return syntheticResponse(s.cover), nil
 			}
 		}

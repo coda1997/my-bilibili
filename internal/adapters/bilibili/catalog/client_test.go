@@ -248,6 +248,38 @@ func TestCatalogSearchUsesFixedRouteAndNormalizesHighlights(t *testing.T) {
 	}
 }
 
+func TestSearchSkipsCourseCardsAndPreservesVideoCovers(t *testing.T) {
+	data := searchData()
+	video := data["result"].([]any)[0]
+	course := map[string]any{"type": "ketang", "duration": "", "pic": "https://cover.example.test/course.png"}
+	data["result"] = []any{course, video, course}
+	c, _ := testClient(t, func(*http.Request) (*http.Response, error) {
+		return response(envelope(data)), nil
+	}, nil)
+	page, err := c.Search(context.Background(), "课程", 1)
+	if err != nil || page.TotalPages != 2 || page.TotalResults != 21 || len(page.Videos) != 1 || page.Videos[0].ID != "BV0000000001" {
+		t.Fatal("mixed search lost video or pagination", err)
+	}
+	if len(c.urls) != 1 || c.urls[page.Videos[0].CoverID] != "https://cover.example.test/one.png" {
+		t.Fatal("course cover reached the video list")
+	}
+}
+
+func TestSearchKeepsValidVideosBesideUnsupportedDurations(t *testing.T) {
+	data := searchData()
+	data["page"] = 2
+	video := data["result"].([]any)[0]
+	long := map[string]any{"type": "video", "bvid": "BV0000000002", "author": "Creator", "title": "合集", "duration": "10080:01"}
+	data["result"] = []any{long, video}
+	c, _ := testClient(t, func(*http.Request) (*http.Response, error) {
+		return response(envelope(data)), nil
+	}, nil)
+	page, err := c.Search(context.Background(), "合集", 2)
+	if err != nil || page.Number != 2 || len(page.Videos) != 1 || page.Videos[0].ID != "BV0000000001" || page.Videos[0].CoverID == "" {
+		t.Fatal("unsupported duration discarded a valid result", err)
+	}
+}
+
 func TestSearchRejectsMalformedAndKeepsLegitimateEmpty(t *testing.T) {
 	for _, mutate := range []func(map[string]any){
 		func(d map[string]any) { d["page"] = 2 }, func(d map[string]any) { d["numPages"] = -1 }, func(d map[string]any) { d["numResults"] = int64(1) << 32 }, func(d map[string]any) { d["result"] = nil },
