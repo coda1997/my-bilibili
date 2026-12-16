@@ -44,7 +44,7 @@ func composeNormalClient(verifier *liveverify.Run) (clientBackend, error) {
 	local, err := localhistory.New(directory)
 	if err != nil {
 		if verifier != nil {
-			verifier.Stop()
+			verifier.Close()
 		}
 		return clientBackend{}, err
 	}
@@ -57,7 +57,7 @@ func composeNormalClient(verifier *liveverify.Run) (clientBackend, error) {
 		accountStore = verifier.AccountStore(accountStore)
 		historyStore, err = verifier.HistoryStore(historyStore)
 		if err != nil {
-			verifier.Stop()
+			verifier.Close()
 			return clientBackend{}, err
 		}
 		api, cover = verifier.APITransport(api), verifier.CoverTransport(cover)

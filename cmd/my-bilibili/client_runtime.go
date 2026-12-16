@@ -55,7 +55,7 @@ func runClient(resources string, options clientOptions) error {
 		return err
 	}
 	if backend.verify != nil {
-		defer backend.verify.Stop()
+		defer backend.verify.Close()
 	}
 	core, err := newClientCore(backend.config)
 	if err != nil {

@@ -68,7 +68,7 @@ func (f verifyTestFiles) prepare(t *testing.T) *Run {
 	if err != nil {
 		t.Fatal("synthetic verification preparation failed")
 	}
-	t.Cleanup(r.Stop)
+	t.Cleanup(r.Close)
 	return r
 }
 func verifyTestRun(t *testing.T) (*Run, verifyTestFiles) {

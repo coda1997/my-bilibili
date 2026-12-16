@@ -748,7 +748,8 @@ func TestScrollingPaintKeepsPaceAcrossUnevenSamples(t *testing.T) {
 }
 
 func TestScrollingPaintMovesBetweenSamplesAndStopsAtConfirmedPosition(t *testing.T) {
-	v := installed(t, []danmaku.Entry{comment(danmaku.ScrollRTL, "快"), comment(danmaku.ScrollLTR, "慢"), comment(danmaku.FixedTop, "固定")})
+	// Include Latin glyphs so both directions paint on hosts without a Han font.
+	v := installed(t, []danmaku.Entry{comment(danmaku.ScrollRTL, "MMMM快"), comment(danmaku.ScrollLTR, "WWWW慢"), comment(danmaku.FixedTop, "固定")})
 	h := newHarness(v, 400, 272)
 	defer h.ui.Close()
 	h.snapshot.State = playback.Playing
@@ -759,12 +760,15 @@ func TestScrollingPaintMovesBetweenSamplesAndStopsAtConfirmedPosition(t *testing
 	target := v.State()
 	before := cloneImage(h.ui.Image())
 	h.ui.Advance(16 * time.Millisecond)
+	if len(start.Items) != 3 || len(target.Items) != 3 || len(v.mount.frame.items) != 3 {
+		t.Fatal("expected both scrolling directions and one fixed comment")
+	}
 	if bytes.Equal(before.Pix, h.ui.Image().Pix) {
 		t.Fatal("moving text stayed frozen between playback samples")
 	}
 	for i, item := range v.mount.frame.items {
 		left, right := float32(start.Items[i].X), float32(target.Items[i].X)
-		if item.x < min(left, right) || item.x > max(left, right) || left != right && item.x == right {
+		if item.x < min(left, right) || item.x > max(left, right) || left != right && (item.x == left || item.x == right) {
 			t.Fatalf("item %d at %v outside interpolation %v to %v", i, item.x, left, right)
 		}
 	}

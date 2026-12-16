@@ -165,7 +165,7 @@ type Run struct {
 	executableHash, planHash string
 	continuation             *verificationContinuation
 	continuationData         []byte
-	continuationIdentity     os.FileInfo
+	continuationFile         *os.File
 	budget                   *verificationBudget
 	coverIDs                 []string
 	history                  *verificationHistory
@@ -242,25 +242,31 @@ func prepareVerification(planPath, directory, executable string) (*Run, error) {
 		if !verificationDirectory(r.runDirectory) {
 			return nil, catalog.Invalid
 		}
-		data, err = verificationRead(r.continuationPath, verificationPlanLimit, true)
+		// Keep the original file open until finalization. An unlinked inode can
+		// otherwise be reused immediately by a replacement with identical bytes.
+		file, info, err := verificationOpen(r.continuationPath, verificationPlanLimit, true)
 		if err != nil {
+			return nil, catalog.Invalid
+		}
+		data, err := verificationReadFile(file, info, verificationPlanLimit)
+		if err != nil {
+			_ = file.Close()
 			return nil, catalog.Invalid
 		}
 		continuation, err := parseVerificationContinuation(data)
 		if err != nil || continuation.ExecutableSHA256 != executableHash {
+			_ = file.Close()
 			return nil, catalog.Invalid
 		}
 		// This exclusive, empty marker admits exactly one second invocation even
 		// when it later fails. It never contains private state or resets budgets.
 		if verificationCreate(filepath.Join(r.runDirectory, "launch-2"), nil) != nil {
+			_ = file.Close()
 			return nil, catalog.Invalid
 		}
 		r.continuation = &continuation
-		r.continuationData = append([]byte(nil), data...)
-		r.continuationIdentity, err = os.Lstat(r.continuationPath)
-		if err != nil {
-			return nil, catalog.Invalid
-		}
+		r.continuationData = data
+		r.continuationFile = file
 		counts = verificationCounts{APIRequests: continuation.APIRequests, BootstrapRequests: continuation.BootstrapRequests, CoverRequests: continuation.CoverRequests, MediaOpens: continuation.MediaOpens}
 	}
 	r.budget = newVerificationBudget(counts, plan.Launch, started.Add(verificationProcessLimit))
@@ -269,3 +275,13 @@ func prepareVerification(planPath, directory, executable string) (*Run, error) {
 
 func (r *Run) HistoryDirectory() string { return r.directory }
 func (r *Run) Stop()                    { r.budget.stop() }
+
+// Close releases the run after finalization or an aborted startup. The UI can
+// call Stop earlier to cancel requests while Finish still needs the file.
+func (r *Run) Close() {
+	r.Stop()
+	if r.continuationFile != nil {
+		_ = r.continuationFile.Close()
+		r.continuationFile = nil
+	}
+}

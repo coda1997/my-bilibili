@@ -27,13 +27,21 @@ func verificationResultError(code string) error {
 }
 
 func (r *Run) continuationOwned() bool {
-	info, err := os.Lstat(r.continuationPath)
-	if err != nil || r.continuationIdentity == nil || !os.SameFile(info, r.continuationIdentity) {
+	if r.continuationFile == nil {
 		return false
 	}
-	data, err := verificationRead(r.continuationPath, verificationPlanLimit, true)
-	return err == nil && bytes.Equal(data, r.continuationData)
+	original, err := r.continuationFile.Stat()
+	if err != nil || original.Mode().Perm() != 0600 {
+		return false
+	}
+	data, err := verificationReadFile(r.continuationFile, original, verificationPlanLimit)
+	if err != nil || !bytes.Equal(data, r.continuationData) {
+		return false
+	}
+	info, err := os.Lstat(r.continuationPath)
+	return err == nil && os.SameFile(original, info)
 }
+
 func (r *Run) preserveContinuation() error {
 	data, err := verificationRead(r.continuationPath, verificationPlanLimit, true)
 	if err == nil {
@@ -57,6 +65,7 @@ func (r *Run) Finish(report Report, out io.Writer) error {
 	}
 	r.finished = true
 	r.Stop()
+	defer r.Close()
 	if out == nil || len(report.receipts) == 0 || len(report.receipts) > 16 || report.receipts[len(report.receipts)-1].Event != "closed" {
 		return catalog.Invalid
 	}
