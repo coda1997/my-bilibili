@@ -1,0 +1,283 @@
+package catalog
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/url"
+	"strconv"
+	"time"
+
+	"my-bilibili/internal/adapters/bilibili/transport"
+	domain "my-bilibili/internal/catalog"
+)
+
+// Library reads one account-owned page. Watch later returns its whole list,
+// which the desktop paginates locally. Folder discovery shares the page deadline.
+func (c *Client) Library(parent context.Context, req domain.LibraryRequest) (domain.LibraryPage, error) {
+	var page domain.LibraryPage
+	if err := c.check(parent); err != nil {
+		return page, err
+	}
+	if !c.scope.State().Authenticated {
+		return page, domain.LoginRequired
+	}
+	ctx, finish := c.operation(parent)
+	defer finish()
+	var route transport.Route
+	params := url.Values{}
+	switch req.Section {
+	case domain.Following:
+		route = transport.Following
+		if req.Offset != "" {
+			params.Set("offset", req.Offset)
+		}
+	case domain.CloudHistory:
+		route = transport.CloudHistory
+		if req.Max != 0 || req.ViewAt != 0 {
+			params.Set("max", strconv.FormatInt(req.Max, 10))
+			params.Set("view_at", strconv.FormatInt(req.ViewAt, 10))
+		}
+	case domain.WatchLater:
+		route = transport.WatchLater
+	case domain.Favorites:
+		route = transport.FavoriteVideos
+		if req.Folder == 0 || req.ReloadFolders {
+			folders, err := c.favoriteFolders(ctx)
+			if err != nil || len(folders) == 0 {
+				return page, err
+			}
+			page.Folders = folders
+			selected := folders[0].ID
+			for _, folder := range folders {
+				if folder.ID == req.Folder {
+					selected = folder.ID
+					break
+				}
+			}
+			req.Folder, req.ReloadFolders = selected, false
+		}
+		page.Folder = req.Folder
+		req.Page = max(1, req.Page)
+		params.Set("media_id", strconv.FormatInt(req.Folder, 10))
+		params.Set("pn", strconv.Itoa(req.Page))
+	default:
+		return page, domain.Invalid
+	}
+	body, err := c.scope.JSON(ctx, route, params)
+	if err != nil {
+		return domain.LibraryPage{}, err
+	}
+	data, _ := dataObject(body)
+	rows, next, err := libraryRows(data, req)
+	if err != nil {
+		return domain.LibraryPage{}, err
+	}
+	page.Next = next
+	seen := make(map[domain.VideoID]bool)
+	invalid := false
+	for _, raw := range rows {
+		row, ok := object(raw)
+		if !ok {
+			invalid = true
+			continue
+		}
+		if skipLibraryRow(req.Section, row) {
+			continue
+		}
+		video, location, ok := libraryVideo(req.Section, row)
+		if !ok {
+			invalid = true
+			continue
+		}
+		if seen[video.ID] {
+			continue
+		}
+		seen[video.ID] = true
+		if normalized, ok := archiveCoverURL(location); ok {
+			video.CoverID = c.registerCover(normalized)
+		}
+		page.Videos = append(page.Videos, video)
+	}
+	if invalid && len(page.Videos) == 0 {
+		return domain.LibraryPage{}, domain.InvalidResponse
+	}
+	if err := c.check(ctx); err != nil {
+		return domain.LibraryPage{}, err
+	}
+	return page, nil
+}
+
+func (c *Client) favoriteFolders(ctx context.Context) ([]domain.Folder, error) {
+	body, err := c.scope.JSON(ctx, transport.LibraryAccount, nil)
+	if err != nil {
+		return nil, err
+	}
+	nav, _ := dataObject(body)
+	mid, ok := number(nav["mid"])
+	if !ok || mid <= 0 {
+		return nil, domain.InvalidResponse
+	}
+	body, err = c.scope.JSON(ctx, transport.FavoriteFolders, url.Values{"up_mid": {strconv.FormatInt(mid, 10)}})
+	if err != nil {
+		return nil, err
+	}
+	data, _ := dataObject(body)
+	rows, ok := array(data["list"])
+	count, hasCount := number(data["count"])
+	if !ok && hasCount && count == 0 && bytes.Equal(data["list"], []byte("null")) {
+		return nil, nil
+	}
+	if !ok || len(rows) > 1000 {
+		return nil, domain.InvalidResponse
+	}
+	var folders []domain.Folder
+	for _, raw := range rows {
+		row, _ := object(raw)
+		id, _ := number(row["id"])
+		title, ok := plain(row["title"], 1, 256, false, false)
+		if id <= 0 || !ok {
+			return nil, domain.InvalidResponse
+		}
+		folders = append(folders, domain.Folder{ID: id, Title: title})
+	}
+	return folders, c.check(ctx)
+}
+
+func libraryRows(data map[string]json.RawMessage, req domain.LibraryRequest) ([]json.RawMessage, domain.LibraryRequest, error) {
+	var next domain.LibraryRequest
+	key := "list"
+	more, _ := boolean(data["has_more"])
+	switch req.Section {
+	case domain.Following:
+		key = "items"
+		if more {
+			offset, _ := text(data["offset"])
+			value, err := strconv.ParseUint(offset, 10, 64)
+			if err != nil || value == 0 || offset == req.Offset {
+				return nil, next, domain.InvalidResponse
+			}
+			next = domain.LibraryRequest{Section: req.Section, Offset: offset}
+		}
+	case domain.Favorites:
+		key = "medias"
+		info, _ := object(data["info"])
+		if id, ok := number(info["id"]); ok && id != req.Folder {
+			return nil, next, domain.InvalidResponse
+		}
+		if more {
+			next = req
+			next.Page++
+		}
+	}
+	rows, ok := array(data[key])
+	if !ok && bytes.Equal(data[key], []byte("null")) && !more {
+		count, known := number(data["count"])
+		if req.Section == domain.Favorites {
+			info, _ := object(data["info"])
+			count, known = number(info["media_count"])
+		}
+		if known && count == 0 {
+			return nil, next, nil
+		}
+	}
+	if !ok || len(rows) > 1000 {
+		return nil, next, domain.InvalidResponse
+	}
+	if req.Section == domain.CloudHistory && len(rows) > 0 {
+		cursor, _ := object(data["cursor"])
+		id, _ := number(cursor["max"])
+		at, _ := number(cursor["view_at"])
+		if id > 0 && at > 0 && (req.Max != id || req.ViewAt != at) {
+			next = domain.LibraryRequest{Section: req.Section, Max: id, ViewAt: at}
+		}
+	}
+	return rows, next, nil
+}
+
+func skipLibraryRow(section domain.LibrarySection, row map[string]json.RawMessage) bool {
+	switch section {
+	case domain.Following:
+		kind, ok := text(row["type"])
+		return ok && kind != "DYNAMIC_TYPE_AV"
+	case domain.CloudHistory:
+		history, _ := object(row["history"])
+		kind, ok := text(history["business"])
+		return ok && kind != "archive"
+	case domain.Favorites:
+		kind, ok := number(row["type"])
+		attr, _ := number(row["attr"])
+		return ok && kind != 2 || attr&1 != 0
+	case domain.WatchLater:
+		state, _ := number(row["state"])
+		return state < 0
+	}
+	return false
+}
+
+func libraryVideo(section domain.LibrarySection, row map[string]json.RawMessage) (domain.LibraryVideo, string, bool) {
+	var video domain.LibraryVideo
+	var name json.RawMessage
+	bv, cover := row["bvid"], row["cover"]
+	title := row["title"]
+	seconds, _ := number(row["duration"])
+	switch section {
+	case domain.WatchLater:
+		summary, ok := archiveSummary(row)
+		location, _ := text(row["pic"])
+		video.Summary = summary
+		setProgress(&video, row["cid"], row["progress"])
+		return video, location, ok
+	case domain.Following:
+		modules, _ := object(row["modules"])
+		author, _ := object(modules["module_author"])
+		dynamic, _ := object(modules["module_dynamic"])
+		major, _ := object(dynamic["major"])
+		archive, _ := object(major["archive"])
+		name = author["name"]
+		video.Published, _ = number(author["pub_ts"])
+		bv, title, cover = archive["bvid"], archive["title"], archive["cover"]
+		duration, _ := durationText(archive["duration_text"])
+		seconds = int64(duration / time.Second)
+	case domain.CloudHistory:
+		history, _ := object(row["history"])
+		bv, name = history["bvid"], row["author_name"]
+	case domain.Favorites:
+		upper, _ := object(row["upper"])
+		name = upper["name"]
+		if len(bv) == 0 {
+			bv = row["bv_id"]
+		}
+		stats, _ := object(row["cnt_info"])
+		video.Views, _ = number(stats["play"])
+	}
+	id, _ := text(bv)
+	creator, ok := plain(name, 1, 256, false, false)
+	label, titleOK := plain(title, 1, 512, false, false)
+	if !ok || !titleOK || !validBV(id) || seconds <= 0 || seconds > 7*24*3600 {
+		return video, "", false
+	}
+	video.ID = domain.VideoID(id)
+	video.Creator, video.Title, video.Duration = creator, label, time.Duration(seconds)*time.Second
+	if section == domain.CloudHistory {
+		history, _ := object(row["history"])
+		setProgress(&video, history["cid"], row["progress"])
+	}
+	location, _ := text(cover)
+	return video, location, true
+}
+
+func setProgress(video *domain.LibraryVideo, part, position json.RawMessage) {
+	cid, _ := number(part)
+	progress, ok := number(position)
+	if cid > 0 {
+		video.Part = domain.PartID(strconv.FormatInt(cid, 10))
+	}
+	if !ok {
+		return
+	}
+	video.Completed = progress == -1 || progress >= int64(video.Duration/time.Second)
+	if !video.Completed && progress > 0 && cid > 0 {
+		video.Position = time.Duration(progress) * time.Second
+	}
+}

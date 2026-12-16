@@ -37,7 +37,17 @@ const (
 	DanmakuView
 	DanmakuSegment
 	Recommendations
+	Related
+	Comments
+	LibraryAccount
+	Following
+	CloudHistory
+	WatchLater
+	FavoriteFolders
+	FavoriteVideos
 )
+
+func (r Route) library() bool { return r >= LibraryAccount && r <= FavoriteVideos }
 
 type Client struct {
 	mu                     sync.Mutex
@@ -259,7 +269,7 @@ func (s *Scope) get(parent context.Context, route Route, params url.Values, json
 	if err := s.check(ctx); err != nil {
 		return nil, err
 	}
-	if route == DanmakuView && s.epoch == 0 {
+	if (route == DanmakuView || route.library()) && s.epoch == 0 {
 		return nil, catalog.LoginRequired
 	}
 	if route == Recommendations {
@@ -286,7 +296,7 @@ func (s *Scope) get(parent context.Context, route Route, params url.Values, json
 		}
 		query = sign(request.params, keys.mixin, now.Unix())
 	}
-	options := requestOptions{browser: request.needs&browserPreparation != 0, credentials: true}
+	options := requestOptions{browser: request.needs&browserPreparation != 0, credentials: route != Related && route != Comments, feed: route.library()}
 	if route == Recommendations {
 		options = requestOptions{feed: true, credentials: s.epoch != 0, anonymousFeed: s.epoch == 0}
 	}

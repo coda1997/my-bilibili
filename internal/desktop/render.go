@@ -29,20 +29,28 @@ type playerMount struct {
 
 type playerPresentation struct {
 	app.State
-	full, real, retryDanmaku bool
-	danmaku                  *danmakuview.View
-	seekEpoch                uint64
-	actionError              playback.ErrorCode
-	contentError             catalog.Code
-	danmakuError             catalog.Code
-	prefetchError            catalog.Code
-	danmakuActionError       catalog.Code
+	full, real, theater, retryDanmaku bool
+	comments                          bool
+	result                            *WatchResult
+	danmaku                           *danmakuview.View
+	seekEpoch                         uint64
+	actionError                       playback.ErrorCode
+	contentError                      catalog.Code
+	danmakuError                      catalog.Code
+	prefetchError                     catalog.Code
+	danmakuActionError                catalog.Code
 }
 
 func (v *View) presentation(state app.State) playerPresentation {
 	state.Playback.Position = 0
+	var result *WatchResult
+	comments := false
+	if v.Panel != nil {
+		result = v.Panel.Result
+		comments = v.Panel.ShowComments
+	}
 	return playerPresentation{
-		State: state, full: v.Fullscreen(), real: v.RealContent, retryDanmaku: v.RetryDanmaku != nil,
+		State: state, theater: v.theater, comments: comments, result: result, full: v.Fullscreen(), real: v.RealContent, retryDanmaku: v.RetryDanmaku != nil,
 		danmaku: v.Danmaku, seekEpoch: v.seekEpoch, actionError: v.lastError, contentError: v.lastContentError,
 		danmakuError: v.DanmakuError, prefetchError: v.DanmakuPrefetchError, danmakuActionError: v.lastDanmakuError,
 	}
@@ -106,14 +114,16 @@ func (v *View) render(window *gui.Context, width, height float32, shortcuts func
 			v.mount = nil
 		}
 	})
-	type layout struct{ full, real, trailing bool }
+	type layout struct{ full, real, theater, trailing bool }
 	gui.DynamicOn(func() layout {
 		frame := mount.current.Get()
-		return layout{frame.full, frame.real, frame.real && !frame.full && width-24 >= 900 && len(frame.Video.Parts) > 1}
+		return layout{frame.full, frame.real, frame.theater, frame.real && !frame.full && width >= 1000 && (v.Panel != nil || len(frame.Video.Parts) > 1)}
 	}, func(page layout) {
 		switch {
 		case page.full:
 			v.player(width, height, true, true)
+		case page.theater:
+			v.player(width, height, false, true)
 		case page.real:
 			v.realPage(width, height, page.trailing)
 		default:
@@ -217,38 +227,6 @@ func (v *View) previewPage(width, height float32) {
 	})
 }
 
-func (v *View) realPage(width, height float32, trailing bool) {
-	current := v.mount.current
-	content := max(float32(1), width-24)
-	gui.ScrollView().Key("client-player-pane").Style(style.Width(width), style.Height(height), style.Padding(12),
-		style.Gap(12), style.Background(style.Palette.Background)).Children(func() {
-		gui.Row().Style(style.Width(content), style.Height(64), style.Gap(12), style.Align(style.Center)).Children(func() {
-			gui.Box().Key("preview-cover").Style(style.Width(80), style.Height(45), style.Background(style.Palette.Surface)).
-				Role(gui.RoleImage).Label("视频封面").Children(v.cover)
-			gui.Column().Style(style.Width(max(content-92, 1)), style.Gap(3)).Children(func() {
-				gui.Text("视频详情").Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
-				gui.Text(func() string { return current.Get().Video.Title }).Key("video-title").Style(style.Width(max(content-92, 1)), style.SingleLine(true), style.FontSize(18), style.TextColor(style.Palette.Text))
-				gui.Text(func() string { return current.Get().Video.Creator }).Style(style.Width(max(content-92, 1)), style.SingleLine(true), style.FontSize(12), style.TextColor(style.Palette.TextMuted))
-			})
-		})
-		// Keep transport visible at the compact window minimum. The surface is
-		// fitted inside this box, so limiting height never stretches the picture.
-		if trailing {
-			const trailingWidth = 240
-			playerWidth := content - trailingWidth - 12
-			playerHeight := min(playerWidth*9/16, max(float32(200), height-100))
-			gui.Row().Style(style.Width(content), style.Gap(12), style.Align(style.Start)).Children(func() {
-				v.player(playerWidth, playerHeight, false, false)
-				v.parts(trailingWidth)
-			})
-		} else {
-			playerHeight := min(content*9/16, max(float32(200), height-100))
-			v.player(content, playerHeight, false, true)
-		}
-		gui.Text(func() string { return current.Get().Video.Description }).Key("video-description").Style(style.Width(content), style.FontSize(14), style.TextColor(style.Palette.TextMuted))
-	})
-}
-
 // Use the same display aspect as the renderer, including non-square pixels.
 // Until it arrives, use the playing quality even while a new choice resolves.
 func fittedVideoSize(state app.State, width, height float32) gui.Size {
@@ -265,6 +243,9 @@ func (v *View) player(width, height float32, fullscreen, partsMenu bool) {
 	mount := v.mount
 	video := gui.Box().Key("preview-video").Style(style.Width(width), style.Height(height), style.Background(style.RGB(0, 0, 0))).
 		Role(gui.RoleGroup).Label(v.words("Video surface", "视频画面"))
+	if v.RealContent && !fullscreen && !v.theater {
+		video.Style(style.Radius(13), style.Overflow(style.Clip))
+	}
 	v.videoInput(video)
 	video.Children(func() {
 		type surfaceKey struct {
@@ -307,6 +288,9 @@ func (v *View) player(width, height float32, fullscreen, partsMenu bool) {
 			gui.DynamicOn(func() uint64 { return mount.current.Get().Playback.Generation }, func(generation uint64) {
 				controls := gui.Column().Key(fmt.Sprintf("player-controls-%d", generation)).Style(style.Position(style.Absolute),
 					style.Left(0), style.Bottom(0), style.Width(width), style.Padding(12), style.Gap(7), style.Background(style.RGBA(15, 18, 24, .92)))
+				if v.RealContent {
+					controls.Style(style.Padding(6, 12, 9, 12), style.Gap(2), style.Background(style.RGBA(10, 10, 14, .76)))
+				}
 				controls.Children(func() { v.transport(max(float32(1), width-24), partsMenu) })
 				var hovered, focused bool
 				controls.OnHover(func(inside bool) {

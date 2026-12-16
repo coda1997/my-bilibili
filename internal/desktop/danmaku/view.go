@@ -44,12 +44,16 @@ type shapedText struct {
 }
 
 type paintItem struct {
-	layout    *gui.TextLayout
-	x, y, top float32
-	color     style.Color
+	layout           *gui.TextLayout
+	x, y, top        float32
+	at, life         time.Duration
+	origin, distance float64
+	color            style.Color
 }
 
 type preparedFrame struct {
+	scrolling  bool
+	position   time.Duration
 	lineHeight float32
 	shadow     style.Color
 	items      []paintItem
@@ -62,6 +66,8 @@ type overlayMount struct {
 	frame   preparedFrame
 	size    *gui.Signal[gui.Size]
 	failed  *gui.Signal[bool]
+	motion  *gui.FrameLoop
+	clock   danmakuClock
 }
 
 type View struct {
@@ -164,6 +170,7 @@ func (v *View) Configure(settings danmaku.Settings) error {
 func (v *View) retire() {
 	v.layouts = nil
 	if v.mount != nil {
+		v.mount.stopMotion()
 		v.mount.frame = preparedFrame{}
 		v.mount.surface.Repaint()
 	}
@@ -195,11 +202,22 @@ func positive(value float32) bool {
 	return value > 0 && !math.IsNaN(float64(value)) && !math.IsInf(float64(value), 0)
 }
 
+// A fallback glyph can exceed the schedule's em estimate. Remember just
+// the rejected width until the lane has space or the entry leaves the frame.
+func (v *View) layout(window *gui.Context, key layoutKey, item danmaku.Item) shapedText {
+	text, cached := v.layouts[key]
+	if cached && (text.layout != nil || item.MaxWidth > 0 && float64(text.width) > item.MaxWidth) {
+		return text
+	}
+	return v.shape(window, item.Text, gui.Font{Size: float32(key.fontSize), Weight: 600, Lang: "zh-Hans"})
+}
+
 func (v *View) prepare(snapshot playback.Snapshot, width, height float32) preparedFrame {
 	if snapshot.State == playback.Closed {
 		v.Close()
 	}
 	frame, err := v.timeline.Frame(snapshot, float64(width), float64(height))
+	items := v.state.Items[:0]
 	v.state = frameState(frame)
 	v.frameError = danmaku.NoError
 	if err != nil {
@@ -210,34 +228,55 @@ func (v *View) prepare(snapshot playback.Snapshot, width, height float32) prepar
 	}
 
 	prepared := preparedFrame{
+		position:   frame.Position,
 		lineHeight: float32(frame.LineHeight),
 		shadow:     style.RGBA(0, 0, 0, float32(frame.Settings.Opacity)),
 		items:      make([]paintItem, 0, len(frame.Items)),
 	}
-	active := make(map[layoutKey]shapedText, len(frame.Items))
+	v.state.Items = items
+	// Usually only the time changed. Keep the existing cache when the
+	// complete set of visible keys survives the sample.
+	active := v.layouts
+	reuse := len(active) == len(frame.Items)
+	if reuse {
+		for _, item := range frame.Items {
+			if _, ok := active[layoutKey{frame.Generation, frame.Revision, item.Index, frame.Settings.FontSize}]; !ok {
+				reuse = false
+				break
+			}
+		}
+	}
+	if !reuse {
+		active = make(map[layoutKey]shapedText, len(frame.Items))
+	}
 	var window *gui.Context
 	if v.mount != nil {
 		window = v.mount.window
 	}
 	for _, item := range frame.Items {
 		key := layoutKey{frame.Generation, frame.Revision, item.Index, frame.Settings.FontSize}
-		text, ok := v.layouts[key]
-		if !ok {
-			text = v.shape(window, item.Text, gui.Font{Size: float32(frame.Settings.FontSize), Weight: 600, Lang: "zh-Hans"})
-			if text.layout == nil || !positive(text.width) || !positive(text.height) {
-				v.frameError = danmaku.Unavailable
-				continue
-			}
+		text := v.layout(window, key, item)
+		if item.MaxWidth > 0 && positive(text.width) && float64(text.width) > item.MaxWidth {
+			v.state.Stats.Overflow++
+			active[key] = shapedText{width: text.width}
+			continue
+		}
+		if text.layout == nil || !positive(text.width) || !positive(text.height) {
+			v.frameError = danmaku.Unavailable
+			delete(active, key)
+			continue
 		}
 		active[key] = text
 		w, h := float64(text.width), float64(text.height)
-		x := (frame.Width - w) / 2
+		origin, distance := (frame.Width-w)/2, 0.0
 		switch item.Mode {
 		case danmaku.ScrollRTL:
-			x = frame.Width - item.Progress*(frame.Width+w)
+			origin, distance = frame.Width, -(frame.Width + w)
 		case danmaku.ScrollLTR:
-			x = -w + item.Progress*(frame.Width+w)
+			origin, distance = -w, frame.Width+w
 		}
+		prepared.scrolling = prepared.scrolling || distance != 0
+		x := origin + item.Progress*distance
 		y := item.Top + (frame.LineHeight-h)/2
 		v.state.Items = append(v.state.Items, ItemState{
 			Index: item.Index, Mode: item.Mode, Lane: item.Lane, Progress: item.Progress,
@@ -245,11 +284,12 @@ func (v *View) prepare(snapshot playback.Snapshot, width, height float32) prepar
 		})
 		prepared.items = append(prepared.items, paintItem{
 			layout: text.layout, x: float32(x), y: float32(y), top: float32(item.Top),
+			at: item.At, life: item.Lifetime, origin: origin, distance: distance,
 			color: style.RGBA(uint8(item.Color>>16), uint8(item.Color>>8), uint8(item.Color), float32(frame.Settings.Opacity)),
 		})
 	}
 	v.layouts = active
-	v.state.Active, v.state.Layouts = len(prepared.items), len(active)
+	v.state.Active, v.state.Layouts = len(prepared.items), len(prepared.items)
 	v.setError()
 	return prepared
 }
@@ -263,6 +303,9 @@ func (v *View) draw(frame preparedFrame) func(*gui.Painter, gui.Rect) {
 		}
 		p.Clip(rect, 0, func() {
 			for _, item := range frame.items {
+				if item.at > frame.position {
+					continue
+				}
 				lane := gui.Rect{X: rect.X, Y: rect.Y + item.top, W: rect.W, H: frame.lineHeight}
 				p.Clip(lane, 0, func() {
 					x, y := rect.X+item.x, rect.Y+item.y
@@ -278,6 +321,8 @@ func (v *View) Render(c *gui.Context, snapshot playback.Snapshot, width, height 
 	mount := &overlayMount{window: c, sample: snapshot}
 	v.mount = mount
 	mount.frame = v.prepare(snapshot, width, height)
+	mount.motion = gui.OnFrame(mount.advance)
+	mount.motion.Stop()
 	mount.size = gui.NewSignal(gui.Size{Width: float32(v.state.Width), Height: float32(v.state.Height)})
 	mount.failed = gui.NewSignal(v.state.Error != danmaku.NoError)
 	mount.surface = gui.Box().Key("danmaku-surface").Style(style.Position(style.Absolute), style.Left(0), style.Top(0),
@@ -306,8 +351,9 @@ func (v *View) Refresh(snapshot playback.Snapshot, width, height float32) {
 		v.state.Error == danmaku.NoError && !mount.failed.Peek() {
 		return
 	}
-	mount.sample = snapshot
-	mount.frame = v.prepare(snapshot, width, height)
+	previous := v.state
+	frame := v.prepare(snapshot, width, height)
+	mount.update(snapshot, frame, previous, v.state)
 	mount.size.Set(gui.Size{Width: float32(v.state.Width), Height: float32(v.state.Height)})
 	mount.failed.Set(v.state.Error != danmaku.NoError)
 	mount.surface.Repaint()

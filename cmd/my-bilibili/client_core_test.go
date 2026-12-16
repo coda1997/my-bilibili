@@ -235,12 +235,17 @@ type coreHarness struct {
 
 func newCoreHarness(t *testing.T, signed bool) *coreHarness {
 	t.Helper()
+	return newCoreHarnessWithTransport(t, signed, coreTestRT{})
+}
+
+func newCoreHarnessWithTransport(t *testing.T, signed bool, api http.RoundTripper) *coreHarness {
+	t.Helper()
 	h := &coreHarness{accountStore: &coreAccountStore{}, historyStore: &coreHistoryStore{}, gateway: &coreGateway{}, opener: &coreOpener{}, sources: map[string]*coreSource{}}
 	h.gateway.material = coreMaterial(t)
 	if signed {
 		h.accountStore.material = h.gateway.material
 	}
-	service := transport.New(coreTestRT{})
+	service := transport.New(api)
 	cfg := clientConfig{gateway: h.gateway, store: h.accountStore, service: service, historyStore: h.historyStore, opener: h.opener, coverTransport: coreTestRT{},
 		newSource: func(_ *transport.Scope, _ *catalogapi.Client, entry catalog.Entry) (app.Source, error) {
 			source := h.sources[entry.ID]

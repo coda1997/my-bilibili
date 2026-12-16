@@ -31,6 +31,26 @@ func (v *View) popup(anchor gui.Element, open *gui.Signal[bool], key string, con
 	})
 }
 
+func (v *View) transportIcon(key string, label func() string, icon func() *gui.SVG) gui.Element {
+	if !v.RealContent {
+		return gui.Button(label).Key(key).Style(style.Height(32), style.MinWidth(48))
+	}
+	button := gui.ButtonBase().Key(key).Label(label).Style(style.Size(32), style.Radius(8), style.Hover(style.Background(style.RGBA(255, 255, 255, .16))))
+	button.Children(func() { gui.Icon(icon).Style(style.Size(18), style.TextColor(style.Hex("#ffffff"))) })
+	return button
+}
+
+func (v *View) menuButton(key string, label func() string) gui.Element {
+	if !v.RealContent {
+		return gui.Button(label).Key(key).Style(style.Height(32))
+	}
+	button := gui.ButtonBase().Key(key).Label(label).Style(style.Height(32), style.PaddingX(7), style.Radius(8), style.Hover(style.Background(style.RGBA(255, 255, 255, .16))))
+	button.Children(func() {
+		gui.Text(label).Style(style.FontSize(13), style.FontWeight(550), style.TextColor(style.Hex("#ffffff")))
+	})
+	return button
+}
+
 func (v *View) transport(width float32, partsMenu bool) {
 	mount := v.mount
 	current := mount.current
@@ -55,7 +75,12 @@ func (v *View) transport(width float32, partsMenu bool) {
 			}
 			return v.words("Play", "播放")
 		}
-		gui.Button(toggle).Key("play-toggle").Style(style.Height(32), style.MinWidth(48)).Tooltip(v.words("Play or pause (Space)", "播放或暂停（空格）")).
+		v.transportIcon("play-toggle", toggle, func() *gui.SVG {
+			if current.Get().DesiredPlaying {
+				return pauseIcon
+			}
+			return playIcon
+		}).Tooltip(v.words("Play or pause (Space)", "播放或暂停（空格）")).
 			Disabled(disabled).OnClick(func() { v.action(v.Player.Toggle) })
 		gui.Show(multiPart, func() {
 			nextDisabled := func() bool {
@@ -63,7 +88,7 @@ func (v *View) transport(width float32, partsMenu bool) {
 				parts := frame.Video.Parts
 				return len(parts) == 0 || frame.SelectedPart == parts[len(parts)-1].ID || !partsReady(frame.State)
 			}
-			gui.Button(v.words("Next", "下一集")).Key("next-part").Style(style.Height(32), style.MinWidth(44)).Tooltip(v.words("Next part", "播放下一集")).
+			v.transportIcon("next-part", func() string { return v.words("Next", "下一集") }, func() *gui.SVG { return nextIcon }).Tooltip(v.words("Next part", "播放下一集")).
 				Disabled(nextDisabled).OnClick(func() { v.action(v.Player.NextPart) })
 		})
 		gui.Text(func() string {
@@ -72,13 +97,13 @@ func (v *View) transport(width float32, partsMenu bool) {
 		gui.Box().Style(style.Grow(1))
 		if partsMenu {
 			gui.Show(multiPart, func() {
-				parts := gui.Button(v.words("Parts", "分集")).Key("parts-menu").Style(style.Height(32)).Tooltip(v.words("Choose a part", "选择分集")).
+				parts := v.menuButton("parts-menu", func() string { return v.words("Parts", "分集") }).Tooltip(v.words("Choose a part", "选择分集")).
 					Disabled(func() bool { return !partsReady(current.Get().State) })
 				v.popup(parts, v.partsOpen, "parts-popup", func() { v.partButtons(true, 240) })
 			})
 		}
 		speedLabel := v.words("Playback speed", "播放速度")
-		speed := gui.Button(func() string { return strconv.FormatFloat(current.Get().Rate, 'f', -1, 64) + "×" }).Key("speed-menu").
+		speed := v.menuButton("speed-menu", func() string { return strconv.FormatFloat(current.Get().Rate, 'f', -1, 64) + "×" }).
 			Style(style.Height(32), style.MinWidth(48)).Label(speedLabel).Tooltip(speedLabel).Disabled(disabled)
 		v.popup(speed, v.speedOpen, "speed-popup", func() {
 			gui.Column().Style(style.Gap(4)).Children(func() {
@@ -93,6 +118,7 @@ func (v *View) transport(width float32, partsMenu bool) {
 			})
 		})
 		if v.RealContent {
+			v.danmakuMenu(current, closing)
 			v.quality()
 		}
 		mute := func() string {
@@ -101,7 +127,12 @@ func (v *View) transport(width float32, partsMenu bool) {
 			}
 			return v.words("Mute", "静音")
 		}
-		gui.Button(mute).Key("mute-toggle").Style(style.Height(32)).Tooltip(v.words("Mute or restore volume (M)", "静音或恢复音量（M）")).
+		v.transportIcon("mute-toggle", mute, func() *gui.SVG {
+			if current.Get().Volume == 0 {
+				return muteIcon
+			}
+			return volumeIcon
+		}).Tooltip(v.words("Mute or restore volume (M)", "静音或恢复音量（M）")).
 			Disabled(disabled).OnClick(func() { v.action(v.Player.ToggleMute) })
 		controls.StepSlider(v.volume.value, 0, 1, .05).Key("volume-slider").Style(style.Width(80), style.Height(28)).Label(v.words("Volume", "音量")).
 			Disabled(disabled).OnPointer(v.volume.capture).OnChange(func() {
@@ -113,49 +144,64 @@ func (v *View) transport(width float32, partsMenu bool) {
 		if current.Peek().full {
 			full = v.words("Exit full", "退出全屏")
 		}
-		gui.Button(full).Key("fullscreen-toggle").Style(style.Height(32)).Tooltip(v.words("Toggle fullscreen (F)", "切换全屏（F）")).
+		if v.RealContent && !current.Peek().full {
+			label := "剧场模式"
+			if v.theater {
+				label = "退出剧场模式"
+			}
+			v.transportIcon("theater-toggle", func() string { return label }, func() *gui.SVG { return theaterIcon }).Tooltip(label + " (T)").Disabled(closing).OnClick(v.toggleTheater)
+		}
+		v.transportIcon("fullscreen-toggle", func() string { return full }, func() *gui.SVG {
+			if current.Get().full {
+				return shrinkIcon
+			}
+			return expandIcon
+		}).Tooltip(v.words("Toggle fullscreen (F)", "切换全屏（F）")).
 			Disabled(closing).OnClick(func() { v.fullscreen(!v.Fullscreen()) })
 	})
-	gui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+	gui.Row().Style(style.Width(width), style.Gap(8), style.Align(style.Center)).Children(func() {
 		gui.Text(func() string {
 			frame := current.Get()
 			return v.words("Playing: ", "正在播放：") + v.partTitle(frame.State, frame.PlaybackPart)
 		}).Key("playback-part").Style(style.FontSize(11), style.TextColor(secondary), style.SingleLine(true), style.Grow(1))
-		gui.DynamicOn(func() *danmakuview.View { return current.Get().danmaku }, func(overlay *danmakuview.View) {
-			if overlay == nil {
-				return
+		if !v.RealContent {
+			v.danmakuMenu(current, closing)
+			return
+		}
+		gui.Text(func() string {
+			frame := current.Get()
+			if frame.PlaybackQuality == "" {
+				return "实际画质：待确认"
 			}
-			menu := gui.Button(v.words("Danmaku", "弹幕")).Key("danmaku-menu").Style(style.Height(32)).
-				Tooltip(v.words("Show or configure danmaku", "显示或设置弹幕")).Disabled(closing)
-			v.popup(menu, v.danmakuOpen, "danmaku-popup", func() {
-				overlay.Controls(closing, func() {
-					v.clearClick()
-					v.active()
-					v.Refresh()
-				})
+			return "实际画质：" + qualityName(frame.State, frame.PlaybackQuality)
+		}).Key("playback-quality").Style(style.FontSize(11), style.TextColor(secondary))
+		gui.Show(func() bool {
+			frame := current.Get()
+			return frame.SelectedQuality != frame.PlaybackQuality
+		}, func() {
+			gui.Text(func() string {
+				frame := current.Get()
+				return "请求画质：" + qualityName(frame.State, frame.SelectedQuality)
+			}).Key("selected-quality").Style(style.FontSize(11), style.TextColor(white))
+		})
+	})
+}
+
+func (v *View) danmakuMenu(current *gui.Signal[playerPresentation], closing func() bool) {
+	gui.DynamicOn(func() *danmakuview.View { return current.Get().danmaku }, func(overlay *danmakuview.View) {
+		if overlay == nil {
+			return
+		}
+		menu := v.menuButton("danmaku-menu", func() string { return v.words("Danmaku", "弹幕") }).
+			Tooltip(v.words("Show or configure danmaku", "显示或设置弹幕")).Disabled(closing)
+		v.popup(menu, v.danmakuOpen, "danmaku-popup", func() {
+			overlay.RenderControls(v.RealContent, closing, func() {
+				v.clearClick()
+				v.active()
+				v.Refresh()
 			})
 		})
 	})
-	if v.RealContent {
-		gui.Row().Style(style.Width(width), style.Wrap(true), style.Gap(12)).Children(func() {
-			gui.Text(func() string {
-				frame := current.Get()
-				if frame.PlaybackQuality == "" {
-					return "实际画质：待确认"
-				}
-				return "实际画质：" + qualityName(frame.State, frame.PlaybackQuality)
-			}).Key("playback-quality").Style(style.FontSize(11), style.TextColor(secondary))
-			gui.Show(func() bool {
-				frame := current.Get()
-				return frame.SelectedQuality != frame.PlaybackQuality
-			}, func() {
-				gui.Text(func() string {
-					frame := current.Get()
-					return "请求画质：" + qualityName(frame.State, frame.SelectedQuality)
-				}).Key("selected-quality").Style(style.FontSize(11), style.TextColor(white))
-			})
-		})
-	}
 }
 
 func (slider *sliderState) capture(event gui.PointerEvent) {
@@ -221,7 +267,7 @@ func qualityName(state app.State, id app.QualityID) string {
 func (v *View) quality() {
 	current := v.mount.current
 	disabled := func() bool { return !qualityReady(current.Get().State) }
-	menu := gui.Button("画质").Key("quality-menu").Style(style.Height(32)).Tooltip("选择画质").Disabled(disabled)
+	menu := v.menuButton("quality-menu", func() string { return "画质" }).Tooltip("选择画质").Disabled(disabled)
 	v.popup(menu, v.qualityOpen, "quality-popup", func() {
 		gui.Column().Style(style.Gap(4)).Children(func() {
 			choices := gui.NewMemoFunc(func() []app.Quality { return current.Get().Qualities }, slices.Equal[[]app.Quality])
@@ -253,8 +299,8 @@ func (v *View) parts(width float32) {
 	if v.RealContent {
 		background, text = style.Palette.Surface, style.Palette.Text
 	}
-	gui.Column().Key("parts-panel").Style(style.Width(width), style.Padding(14), style.Gap(10), style.Background(background)).Children(func() {
-		gui.Text(v.words("Parts", "分集")).Style(style.FontSize(16), style.TextColor(text))
+	gui.Column().Key("parts-panel").Style(style.Width(width), style.Padding(14), style.Gap(10), style.Radius(13), style.Background(background)).Children(func() {
+		gui.Text(v.words("Parts", "分集")).Style(style.FontSize(16), style.FontWeight(style.Semibold), style.TextColor(text))
 		v.partButtons(false, max(width-28, 1))
 	})
 }
@@ -285,7 +331,12 @@ func (v *View) partButtons(popup bool, width float32) {
 				button := gui.Button(label).Key(key).Style(style.Height(36), style.MinWidth(220)).Tooltip(label).
 					AccessSelected(func() bool { return part.ID == selected.Get() }).Disabled(disabled)
 				if v.RealContent {
-					button.Style(style.Width(width))
+					button.Style(style.Width(width), style.Radius(9), style.Dynamic(func() style.Attr {
+						if part.ID == selected.Get() {
+							return style.Of(style.Background(brand.Alpha(.13)), style.TextColor(selectedInk))
+						}
+						return style.TextColor(style.Palette.Text)
+					}))
 				}
 				button.OnClick(func() {
 					v.partsOpen.Set(false)

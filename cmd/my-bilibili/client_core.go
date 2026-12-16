@@ -195,6 +195,9 @@ func (c *clientCore) Tick() {
 func (c *clientCore) ownerChannels() []<-chan struct{} {
 	owners := []<-chan struct{}{c.account.Done(), c.history.Done(), c.config.service.Done()}
 	if g := c.group; g != nil {
+		if r := g.library.pending; r != nil {
+			owners = append(owners, r.done)
+		}
 		if g.browser != nil {
 			owners = append(owners, g.browser.Done())
 		}
@@ -206,6 +209,11 @@ func (c *clientCore) ownerChannels() []<-chan struct{} {
 		}
 		if g.video != nil {
 			owners = append(owners, g.video.session.Done())
+			for _, done := range []chan struct{}{g.video.related.done, g.video.comments.done} {
+				if done != nil {
+					owners = append(owners, done)
+				}
+			}
 			if g.video.loader != nil {
 				owners = append(owners, g.video.loader.Done())
 			}

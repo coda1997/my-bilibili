@@ -68,6 +68,7 @@ func FailureCode(err error) Code {
 }
 
 type Summary struct {
+	Views, Published        int64
 	ID                      VideoID
 	Title, Creator, CoverID string
 	Duration                time.Duration

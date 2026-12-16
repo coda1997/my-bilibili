@@ -601,7 +601,7 @@ func TestVerificationFinalizationPreservesCleanupDiskAndReceiptFailures(t *testi
 }
 
 func TestVerificationSecondLaunchPreservesOwnedContinuationOnFinalFailure(t *testing.T) {
-	for _, kind := range []string{"remove-error", "writer-error", "replaced-file"} {
+	for _, kind := range []string{"remove-error", "writer-error", "replaced-file", "changed-bytes"} {
 		t.Run(kind, func(t *testing.T) {
 			r, f := verifyTestRun(t)
 			first := newVerifyMachine(t, r)
@@ -624,6 +624,8 @@ func TestVerificationSecondLaunchPreservesOwnedContinuationOnFinalFailure(t *tes
 			}
 			var output bytes.Buffer
 			var writer io.Writer = &output
+			want := original
+			file := second.r.continuationFile
 			switch kind {
 			case "remove-error":
 				second.r.removeContinuation = func(path string) error {
@@ -638,12 +640,21 @@ func TestVerificationSecondLaunchPreservesOwnedContinuationOnFinalFailure(t *tes
 				if os.Remove(second.r.continuationPath) != nil || os.WriteFile(second.r.continuationPath, original, 0600) != nil {
 					t.Fatal("synthetic identity replacement failed")
 				}
+			case "changed-bytes":
+				want = bytes.Clone(original)
+				want[0] = ' '
+				if os.WriteFile(second.r.continuationPath, want, 0600) != nil {
+					t.Fatal("synthetic in-place edit failed")
+				}
 			}
 			if err := second.r.Finish(second.v.Report(second.s), writer); err == nil {
 				t.Fatal("failed final action became successful second launch")
 			}
+			if _, err := file.Stat(); !errors.Is(err, os.ErrClosed) {
+				t.Fatal("finalization retained the original continuation file")
+			}
 			data, err := os.ReadFile(second.r.continuationPath)
-			if err != nil || !bytes.Equal(data, original) {
+			if err != nil || !bytes.Equal(data, want) {
 				t.Fatal("failed second launch lost or replaced private continuation")
 			}
 		})

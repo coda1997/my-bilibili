@@ -201,21 +201,18 @@ func decodeRecommendations(body []byte) ([]domain.Summary, []string, error) {
 			invalid = true
 			continue
 		}
-		id, idOK := text(row["bvid"])
-		title, tOK := plain(row["title"], 1, 512, false, false)
-		owner, oOK := object(row["owner"])
-		creator, cOK := plain(owner["name"], 1, 256, false, false)
-		seconds, dOK := number(row["duration"])
-		if !idOK || !validBV(id) || !tOK || !oOK || !cOK || !dOK || seconds <= 0 || seconds > 7*24*3600 {
+		summary, ok := archiveSummary(row)
+		if !ok {
 			invalid = true
 			continue
 		}
+		id := string(summary.ID)
 		if seen[id] {
 			continue
 		}
 		seen[id] = true
 		location, _ := text(row["pic"])
-		videos = append(videos, domain.Summary{ID: domain.VideoID(id), Title: title, Creator: creator, Duration: time.Duration(seconds) * time.Second})
+		videos = append(videos, summary)
 		locations = append(locations, location)
 		if len(videos) == 18 {
 			break
@@ -288,7 +285,7 @@ func decodeDetail(body []byte, requested domain.Entry) (domain.Video, string, er
 	if !tOK || !dOK || !cOK || !pOK {
 		return invalid()
 	}
-	video := domain.Video{ID: domain.VideoID(id), Title: title, Creator: creator, Description: description, Parts: make([]domain.Part, 0, len(pages))}
+	video := domain.Video{ArchiveID: aid, ID: domain.VideoID(id), Title: title, Creator: creator, Description: description, Parts: make([]domain.Part, 0, len(pages))}
 	for i, raw := range pages {
 		page, ok := object(raw)
 		if !ok {

@@ -40,10 +40,17 @@ func verificationRead(path string, limit int64, private bool) ([]byte, error) {
 	if err != nil {
 		return nil, history.Storage
 	}
-	data, readErr := io.ReadAll(io.LimitReader(file, limit+1))
+	data, err := verificationReadFile(file, before, limit)
+	if file.Close() != nil || err != nil {
+		return nil, history.Storage
+	}
+	return data, nil
+}
+
+func verificationReadFile(file *os.File, before os.FileInfo, limit int64) ([]byte, error) {
+	data, readErr := io.ReadAll(io.NewSectionReader(file, 0, limit+1))
 	after, statErr := file.Stat()
-	closeErr := file.Close()
-	if readErr != nil || statErr != nil || closeErr != nil || int64(len(data)) > limit || int64(len(data)) != before.Size() || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+	if readErr != nil || statErr != nil || int64(len(data)) > limit || int64(len(data)) != before.Size() || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
 		return nil, history.Storage
 	}
 	return data, nil

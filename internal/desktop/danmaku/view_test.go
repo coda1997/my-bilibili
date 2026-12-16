@@ -595,3 +595,209 @@ func TestSurfaceAndErrorLabelPassThrough(t *testing.T) {
 		})
 	}
 }
+
+func TestOccludedClockDropsOldLayoutsAndResumes(t *testing.T) {
+	var entries []danmaku.Entry
+	for i := range 10 {
+		for range 8 {
+			entry := comment(danmaku.ScrollRTL, "滚动")
+			entry.At = time.Duration(i) * 8 * time.Second
+			entries = append(entries, entry)
+		}
+	}
+	v := installed(t, entries)
+	h := newHarness(v, 640, 600)
+	defer h.ui.Close()
+	h.snapshot.State, h.snapshot.Position = playback.Playing, 0
+	h.refresh()
+	// An occluded window can continue to receive samples without a display tick.
+	for range 800 {
+		h.snapshot.Position += 80 * time.Millisecond
+		v.Refresh(h.snapshot, h.width, h.height)
+		if len(v.mount.frame.items) > 2*danmaku.MaxLanes {
+			t.Fatalf("retained %d entries at %v", len(v.mount.frame.items), h.snapshot.Position)
+		}
+	}
+	h.ui.Advance(200 * time.Millisecond)
+	if v.mount.frame.position != h.snapshot.Position || len(v.mount.frame.items) != 8 {
+		t.Fatal("resumed with stale layouts")
+	}
+}
+
+func TestClockRetiresOutgoingScrollAtDisplayBoundary(t *testing.T) {
+	entries := []danmaku.Entry{comment(danmaku.ScrollRTL, "退场"), comment(danmaku.ScrollLTR, "入场")}
+	entries[1].At = 8 * time.Second
+	v := installed(t, entries)
+	h := newHarness(v, 480, 34)
+	defer h.ui.Close()
+	h.snapshot.State = playback.Playing
+	h.snapshot.Position = 7960 * time.Millisecond
+	h.refresh()
+	h.snapshot.Position = 8040 * time.Millisecond
+	h.refresh()
+	if s := v.State(); len(s.Items) != 1 || s.Items[0].Index != 1 {
+		t.Fatal("observation must still reflect the confirmed sample")
+	}
+	visible := func() string {
+		text := ""
+		for _, item := range v.mount.frame.items {
+			if item.at <= v.mount.frame.position {
+				text += item.layout.Params.Text
+			}
+		}
+		return text
+	}
+	if visible() != "退场" {
+		t.Fatalf("outgoing text disappeared at %v", v.mount.frame.position)
+	}
+	h.ui.Advance(150 * time.Millisecond)
+	if visible() != "入场" || len(v.mount.frame.items) != 1 {
+		t.Fatal("outgoing layout not released on transition")
+	}
+}
+
+func TestSharedLaneGuardsActualGlyphWidthAndCachesRejection(t *testing.T) {
+	entries := []danmaku.Entry{comment(danmaku.ScrollRTL, "先"), comment(danmaku.ScrollRTL, "后")}
+	entries[1].At = time.Second
+	v := installed(t, entries)
+	calls := 0
+	v.shape = func(window *gui.Context, text string, font gui.Font) shapedText {
+		calls++
+		s := shapeText(window, text, font)
+		if text == "后" {
+			s.width = 88
+		}
+		return s
+	}
+	for range 5 {
+		frame := v.prepare(paused(2*time.Second), 400, 34)
+		if len(frame.items) != 1 || v.State().Layouts != 1 || v.State().Stats.Overflow != 1 {
+			t.Fatal("wide glyphs could catch the leader", v.State())
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("shaped the same pair %d times", calls)
+	}
+	if frame := v.prepare(paused(2*time.Second), 900, 34); len(frame.items) != 2 || calls != 3 {
+		t.Fatal("widening should readmit the follower and reuse the leader")
+	}
+}
+
+func TestNewScrollUsesSamePaintTimeAsExistingScroll(t *testing.T) {
+	entries := []danmaku.Entry{comment(danmaku.ScrollRTL, "先出现"), comment(danmaku.ScrollLTR, "稍后从反方向进入")}
+	entries[1].At = 110 * time.Millisecond
+	v := installed(t, entries)
+	h := newHarness(v, 480, 272)
+	defer h.ui.Close()
+	h.snapshot.State, h.snapshot.Position = playback.Playing, 0
+	h.refresh()
+	for sample := 1; sample <= 4; sample++ {
+		h.snapshot.Position = time.Duration(sample) * 80 * time.Millisecond
+		v.Refresh(h.snapshot, h.width, h.height)
+		for range 5 {
+			h.ui.Frame()
+			if sample == 1 {
+				continue
+			}
+			first, second := v.mount.frame.items[0], v.mount.frame.items[1]
+			at := float64(h.width-first.x) / float64(h.width+first.layout.Width) * 8
+			other := float64(second.x+second.layout.Width) / float64(h.width+second.layout.Width) * 8
+			want := max(0, at-entries[1].At.Seconds())
+			if math.Abs(other-want) > .00001 || at > h.snapshot.Position.Seconds()+.00001 {
+				t.Fatalf("scroll times %f and %f disagree at sample %v", at, other, h.snapshot.Position)
+			}
+		}
+	}
+}
+
+func TestScrollingPaintKeepsPaceAcrossUnevenSamples(t *testing.T) {
+	for _, rate := range []float64{0.5, 1, 2} {
+		t.Run(fmt.Sprint(rate), func(t *testing.T) {
+			v := installed(t, []danmaku.Entry{comment(danmaku.ScrollRTL, "右起"), comment(danmaku.ScrollLTR, "反向弹幕")})
+			h := newHarness(v, 400, 272)
+			defer h.ui.Close()
+			h.snapshot.State, h.snapshot.Rate, h.snapshot.Position = playback.Playing, rate, 0
+			h.refresh()
+			// Five 16 ms display frames per poll. A frame-quantized video can
+			// report one frame of progress at one poll and three at the next.
+			previous := []float32{v.mount.frame.items[0].x, v.mount.frame.items[1].x}
+			for frame := 0; frame < 150; frame++ {
+				if frame%5 == 0 {
+					step := 120 * time.Millisecond
+					if frame%10 == 5 {
+						step = 40 * time.Millisecond
+					}
+					h.snapshot.Position += time.Duration(float64(step) * rate)
+					v.Refresh(h.snapshot, h.width, h.height)
+				}
+				h.ui.Frame()
+				for i, item := range v.mount.frame.items {
+					want := (float64(h.width) + v.state.Items[i].Width) * rate * 0.016 / 8
+					if i == 0 {
+						want = -want
+					}
+					step := float64(item.x - previous[i])
+					if frame >= 30 && math.Abs(step/want-1) > 0.10 {
+						t.Fatalf("frame %d item %d moved %.3f, expected near %.3f", frame, i, step, want)
+					}
+					previous[i] = item.x
+				}
+			}
+		})
+	}
+}
+
+func TestScrollingPaintMovesBetweenSamplesAndStopsAtConfirmedPosition(t *testing.T) {
+	// Include Latin glyphs so both directions paint on hosts without a Han font.
+	v := installed(t, []danmaku.Entry{comment(danmaku.ScrollRTL, "MMMM快"), comment(danmaku.ScrollLTR, "WWWW慢"), comment(danmaku.FixedTop, "固定")})
+	h := newHarness(v, 400, 272)
+	defer h.ui.Close()
+	h.snapshot.State = playback.Playing
+	h.refresh()
+	start := v.State()
+	h.snapshot.Position += 80 * time.Millisecond
+	h.refresh()
+	target := v.State()
+	before := cloneImage(h.ui.Image())
+	h.ui.Advance(16 * time.Millisecond)
+	if len(start.Items) != 3 || len(target.Items) != 3 || len(v.mount.frame.items) != 3 {
+		t.Fatal("expected both scrolling directions and one fixed comment")
+	}
+	if bytes.Equal(before.Pix, h.ui.Image().Pix) {
+		t.Fatal("moving text stayed frozen between playback samples")
+	}
+	for i, item := range v.mount.frame.items {
+		left, right := float32(start.Items[i].X), float32(target.Items[i].X)
+		if item.x < min(left, right) || item.x > max(left, right) || left != right && (item.x == left || item.x == right) {
+			t.Fatalf("item %d at %v outside interpolation %v to %v", i, item.x, left, right)
+		}
+	}
+	h.ui.Advance(time.Second)
+	for i, item := range v.mount.frame.items {
+		if item.x != float32(target.Items[i].X) {
+			t.Fatalf("stalled playback drifted at %d", i)
+		}
+	}
+	h.snapshot.Position += 90 * time.Millisecond
+	h.refresh()
+	h.ui.Advance(16 * time.Millisecond)
+	h.snapshot.State = playback.Paused
+	h.refresh()
+	if v.mount.frame.items[0].x != float32(v.State().Items[0].X) {
+		t.Fatal("pause missed confirmed position")
+	}
+	still := cloneImage(h.ui.Image())
+	h.ui.Advance(time.Second)
+	if !bytes.Equal(still.Pix, h.ui.Image().Pix) {
+		t.Fatal("paused paint changed")
+	}
+	h.snapshot.State = playback.Playing
+	h.refresh()
+	for _, at := range []time.Duration{4 * time.Second, time.Second} {
+		h.snapshot.Position = at
+		h.refresh()
+		if v.mount.frame.items[0].x != float32(v.State().Items[0].X) {
+			t.Fatal("seek interpolated across discontinuity")
+		}
+	}
+}
