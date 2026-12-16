@@ -163,11 +163,21 @@ fixture_dir=$(mktemp -d) &&
 Use the driver's help for the available `-stage` values. To check the choices
 without building a bundle or opening a window, run `go run ./cmd/preview-smoke -h`.
 
-- The default `full` covers core playback, fullscreen and cleanup, **not** all
-  scenarios. Select the dedicated stages for source loading, danmaku or
-  fullscreen diagnostics as needed.
-- Run `recommendations` for the guest feed. Add `client` for shared navigation,
-  Back or focus restoration. Both stages use synthetic data.
+Select the stages that exercise the change. Background stages open real
+windows behind the active app. MyGo delivers synthetic input to the target
+window. The driver checks native keyboard focus at startup.
+
+- The default `full` checks core playback, resizing and cleanup. Use `source`
+  for loading and cancellation, and `danmaku` for overlay controls and layout.
+- Use `recommendations` for the guest feed and `recommendations-signed-in`
+  for the signed-in feed. Add `client` for shared navigation, Back or focus
+  restoration. All three use synthetic data.
+- Ask the user before taking over the desktop. With explicit approval, run
+  `-stage fullscreen -allow-foreground` separately on an unlocked Mac. This
+  activates the fixture windows and switches Spaces for three player cycles,
+  the danmaku popup and Escape checks, and the client’s second video part.
+  Background reports mark the corresponding fullscreen checks `not-tested`.
+  If fullscreen verification is assigned, report it as pending until it runs.
 
 Run the driver once per assigned stage. Pass `-app` the absolute path to
 `my-bilibili-e2e.app/Contents/MacOS/my-bilibili`, supply the assigned binary

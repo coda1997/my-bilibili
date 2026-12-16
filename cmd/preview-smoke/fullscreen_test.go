@@ -172,10 +172,28 @@ func (f *fullscreenFixture) counts() (int, int, bool) {
 	return f.actions, f.captures, f.premature
 }
 
+func fullscreenClient(t *testing.T, reply func(popupRequest) map[string]any) (*client, *popupTrace) {
+	c, trace := popupClient(t, reply)
+	c.report = &report{Stage: "fullscreen"}
+	return c, trace
+}
+
+func TestBackgroundBlocksFullscreenBeforeInput(t *testing.T) {
+	for _, stage := range []string{"full", "client", "danmaku"} {
+		c := &client{report: &report{Stage: stage}}
+		if _, err := c.fullscreenEntry(t.Context(), "", "", fullscreenBaseline{}, observed{}); !errors.Is(err, errForeground) {
+			t.Fatalf("%s: fixture fullscreen guard: %v", stage, err)
+		}
+		if err := c.browseFullscreen(t.Context(), window{}, 0, 0, clientObserved{}); !errors.Is(err, errForeground) {
+			t.Fatalf("%s: browse fullscreen guard: %v", stage, err)
+		}
+	}
+}
+
 func TestFullscreenCyclesWaitForRestoredExitGeometry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFullscreenFixture(t, "delayed-exit")
-		c, trace := popupClient(t, f.reply)
+		c, trace := fullscreenClient(t, f.reply)
 		r := &report{}
 		if _, err := c.fullscreenCycles(t.Context(), t.TempDir(), r, f.state); err != nil {
 			t.Fatal(err)
@@ -194,7 +212,7 @@ func TestFullscreenCyclesRejectContradictoryEntry(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f := newFullscreenFixture(t, mode)
-				c, _ := popupClient(t, f.reply)
+				c, _ := fullscreenClient(t, f.reply)
 				ctx, cancel := context.WithTimeout(t.Context(), 900*time.Millisecond)
 				defer cancel()
 				start := time.Now()
@@ -221,7 +239,7 @@ func TestFullscreenCyclesActionErrorAndCancellation(t *testing.T) {
 	for _, mode := range []string{"action-error", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newFullscreenFixture(t, mode)
-			c, _ := popupClient(t, f.reply)
+			c, _ := fullscreenClient(t, f.reply)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if mode == "cancel" {
@@ -243,7 +261,7 @@ func TestFullscreenCyclesActionErrorAndCancellation(t *testing.T) {
 func TestFullscreenCyclesPollMixedExitFrame(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFullscreenFixture(t, "exit-render-lag")
-		c, _ := popupClient(t, f.reply)
+		c, _ := fullscreenClient(t, f.reply)
 		r := &report{}
 		if _, err := c.fullscreenCycles(t.Context(), t.TempDir(), r, f.state); err != nil {
 			t.Fatalf("legal cached-false/old-full-layout transient rejected: %v", err)
@@ -256,7 +274,7 @@ func TestFullscreenCyclesPollMixedExitFrame(t *testing.T) {
 func TestFullscreenCyclesRecheckBeforeNextEntry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFullscreenFixture(t, "before-next-entry")
-		c, _ := popupClient(t, f.reply)
+		c, _ := fullscreenClient(t, f.reply)
 		ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
 		defer cancel()
 		r := &report{}
@@ -273,7 +291,7 @@ func TestFullscreenCyclesRejectUnavailableGeometry(t *testing.T) {
 		for _, invalid := range []string{"missing-x", "null-y", "zero-width", "negative-height"} {
 			t.Run(where+"/"+invalid, func(t *testing.T) {
 				f := newFullscreenFixture(t, "")
-				c, _ := popupClient(t, func(r popupRequest) map[string]any {
+				c, _ := fullscreenClient(t, func(r popupRequest) map[string]any {
 					result := f.reply(r)
 					if where == "content" && r.Method != "windows" || where != "content" && r.Method != "tree" {
 						return result
@@ -320,7 +338,7 @@ func TestFullscreenCyclesRejectAmbiguousNodesAndSessionChange(t *testing.T) {
 	for _, mode := range []string{"duplicate", "missing-observation", "changed-session"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newFullscreenFixture(t, "")
-			c, _ := popupClient(t, func(r popupRequest) map[string]any {
+			c, _ := fullscreenClient(t, func(r popupRequest) map[string]any {
 				response := f.reply(r)
 				if r.Method == "tree" {
 					nodes := response["result"].(map[string]any)["nodes"].([]node)
@@ -351,7 +369,7 @@ func TestFullscreenCyclesRejectAmbiguousNodesAndSessionChange(t *testing.T) {
 func TestFullscreenCyclesRecheckBeforeEscape(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFullscreenFixture(t, "escape-contradiction")
-		c, trace := popupClient(t, f.reply)
+		c, trace := fullscreenClient(t, f.reply)
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
 		r := &report{}
@@ -369,7 +387,7 @@ func TestFullscreenCyclesPostCaptureErrorAndCancellation(t *testing.T) {
 			f := newFullscreenFixture(t, "")
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			c, _ := popupClient(t, func(r popupRequest) map[string]any {
+			c, _ := fullscreenClient(t, func(r popupRequest) map[string]any {
 				_, captures, _ := f.counts()
 				if captures > 0 && r.Method == "tree" && mode == "rpc" {
 					return map[string]any{"error": map[string]any{"code": "failed", "message": "PRIVATE NATIVE"}}
@@ -413,7 +431,7 @@ func TestFullscreenCyclesPictureSharesEntryDeadline(t *testing.T) {
 	f := newFullscreenFixture(t, "")
 	var wire *fullscreenDeadlineConn
 	deadlines := make(chan time.Time, 100)
-	c, _ := popupClient(t, func(r popupRequest) map[string]any {
+	c, _ := fullscreenClient(t, func(r popupRequest) map[string]any {
 		actions, captures, _ := f.counts()
 		if r.Method == "act" || actions == 1 {
 			deadlines <- wire.deadline()
@@ -451,7 +469,7 @@ func TestFullscreenCyclesRequireRenderedCorrespondence(t *testing.T) {
 	for _, mode := range []string{"layout", "label", "disabled", "offscreen", "outside-control"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newFullscreenFixture(t, "")
-			c, _ := popupClient(t, func(r popupRequest) map[string]any {
+			c, _ := fullscreenClient(t, func(r popupRequest) map[string]any {
 				response := f.reply(r)
 				actions, _, _ := f.counts()
 				if r.Method == "tree" && actions == 1 {
@@ -496,7 +514,7 @@ func TestFullscreenCyclesWaitForNativeCompletion(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f := newFullscreenFixture(t, test.mode)
 				f.captureDelay = test.captureDelay
-				c, _ := popupClient(t, f.reply)
+				c, _ := fullscreenClient(t, f.reply)
 				r := &report{}
 				_, err := c.fullscreenCycles(t.Context(), t.TempDir(), r, f.state)
 				actions, captures, premature := f.counts()
@@ -516,7 +534,7 @@ func TestFullscreenCyclesMissingNativeCompletionStops(t *testing.T) {
 		// Entry must finish before the missing exit callback's deadline starts.
 		// This valid capture plus the entry wait exceeds the former 1.2s parent.
 		f.captureDelay = 900 * time.Millisecond
-		c, _ := popupClient(t, f.reply)
+		c, _ := fullscreenClient(t, f.reply)
 		r := &report{}
 		_, err := c.fullscreenCycles(t.Context(), t.TempDir(), r, f.state)
 		actions, captures, premature := f.counts()

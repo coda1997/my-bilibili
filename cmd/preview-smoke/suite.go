@@ -228,13 +228,11 @@ func (c *client) product(ctx context.Context, p *ownedProcess, dir string, r *re
 		}
 		r.pass(size.key, "native size and responsive layout observed; picture/session/intent/settings preserved", &s)
 	}
-	s, err = c.fullscreenCycles(ctx, dir, r, preserved)
-	if err != nil {
+	if r.Stage == "fullscreen" {
+		_, err = c.fullscreenCycles(ctx, dir, r, preserved)
 		return err
 	}
-	if r.Stage == "fullscreen" {
-		return nil
-	}
+	r.deferFullscreen("fullscreen-cycles")
 	c.phase = "parts-replay-disposal"
 	gen := s.State.Playback.Generation
 	s, err = c.change(ctx, func() error { return c.act(ctx, "next-part") }, func(o observed) bool {
@@ -453,7 +451,10 @@ func (c *client) awaitFullscreen(ctx context.Context, desired bool, baseline ful
 		}
 	}
 }
-func (c *client) fullscreenEntry(ctx context.Context, dir string, cycle int, baseline fullscreenBaseline, preserved observed) (observed, error) {
+func (c *client) fullscreenEntry(ctx context.Context, dir, filename string, baseline fullscreenBaseline, preserved observed) (observed, error) {
+	if c.report == nil || c.report.Stage != "fullscreen" {
+		return observed{}, errForeground
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	c.phase = "entry-precondition"
@@ -480,7 +481,7 @@ func (c *client) fullscreenEntry(ctx context.Context, dir string, cycle int, bas
 		return observed{}, err
 	}
 	c.phase = "entry-capture"
-	if _, err := c.capturePicture(ctx, dir, fmt.Sprintf("fullscreen-%d.png", cycle), picture.video, picture.content); err != nil {
+	if _, err := c.capturePicture(ctx, dir, filename, picture.video, picture.content); err != nil {
 		return observed{}, err
 	}
 	// Capture rasterizes the last content frame and may outlast its sampled
@@ -519,7 +520,7 @@ func (c *client) fullscreenCycles(ctx context.Context, dir string, r *report, pr
 	s := preserved
 	for cycle := 1; cycle <= 3; cycle++ {
 		c.cycle = cycle
-		if s, err = c.fullscreenEntry(ctx, dir, cycle, baseline, preserved); err != nil {
+		if s, err = c.fullscreenEntry(ctx, dir, fmt.Sprintf("fullscreen-%d.png", cycle), baseline, preserved); err != nil {
 			return s, fmt.Errorf("fullscreen cycle %d %s: %w", cycle, c.phase, err)
 		}
 		if s, err = c.fullscreenExit(ctx, cycle, baseline, preserved); err != nil {
@@ -533,6 +534,13 @@ func preservesPaused(before, after observed) bool {
 	a, b := before.State, after.State
 	return a.Playback.Generation == b.Playback.Generation && b.Playback.State == playback.Paused && !b.DesiredPlaying && a.SelectedPart == b.SelectedPart && a.PlaybackPart == b.PlaybackPart && a.SelectionError == b.SelectionError && a.Playback.Error == b.Playback.Error && a.Volume == b.Volume && a.Rate == b.Rate && b.Playback.Rate == a.Playback.Rate && b.Playback.Volume == a.Playback.Volume && absDuration(a.Playback.Position-b.Playback.Position) < 150*time.Millisecond
 }
+
+func runDanmaku(ctx context.Context, app, dir string, r *report) error {
+	return invocation(ctx, app, "danmaku", "", dir, r, func(ctx context.Context, c *client, p *ownedProcess) error {
+		return c.danmaku(ctx, p, dir, r)
+	})
+}
+
 func run(ctx context.Context, app, dir string, r *report) error {
 	if isRecommendationScene(r.Stage) {
 		return runRecommendations(ctx, app, dir, r)
@@ -541,7 +549,7 @@ func run(ctx context.Context, app, dir string, r *report) error {
 		return runClient(ctx, app, dir, r)
 	}
 	if r.Stage == "danmaku" {
-		return invocation(ctx, app, "danmaku", "", dir, r, func(ctx context.Context, c *client, p *ownedProcess) error { return c.danmaku(ctx, p, dir, r) })
+		return runDanmaku(ctx, app, dir, r)
 	}
 	if r.Stage == "source" {
 		return runSource(ctx, app, dir, r)
@@ -550,7 +558,10 @@ func run(ctx context.Context, app, dir string, r *report) error {
 		return err
 	}
 	if r.Stage == "fullscreen" {
-		return nil
+		if err := runDanmaku(ctx, app, dir, r); err != nil {
+			return err
+		}
+		return runBrowse(ctx, app, dir, r)
 	}
 	if err := invocation(ctx, app, "playing-cancel", "", dir, r, func(ctx context.Context, c *client, p *ownedProcess) error {
 		if _, err := c.startPlaying(ctx); err != nil {

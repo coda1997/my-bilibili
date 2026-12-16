@@ -39,3 +39,24 @@ func TestSmokeRejectsUnknownFlag(test *testing.T) {
 		}
 	}
 }
+
+func TestFullscreenRequiresExplicitForegroundApproval(t *testing.T) {
+	path := t.TempDir()
+	digest := strings.Repeat("0", 64)
+	for _, flags := range [][]string{{"-stage", "fullscreen"}, {"-stage", "fullscreen", "-allow-foreground=false"}, {"-stage", "client", "-allow-foreground"}, {"-allow-foreground"}} {
+		args := append(flags, "-app", path, "-output", path, "-app-sha256", digest, "-driver-sha256", digest)
+		err := command(args, io.Discard, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "-stage fullscreen -allow-foreground") {
+			t.Errorf("%v: expected foreground guard before artifact checks, got %v", flags, err)
+		}
+	}
+}
+
+func TestApprovedFullscreenStillRequiresArtifactIdentity(t *testing.T) {
+	path := t.TempDir()
+	err := command([]string{"-stage", "fullscreen", "-allow-foreground", "-app", path, "-output", path,
+		"-app-sha256", strings.Repeat("0", 64), "-driver-sha256", strings.Repeat("0", 64)}, io.Discard, io.Discard)
+	if err == nil || strings.Contains(err.Error(), "-allow-foreground") {
+		t.Fatalf("approved fullscreen did not reach platform and artifact checks: %v", err)
+	}
+}

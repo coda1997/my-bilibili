@@ -212,8 +212,10 @@ func run(args []string, out, diagnostics io.Writer) int {
 			a.requestClose(false)
 		}
 		a.window.Show()
-		mygo.App.Focus()
-		a.window.Focus()
+		if !syntheticBuild {
+			mygo.App.Focus()
+			a.window.Focus()
+		}
 		a.emit("window-ready", a.manager.Snapshot())
 	})
 	if mygo.App.Run() != nil {

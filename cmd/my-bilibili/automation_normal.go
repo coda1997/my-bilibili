@@ -4,6 +4,8 @@ package main
 
 import "my-bilibili/internal/app"
 
+const automationBuild = false
+
 func automationSource(source app.Source) (app.Source, func(), error) { return source, func() {}, nil }
 func (*application) automationRender()                               {}
 func (*application) automationSetup()                                {}

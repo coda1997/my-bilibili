@@ -50,6 +50,11 @@ func (r *report) pass(name, detail string, o *previewbundle.Observation) {
 	}
 	r.Checks = append(r.Checks, check{Scenario: r.Scenario, Name: name, Result: "pass", Detail: detail, Observation: o})
 }
+
+func (r *report) deferFullscreen(name string) {
+	r.Checks = append(r.Checks, check{Scenario: r.Scenario, Name: name, Result: "not-tested", Detail: "requires -stage fullscreen -allow-foreground"})
+}
+
 func (r *report) passed() int {
 	count := 0
 	for _, check := range r.Checks {
@@ -73,6 +78,9 @@ func validDigest(s string) bool {
 	b, err := hex.DecodeString(s)
 	return err == nil && len(b) == 32 && len(s) == 64
 }
+
+var errForeground = errors.New("use -stage fullscreen -allow-foreground only with permission to take focus and switch Spaces")
+
 func command(args []string, out, stderr io.Writer) error {
 	f := flag.NewFlagSet("preview-smoke", flag.ContinueOnError)
 	f.SetOutput(stderr)
@@ -83,6 +91,7 @@ func command(args []string, out, stderr io.Writer) error {
 	stages := []string{"full", "fullscreen", "source", "danmaku", "client", "recommendations", signedInRecommendations}
 	stageChoices := "one of: " + strings.Join(stages, ", ")
 	stage := f.String("stage", "full", stageChoices)
+	foreground := f.Bool("allow-foreground", false, "allow the fullscreen stage to activate windows and switch macOS Spaces")
 	help := f.Bool("help", false, "show usage")
 	f.BoolVar(help, "h", false, "show usage")
 	if err := f.Parse(args); err != nil {
@@ -97,6 +106,9 @@ func command(args []string, out, stderr io.Writer) error {
 	}
 	if !slices.Contains(stages, *stage) {
 		return errors.New("stage must be " + stageChoices)
+	}
+	if (*stage == "fullscreen") != *foreground {
+		return errForeground
 	}
 	if runtime.GOOS != "darwin" {
 		return errors.New("native preview smoke requires macOS")

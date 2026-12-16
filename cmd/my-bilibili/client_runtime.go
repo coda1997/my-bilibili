@@ -134,9 +134,7 @@ func runClient(resources string, options clientOptions) error {
 			}
 		}
 		a.syncViews()
-		a.window.Show()
-		mygo.App.Focus()
-		a.window.Focus()
+		showStartupWindow(a.window)
 	})
 	runErr := mygo.App.Run()
 	// Normal close reaches here only after the actual domain and dispatcher joins.

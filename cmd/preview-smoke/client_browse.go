@@ -166,6 +166,9 @@ func (c *client) browseReady(ctx context.Context, prior clientObserved, card, pa
 }
 
 func (c *client) browseFullscreen(ctx context.Context, w window, card, part int, current clientObserved) error {
+	if c.report == nil || c.report.Stage != "fullscreen" {
+		return errForeground
+	}
 	if err := c.key(ctx, "F"); err != nil {
 		return err
 	}
@@ -280,10 +283,15 @@ func (c *client) clientBrowseScene(ctx context.Context, dir string, r *report) e
 	if err != nil {
 		return fmt.Errorf("browse second part motion: %w", err)
 	}
-	if err = c.browseFullscreen(ctx, w, selected, 2, current); err != nil {
-		return err
+	if r.Stage == "fullscreen" {
+		if err = c.browseFullscreen(ctx, w, selected, 2, current); err != nil {
+			return err
+		}
+		r.passClient("browse-part2-fullscreen", "exact second part marker and native media motion, fullscreen and restored same window/navigation/engine", current)
+		return nil
 	}
-	r.passClient("browse-part2-fullscreen", "exact second part marker and native media motion, fullscreen and restored same window/navigation/engine", current)
+	r.passClient("browse-part2-motion", "exact second part marker and native media motion", current)
+	r.deferFullscreen("browse-part2-fullscreen")
 	if err = c.clientAction(ctx, "client-history"); err != nil {
 		return fmt.Errorf("browse temporary History: %w", err)
 	}

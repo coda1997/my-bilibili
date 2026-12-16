@@ -81,21 +81,21 @@ func TestClientEnvironmentKeepsFixedScenariosAndOwnedHistory(t *testing.T) {
 	const untrusted = "foreign-environment-sentinel"
 	in := []string{"HOME=" + root, "MY_BILIBILI_E2E_CLIENT_SCENARIO=" + untrusted, "MY_BILIBILI_E2E_HISTORY_DIR=" + filepath.Join(root, untrusted), "HTTP_PROXY=" + untrusted, "DYLD_INSERT_LIBRARIES=" + untrusted}
 	for _, scene := range []string{"search", "playback", "segments", "history", "account-expiry", "account-signout", "history-corrupt", "history-in-use", "close-held"} {
-		env, err := scenarioEnvironment(in, socket, "", scene, historyDir)
+		env, err := scenarioEnvironment(in, socket, "", scene, historyDir, false)
 		if err != nil || !slices.Contains(env, "MY_BILIBILI_E2E_CLIENT_SCENARIO="+scene) || !slices.Contains(env, "MY_BILIBILI_E2E_HISTORY_DIR="+historyDir) || strings.Contains(strings.Join(env, "\n"), untrusted) {
 			t.Fatal("client environment not owned", err)
 		}
 	}
-	browse, err := scenarioEnvironment(in, socket, "", "browse", "")
+	browse, err := scenarioEnvironment(in, socket, "", "browse", "", false)
 	if err != nil || !slices.Contains(browse, "MY_BILIBILI_E2E_CLIENT_SCENARIO=browse") || strings.Contains(strings.Join(browse, "\n"), "MY_BILIBILI_E2E_HISTORY_DIR") {
 		t.Fatal("browse inherited persistent history", err)
 	}
 	for _, args := range [][3]string{{"delayed", "search", historyDir}, {"", "arbitrary", historyDir}, {"", "search", "relative"}, {"", "browse", historyDir}, {"", "", historyDir}} {
-		if _, err := scenarioEnvironment(in, socket, args[0], args[1], args[2]); err == nil {
+		if _, err := scenarioEnvironment(in, socket, args[0], args[1], args[2], false); err == nil {
 			t.Fatal("unassigned/mixed client selection accepted")
 		}
 	}
-	env, err := scenarioEnvironment(in, socket, "source-detail", "", "")
+	env, err := scenarioEnvironment(in, socket, "source-detail", "", "", false)
 	if err != nil || strings.Contains(strings.Join(env, "\n"), "MY_BILIBILI_E2E_CLIENT") {
 		t.Fatal("fixture mode inherited a client selector", err)
 	}
