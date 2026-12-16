@@ -46,12 +46,22 @@ func TestWatchReadsArePublicBoundedAndScopedToTheVideo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := New(scope, nil)
+	thumbnail := syntheticImage(t, "jpeg", 320, 180)
+	c := New(scope, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() != "https://i0.hdslb.com/bfs/archive/valid.png@320w_180h_1c.jpg" || req.Header.Get("Cookie") != "" || req.Header.Get("Authorization") != "" {
+			t.Error("expected a public thumbnail request for the related video")
+		}
+		return response(thumbnail), nil
+	}))
 	t.Cleanup(c.Close)
 	videos, err := c.Related(context.Background(), "BV0000000001")
 	if err != nil || len(videos) != 12 || videos[0].ID != "BV0000000002" || videos[1].ID != "BV0000000003" ||
 		videos[0].CoverID == "" || videos[1].CoverID != "" || videos[0].Views != 12345 || videos[0].Published != 1712345678 {
 		t.Fatal("related rows, deduplication or cover boundary", videos, err)
+	}
+	cover, err := c.Cover(context.Background(), videos[0].CoverID)
+	if err != nil || cover.Width != 320 || cover.Height != 180 {
+		t.Fatal("related thumbnail", err)
 	}
 	comments, err := c.Comments(context.Background(), 1)
 	if err != nil || len(comments) != 20 || comments[0] != (domain.Comment{Author: "用户", Message: "好看"}) {

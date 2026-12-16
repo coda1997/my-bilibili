@@ -83,7 +83,7 @@ func (s *normalRecommendationRT) RoundTrip(r *http.Request) (*http.Response, err
 			break
 		}
 		data = map[string]any{"code": 0, "data": map[string]any{"item": []any{map[string]any{"goto": "av", "bvid": "BV0000000001", "title": "合成普通视频", "owner": map[string]any{"name": "合成作者"}, "duration": 30, "pic": s.picture}}}}
-	case "i0.hdslb.com/bfs/archive/synthetic.png":
+	case "i0.hdslb.com/bfs/archive/synthetic.png@320w_180h_1c.jpg":
 		if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" || r.URL.RawQuery != "" {
 			s.invalid = true
 		}

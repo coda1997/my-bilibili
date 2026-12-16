@@ -153,22 +153,34 @@ func decodeSearch(body []byte, expected int) (domain.Page, []string, error) {
 	}
 	result := domain.Page{Number: expected, TotalPages: int(pages), TotalResults: int(total), Videos: make([]domain.Summary, 0, len(rows))}
 	locations := make([]string, 0, len(rows))
+	invalidDuration := false
 	for _, raw := range rows {
 		row, ok := object(raw)
 		if !ok {
 			return invalid()
 		}
 		kind, kOK := text(row["type"])
+		// Video search also returns course cards without a playable BV ID.
+		if kind == "ketang" {
+			continue
+		}
 		id, idOK := text(row["bvid"])
 		title, tOK := plain(row["title"], 1, 512, false, true)
 		creator, cOK := plain(row["author"], 1, 256, false, false)
-		duration, dOK := durationText(row["duration"])
-		if !kOK || kind != "video" || !idOK || !validBV(id) || !tOK || !cOK || !dOK {
+		if !kOK || kind != "video" || !idOK || !validBV(id) || !tOK || !cOK {
 			return invalid()
+		}
+		duration, ok := durationText(row["duration"])
+		if !ok {
+			invalidDuration = true
+			continue
 		}
 		location, _ := text(row["pic"])
 		result.Videos = append(result.Videos, domain.Summary{ID: domain.VideoID(id), Title: title, Creator: creator, Duration: duration})
 		locations = append(locations, location)
+	}
+	if invalidDuration && len(result.Videos) == 0 {
+		return invalid()
 	}
 	return result, locations, nil
 }

@@ -98,7 +98,7 @@ func TestDetailAndSearchSharePublicArchiveCover(t *testing.T) {
 		return response(envelope(detail)), nil
 	}, roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		calls.Add(1)
-		if req.URL.String() != "https://i0.hdslb.com/bfs/archive/Example_1-A.jpg" || req.Header.Get("Cookie") != "" || req.Header.Get("Authorization") != "" {
+		if req.URL.String() != "https://i0.hdslb.com/bfs/archive/Example_1-A.jpg@320w_180h_1c.jpg" || req.Header.Get("Cookie") != "" || req.Header.Get("Authorization") != "" {
 			t.Error("expected a public HTTPS archive request")
 		}
 		return response(body), nil

@@ -218,7 +218,7 @@ func TestRecommendationsCoverAllowlistNormalizesAndFetchesOnlyOnDemand(t *testin
 				return response(envelope(map[string]any{"item": []any{row}})), nil
 			}, roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				calls.Add(1)
-				if req.Method != http.MethodGet || req.URL.String() != want || req.Header.Get("Cookie") != "" || req.Header.Get("Authorization") != "" || req.Header.Get("Referer") != publicReferer || req.Header.Get("User-Agent") != publicUserAgent {
+				if req.Method != http.MethodGet || req.URL.String() != want+"@320w_180h_1c.jpg" || req.Header.Get("Cookie") != "" || req.Header.Get("Authorization") != "" || req.Header.Get("Referer") != publicReferer || req.Header.Get("User-Agent") != publicUserAgent {
 					t.Error("recommendation cover metadata/normalization changed")
 				}
 				return response(image), nil

@@ -117,6 +117,11 @@ func (c *Client) Cover(parent context.Context, id string) (domain.Cover, error) 
 	if !exists {
 		return domain.Cover{}, domain.Unavailable
 	}
+	// Original artwork can exceed the decoder's pixel budget. Only request
+	// the CDN thumbnail for a validated public archive object.
+	if archive, ok := archiveCoverURL(location); ok {
+		location = archive + "@320w_180h_1c.jpg"
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, location, nil)
 	if err != nil {
 		return domain.Cover{}, domain.Invalid

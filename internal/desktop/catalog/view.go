@@ -41,9 +41,9 @@ type View struct {
 }
 
 type searchStatus struct {
-	message, sourceError, actionError string
-	retryDisabled, nextDisabled       bool
-	loadingMore, atLimit, hasRows     bool
+	message, sourceError, actionError      string
+	retryDisabled, nextDisabled            bool
+	loadingMore, atLimit, hasRows, hasNext bool
 }
 
 func New(controller Controller, open func(catalog.Entry) error, covers CoverRenderer) (*View, error) {
@@ -148,16 +148,19 @@ func (v *View) snapshot() ([]catalog.Summary, searchStatus) {
 		sourceError: contentError(state.Error), actionError: v.actionError,
 		loadingMore: state.LoadingMore, atLimit: state.AtLimit, hasRows: len(state.Results) > 0,
 		retryDisabled: state.LoadingMore || state.Phase == catalog.SearchLoading || state.Phase == catalog.SearchClosed,
-		nextDisabled:  state.Phase != catalog.SearchReady || state.LoadingMore || state.Error != catalog.None || state.AtLimit || state.Page >= state.TotalPages,
+		hasNext:       state.Phase == catalog.SearchReady && !state.AtLimit && state.Page < state.TotalPages,
 	}
+	status.nextDisabled = !status.hasNext || state.LoadingMore || state.Error != catalog.None
 	switch state.Phase {
 	case catalog.SearchInitial:
 		status.message = "输入关键词搜索，或直接打开视频链接。"
 	case catalog.SearchLoading:
 		status.message = "正在搜索…"
 	case catalog.SearchReady:
-		if !status.hasRows {
+		if !status.hasRows && !status.hasNext {
 			status.message = "没有找到相关视频。"
+		} else if !status.hasRows && !status.loadingMore {
+			status.message = "本页没有可播放的视频。"
 		}
 	case catalog.SearchClosed:
 		status.message = "当前内容会话已关闭。"
@@ -239,7 +242,7 @@ func (v *View) Render(c *gui.Context, width, height float32) {
 		gui.Show(func() bool { return status.Get().atLimit }, func() {
 			gui.Text("已达到本次搜索的显示上限。").Key("client-search-limit").Style(muted)
 		})
-		gui.Show(func() bool { return status.Get().hasRows }, func() {
+		gui.Show(func() bool { return status.Get().hasRows || status.Get().hasNext }, func() {
 			gui.Button("加载下一页").Key("client-next-page").Style(button).Disabled(func() bool { return status.Get().nextDisabled }).OnClick(func() {
 				v.action(func() error { return v.controller.NextPage() })
 			})

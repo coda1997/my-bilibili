@@ -185,6 +185,19 @@ func TestSearchLoadingEmptyAppendRetryAndPageBounds(t *testing.T) {
 	}
 }
 
+func TestSearchCanLoadVideosAfterFilteredFirstPage(t *testing.T) {
+	h := newHarness(t, catalog.SearchState{Phase: catalog.SearchReady, Page: 1, TotalPages: 2})
+	click(t, h, "加载下一页")
+	if !slices.Equal(h.controller.calls, []string{"next"}) || !h.ui.HasText("正在加载下一页…") || h.ui.HasText("没有找到相关视频。") {
+		t.Fatal("filtered page blocked the next search page")
+	}
+	h.controller.state = catalog.SearchState{Phase: catalog.SearchReady, Page: 2, TotalPages: 2, Results: []catalog.Summary{summary(2)}}
+	h.refresh()
+	if !h.ui.HasText("原创测试视频 2") {
+		t.Fatal("missing video from the second page")
+	}
+}
+
 func TestViewportDemandPaneSizeAndStableResults(t *testing.T) {
 	state := catalog.SearchState{Phase: catalog.SearchReady, Query: "original", Page: 1, TotalPages: 2}
 	for i := range 50 {

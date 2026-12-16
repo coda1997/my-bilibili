@@ -112,7 +112,8 @@ another and discards canceled results. The read-only verifier omits both the
 feed and library.
 
 The [cover adapter](../internal/adapters/bilibili/catalog/cover.go) upgrades
-public Bilibili archive URLs to HTTPS and fetches images without credentials.
+public Bilibili archive URLs to HTTPS and requests 320 × 180 thumbnails for
+those validated archive objects. All image requests omit credentials.
 It checks the 2 MiB response limit after decompression, then checks dimensions
 before decoding. Each side is at most 4096 pixels and the image can contain up
 to 4096 × 2160 pixels. The worker scales covers to fit 320 × 180.
