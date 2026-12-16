@@ -352,6 +352,84 @@ func TestAllLaneCountsBoundActiveItemsAndHaveNoOverlap(t *testing.T) {
 	}
 }
 
+func TestSharedLaneSpacingAndSeek(t *testing.T) {
+	for _, mode := range []Mode{ScrollRTL, ScrollLTR} {
+		entries := []Entry{
+			comment(0, mode, "短"),
+			comment(time.Second, mode, "后面的长弹幕会追上"),
+			comment(2*time.Second, mode, "短"),
+			comment(4*time.Second, mode, "短"),
+		}
+		timeline := installed(t, entries)
+		before := frameAt(t, timeline, 5*time.Second, 400, 34)
+		if len(before.Items) != 3 || before.Items[1].Index != 2 || before.Items[2].Index != 3 || before.Stats.Overflow != 1 {
+			t.Fatalf("wrong follower admission: %+v", before)
+		}
+		if end := frameAt(t, timeline, 8*time.Second, 400, 34); len(end.Items) != 2 || end.Items[0].Index != 2 {
+			t.Fatalf("lost trailing items: %+v", end)
+		}
+		if narrowed := frameAt(t, timeline, 5*time.Second, 80, 34); len(narrowed.Items) >= len(before.Items) {
+			t.Fatal("narrow lane needs more time between entries")
+		}
+		if !reflect.DeepEqual(before, frameAt(t, timeline, 5*time.Second, 400, 34)) {
+			t.Fatal("seek and resize changed lane admission")
+		}
+	}
+}
+
+func TestSharedLaneRejectsFastFollowerAndOppositeDirection(t *testing.T) {
+	for _, mode := range []Mode{ScrollRTL, ScrollLTR} {
+		other := ScrollLTR
+		if mode == ScrollLTR {
+			other = ScrollRTL
+		}
+		timeline := installed(t, []Entry{
+			comment(0, mode, "短"),
+			comment(time.Second, mode, "追尾了"),
+			comment(2*time.Second, other, "逆"),
+			comment(3*time.Second, FixedTop, "固定"),
+			comment(4*time.Second, mode, "安全"),
+		})
+		frame := frameAt(t, timeline, 5*time.Second, 400, 34)
+		if len(frame.Items) != 2 || frame.Items[1].Index != 4 || frame.Stats.Overflow != 3 {
+			t.Fatalf("unsafe lane reuse: %+v", frame)
+		}
+	}
+}
+
+func TestSharedLaneCapacityAndInvalidation(t *testing.T) {
+	var entries []Entry
+	for i := range 40 {
+		entries = append(entries, comment(time.Duration(i)*150*time.Millisecond, ScrollRTL, "字"))
+	}
+	timeline := installed(t, entries)
+	frame := frameAt(t, timeline, 6*time.Second, 2000, 34)
+	if len(frame.Items) != MaxLanes || frame.Stats.Overflow != len(entries)-MaxLanes {
+		t.Fatal("shared lane exceeded layout budget or lost safe followers", len(frame.Items), frame.Stats)
+	}
+	settings := timeline.Settings()
+	settings.FontSize = 26
+	// Two ems and the gap fit exactly at 24 pt. Enlarging the font
+	// invalidates that decision even when the lane count is unchanged.
+	pair := installed(t, []Entry{comment(0, ScrollRTL, "先"), comment(time.Second, ScrollRTL, "后来")})
+	if got := frameAt(t, pair, 2*time.Second, 400, 40); len(got.Items) != 2 {
+		t.Fatal("lost exact-fit pair")
+	}
+	if err := pair.Configure(settings); err != nil {
+		t.Fatal(err)
+	}
+	if got := frameAt(t, pair, 2*time.Second, 400, 40); len(got.Items) != 1 {
+		t.Fatal("larger follower would catch up")
+	}
+	settings.Speed = 2
+	if err := pair.Configure(settings); err != nil {
+		t.Fatal(err)
+	}
+	if got := frameAt(t, pair, 2*time.Second, 400, 40); len(got.Items) != 2 {
+		t.Fatal("shorter lifetime should restore clearance")
+	}
+}
+
 func TestWholeLifetimeAdmissionAndHalfOpenIntervals(t *testing.T) {
 	timeline := installed(t, []Entry{
 		comment(12*time.Second, ScrollLTR, "last"),

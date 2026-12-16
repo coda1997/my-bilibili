@@ -65,10 +65,15 @@ part and restores position; an explicit part change starts a new visit. To
 resume after a restart, the composition root opens the stored video and part,
 resolves fresh media and confirms the seek before resuming playback.
 
-The danmaku loader keeps bounded current and adjacent segments. The renderer
-shapes only the active comments, clips them to the fitted video and releases
-old layouts when the active playback generation changes. Its timebase is the
-sampled playback position, including after seek, speed or quality changes.
+The danmaku loader keeps bounded current and adjacent segments. The
+[schedule](../internal/danmaku/timeline.go) prefers empty lanes. Same-direction
+scrolling comments can share a lane if they maintain eight logical pixels of
+clearance at entry and exit. Their relative motion is linear. Fixed comments
+and opposite directions require separate lanes. The schedule budgets one em
+per rune and caps the total at 16 simultaneous comments. The renderer checks
+actual glyph widths for active entries, retaining only the width of a rejected
+layout. It clips text to the fitted video and retires the previous generation
+on a part or quality change.
 History saves progress locally under an exclusive lock; deleting the current
 visit suppresses its recreation on a quality change. A later explicit visit can
 create a new record. See [the P0 contract](../specs/0027-p0-real-client/spec.md)
@@ -85,7 +90,8 @@ tick. Painting the window does not advance the session or start network work.
 The standalone fixture player owns its own timer instead of using this pump.
 
 An [account scope](../cmd/my-bilibili/client_scope.go) owns the browser,
-recommendation feed and [cover worker](../cmd/my-bilibili/client_cover.go).
+recommendation feed, [library](../cmd/my-bilibili/client_library.go) and
+[cover worker](../cmd/my-bilibili/client_cover.go).
 The [client core](../cmd/my-bilibili/client_core.go) checks the scope before
 processing results. A [queued video](../cmd/my-bilibili/client_video.go) waits
 for the previous video and cover worker to finish. Each tick advances the
@@ -99,7 +105,11 @@ an anonymous identity held in memory. Pending account changes hide the batch.
 The visible feed checks local expiry on updates, return and input, even when
 it can reuse a completed batch. A hidden feed leaves playback and search alone.
 Session expiry retires the matching scope and clears its cards and covers.
-The read-only verifier omits the feed.
+The library reads followed videos, cloud history, watch later and created
+favorite folders for the current signed-in account. Changing sections cancels
+the outstanding read. The UI waits for that worker to finish before starting
+another and discards canceled results. The read-only verifier omits both the
+feed and library.
 
 The [cover adapter](../internal/adapters/bilibili/catalog/cover.go) upgrades
 public Bilibili archive URLs to HTTPS and fetches images without credentials.
@@ -118,8 +128,13 @@ hardware decoding and reads the aspect-corrected display size. Both renderers
 fit frames to a 1920-pixel long edge and a 1920 × 1080 pixel budget, starting
 at 640 × 360 until dimensions arrive. The picture and danmaku share the display
 aspect ratio, including portrait video and non-square pixels. The selected
-quality supplies the initial aspect ratio. Danmaku follows the sampled playback
-position independently of repaints.
+quality supplies the initial aspect ratio. Sampled playback positions govern
+danmaku admission and observed layout. The overlay owns one [presentation clock](../internal/desktop/danmaku/motion.go)
+bounded by the latest confirmed media time. Each display frame derives the
+scrolling positions from that clock and the comments' start times and lifetimes.
+An outgoing layout can survive a sample boundary until the clock reaches its
+end. A stall stops motion within 150 ms. Pause and discontinuities reset the
+clock to the confirmed position.
 
 On Apple silicon, the [render worker](../internal/adapters/mpv/render.go) owns
 libmpv's [OpenGL context](../internal/adapters/mpv/gl_darwin_arm64.go) on one

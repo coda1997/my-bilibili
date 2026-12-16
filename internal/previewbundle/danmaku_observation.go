@@ -50,7 +50,7 @@ func validDanmakuObservation(d DanmakuObservation, snapshot playback.Snapshot) b
 		stats.SkippedEmpty != stats.Input-stats.Loaded || stats.Overflow < 0 || stats.Overflow > stats.Loaded {
 		return false
 	}
-	if d.Layouts < 0 || d.Layouts > danmaku.MaxLanes || d.Active != len(d.Items) {
+	if d.Layouts < 0 || d.Layouts > danmaku.MaxLanes || d.Active != len(d.Items) || d.Active > danmaku.MaxLanes {
 		return false
 	}
 	if d.Closed {
@@ -72,17 +72,30 @@ func validDanmakuObservation(d DanmakuObservation, snapshot playback.Snapshot) b
 	if d.Active > 0 && d.Position != snapshot.Position {
 		return false
 	}
-	indices, occupied := make(map[int]bool, d.Active), make(map[int]bool, d.Active)
-	for _, item := range d.Items {
-		if item.Index < 0 || item.Index >= stats.Input || indices[item.Index] || occupied[item.Lane] {
+	indices := make(map[int]bool, d.Active)
+	for i, item := range d.Items {
+		if item.Index < 0 || item.Index >= stats.Input || indices[item.Index] {
 			return false
 		}
 		if !validDanmakuItem(item, d, lineHeight) {
 			return false
 		}
-		indices[item.Index], occupied[item.Lane] = true, true
+		for _, prev := range d.Items[:i] {
+			if item.Lane != prev.Lane {
+				continue
+			}
+			if item.Mode != prev.Mode || item.Mode != danmaku.ScrollRTL && item.Mode != danmaku.ScrollLTR {
+				return false
+			}
+			// Progress values were rounded independently. Allow subpixel
+			// roundoff at the exact entry/exit clearance boundary.
+			width := max(prev.Width, item.Width)
+			if (prev.Progress-item.Progress)*(d.Width+width)+1e-7 < width+danmaku.ScrollGap {
+				return false
+			}
+		}
+		indices[item.Index] = true
 	}
-	// Matching item counts and distinct eligible lanes imply 0 <= Active <= Lanes.
 	return true
 }
 

@@ -82,6 +82,12 @@ func (a *clientApplication) wireShell() {
 	a.shell.KeepAccountAndClose = a.core.KeepAccountAndClose
 	a.shell.Leave = a.leave
 	a.shell.RetryOpen = a.core.retryOpen
+	if a.backend.verify == nil {
+		a.shell.LibraryAction = a.libraryAction
+		a.shell.LibraryRouteChanged = func() {
+			a.syncLibrary(a.core.group)
+		}
+	}
 	a.shell.Suspend = func(id desktop.NavigationID, pane desktop.TemporaryPane) {
 		a.suspend(id, pane, time.Now())
 	}

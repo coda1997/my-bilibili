@@ -18,17 +18,20 @@ const maxStart = time.Duration(1<<63-1) - 16*time.Second
 type indexedEntry struct {
 	Entry
 	index int
+	runes int
 }
 
 type interval struct {
-	entry int
-	end   time.Duration
+	entry    int
+	end      time.Duration
+	maxWidth float64
 }
 
 type schedule struct {
-	lanes     [MaxLanes][]interval
-	laneCount int
-	overflow  int
+	lanes           [MaxLanes][]interval
+	laneCount       int
+	overflow        int
+	width, fontSize float64
 }
 
 // Timeline is constructed with New. It retains one copied comment window and
@@ -103,7 +106,7 @@ func (t *Timeline) SetEntries(generation uint64, entries []Entry) error {
 			stats.SkippedEmpty++
 			continue
 		}
-		normalized = append(normalized, indexedEntry{Entry: e, index: i})
+		normalized = append(normalized, indexedEntry{Entry: e, index: i, runes: utf8.RuneCountInString(e.Text)})
 	}
 	slices.SortFunc(normalized, func(a, b indexedEntry) int {
 		if order := cmp.Compare(a.At, b.At); order != 0 {
@@ -170,10 +173,15 @@ func (t *Timeline) Frame(snapshot playback.Snapshot, width, height float64) (Fra
 	if width > 0 {
 		frame.Lanes = int(min(float64(MaxLanes), math.Floor(height/frame.LineHeight)))
 	}
-	if t.schedule == nil || t.schedule.laneCount != frame.Lanes {
-		t.schedule = t.buildSchedule(frame.Lanes)
-	}
 	frame.Stats = t.stats
+	if frame.Lanes == 0 {
+		frame.Stats.Overflow = t.stats.Loaded
+		return frame, nil
+	}
+	if t.schedule == nil || t.schedule.laneCount != frame.Lanes ||
+		t.schedule.width != 0 && (t.schedule.width != width || t.schedule.fontSize != t.settings.FontSize) {
+		t.schedule = t.buildSchedule(frame.Lanes, width)
+	}
 	frame.Stats.Overflow = t.schedule.overflow
 	if snapshot.Generation != t.generation || !t.settings.Visible || t.settings.Opacity == 0 {
 		return frame, nil
@@ -183,55 +191,47 @@ func (t *Timeline) Frame(snapshot playback.Snapshot, width, height float64) (Fra
 	default:
 		return frame, nil
 	}
-	// Each lane's non-overlapping intervals have strictly increasing ends.
-	// Only the first end after the sampled position can still be active.
-	type active struct {
-		Item
-		at time.Duration
-	}
-	var current [MaxLanes]active
+	// Shared intervals have equal lifetimes, so their ends remain sorted.
+	var current [MaxLanes]Item
 	count := 0
 	for laneID := 0; laneID < frame.Lanes; laneID++ {
 		lane := t.schedule.lanes[laneID]
 		i := sort.Search(len(lane), func(i int) bool { return lane[i].end > snapshot.Position })
-		if i == len(lane) {
-			continue
+		for _, span := range lane[i:] {
+			e := t.entries[span.entry]
+			if e.At > snapshot.Position {
+				break
+			}
+			current[count] = Item{
+				Index: e.index, Mode: e.Mode, Text: e.Text, Color: e.Color, Lane: laneID,
+				At: e.At, Lifetime: span.end - e.At, MaxWidth: span.maxWidth,
+				Top:      laneTop(laneID, frame.Lanes, height, frame.LineHeight),
+				Progress: float64(snapshot.Position-e.At) / float64(span.end-e.At),
+			}
+			count++
 		}
-		span := lane[i]
-		e := t.entries[span.entry]
-		if e.At > snapshot.Position {
-			continue
-		}
-		current[count] = active{Item: Item{Index: e.index, Mode: e.Mode, Text: e.Text, Color: e.Color, Lane: laneID,
-			Top: laneTop(laneID, frame.Lanes, height, frame.LineHeight), Progress: float64(snapshot.Position-e.At) / float64(span.end-e.At)}, at: e.At}
-		count++
 	}
-	slices.SortFunc(current[:count], func(a, b active) int {
-		if order := cmp.Compare(a.at, b.at); order != 0 {
+	slices.SortFunc(current[:count], func(a, b Item) int {
+		if order := cmp.Compare(a.At, b.At); order != 0 {
 			return order
 		}
 		return cmp.Compare(a.Index, b.Index)
 	})
 	frame.Items = make([]Item, count)
-	for i := range count {
-		frame.Items[i] = current[i].Item
-	}
+	copy(frame.Items, current[:count])
 	return frame, nil
 }
 
-func (t *Timeline) buildSchedule(lanes int) *schedule {
+func (t *Timeline) buildSchedule(lanes int, width float64) *schedule {
 	s := &schedule{laneCount: lanes}
-	var available [MaxLanes]time.Duration
+	// Keep the existing total layout budget even when lanes are shared.
+	var slots [MaxLanes]time.Duration
 	for i, e := range t.entries {
-		start, end, step := lanePool(e.Mode, lanes)
-		chosen := -1
-		for lane := start; lane != end; lane += step {
-			if available[lane] <= e.At {
-				chosen = lane
-				break
-			}
+		slot := 0
+		for slot < len(slots) && slots[slot] > e.At {
+			slot++
 		}
-		if chosen < 0 {
+		if slot == len(slots) {
 			s.overflow++
 			continue
 		}
@@ -239,11 +239,58 @@ func (t *Timeline) buildSchedule(lanes int) *schedule {
 		if e.Mode == FixedTop || e.Mode == FixedBottom {
 			lifetime = 4 * time.Second
 		}
-		until := e.At + time.Duration(float64(lifetime)/t.settings.Speed)
-		s.lanes[chosen] = append(s.lanes[chosen], interval{entry: i, end: until})
-		available[chosen] = until
+		life := time.Duration(float64(lifetime) / t.settings.Speed)
+		chosen, limit := t.chooseLane(s, e, life, width)
+		if chosen < 0 {
+			s.overflow++
+			continue
+		}
+		lane := s.lanes[chosen]
+		if limit > 0 {
+			last := &lane[len(lane)-1]
+			if last.maxWidth == 0 || limit < last.maxWidth {
+				last.maxWidth = limit
+			}
+		}
+		slots[slot] = e.At + life
+		s.lanes[chosen] = append(lane, interval{entry: i, end: slots[slot], maxWidth: limit})
 	}
 	return s
+}
+
+func (t *Timeline) chooseLane(s *schedule, e indexedEntry, life time.Duration, width float64) (int, float64) {
+	start, end, step := lanePool(e.Mode, s.laneCount)
+	shared, best := -1, 0.0
+	for id := start; id != end; id += step {
+		lane := s.lanes[id]
+		if len(lane) == 0 || lane[len(lane)-1].end <= e.At {
+			return id, 0
+		}
+		prev := t.entries[lane[len(lane)-1].entry]
+		if e.Mode != prev.Mode || e.Mode != ScrollRTL && e.Mode != ScrollLTR || e.At == prev.At {
+			continue
+		}
+		s.width, s.fontSize = width, t.settings.FontSize
+		gap := float64(e.At-prev.At) / float64(life)
+		limit := sharedWidth(width, gap)
+		// Budget one em per rune during scheduling. Check actual shaped
+		// widths only for visible items, including after a seek or resize.
+		if limit > best && float64(max(prev.runes, e.runes))*s.fontSize <= limit {
+			shared, best = id, limit
+		}
+	}
+	return shared, best
+}
+
+// sharedWidth bounds both texts for the full overlap. Separation is linear:
+// the leader must clear the entrance at the follower's start, and the follower
+// must clear the leader at its exit. Both endpoints require
+// gap * (viewport + textWidth) >= textWidth + 8 logical pixels.
+func sharedWidth(viewport, gap float64) float64 {
+	if gap <= 0 || gap >= 1 {
+		return 0
+	}
+	return max(0, (viewport*gap-ScrollGap)/(1-gap))
 }
 
 func lanePool(mode Mode, lanes int) (start, end, step int) {

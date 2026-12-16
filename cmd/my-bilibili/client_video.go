@@ -19,14 +19,15 @@ type navigationRequest struct {
 }
 
 type clientVideo struct {
-	session       *app.Session
-	player        *desktop.View
-	expectedAudio bool
-	navigation    desktop.NavigationID
-	deadline      time.Time
-	ctx           context.Context
-	cancel        context.CancelFunc
-	retiring      bool
+	related, comments watchRead
+	session           *app.Session
+	player            *desktop.View
+	expectedAudio     bool
+	navigation        desktop.NavigationID
+	deadline          time.Time
+	ctx               context.Context
+	cancel            context.CancelFunc
+	retiring          bool
 
 	overlay                *danmakuview.View
 	loader                 *danmaku.Loader
@@ -165,7 +166,7 @@ func (c *clientCore) retireVideo(v *clientVideo) {
 }
 
 func videoDone(v *clientVideo) bool {
-	return v == nil || channelDone(v.session.Done()) && (v.loader == nil || channelDone(v.loader.Done()))
+	return v == nil || channelDone(v.session.Done()) && (v.loader == nil || channelDone(v.loader.Done())) && v.related.finished() && v.comments.finished()
 }
 
 // Include initial navigation queue wait without turning a request deadline into

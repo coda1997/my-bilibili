@@ -18,7 +18,7 @@ type requestSpec struct {
 
 func routeRequest(route Route, input url.Values, json bool) (requestSpec, error) {
 	r := requestSpec{params: make(url.Values), limit: jsonLimit}
-	if json != (route >= Nav && route <= PlayURL || route == Recommendations) || route < Nav || route > Recommendations {
+	if route < Nav || route > FavoriteVideos || json == (route == DanmakuView || route == DanmakuSegment) {
 		return r, catalog.Invalid
 	}
 	for key, values := range input {
@@ -31,7 +31,7 @@ func routeRequest(route Route, input url.Values, json bool) (requestSpec, error)
 	constants := map[string]string{}
 	valid := true
 	switch route {
-	case Nav:
+	case Nav, LibraryAccount:
 		r.path = "/x/web-interface/nav"
 	case Search:
 		r.path, r.needs = "/x/web-interface/wbi/search/type", wbiPreparation|browserPreparation
@@ -60,6 +60,41 @@ func routeRequest(route Route, input url.Values, json bool) (requestSpec, error)
 		allowed = []string{"type", "oid", "segment_index"}
 		constants["type"] = "1"
 		valid = decimal(r.params.Get("oid"), false, 63) && decimal(r.params.Get("segment_index"), false, 31)
+	case Related:
+		r.path = "/x/web-interface/archive/related"
+		allowed = []string{"bvid"}
+		valid = validBV(r.params.Get("bvid"))
+	case Comments:
+		r.path = "/x/v2/reply"
+		allowed = []string{"oid", "type", "pn", "ps", "sort"}
+		constants["type"], constants["pn"], constants["ps"], constants["sort"] = "1", "1", "20", "2"
+		valid = decimal(r.params.Get("oid"), false, 63)
+	case Following:
+		r.path = "/x/polymer/web-dynamic/v1/feed/all"
+		allowed = []string{"type", "offset"}
+		constants["type"] = "video"
+		if r.params.Has("offset") {
+			valid = positiveUint64(r.params.Get("offset"))
+		}
+	case CloudHistory:
+		r.path = "/x/web-interface/history/cursor"
+		allowed = []string{"type", "ps", "max", "business", "view_at"}
+		constants["type"], constants["ps"] = "archive", "20"
+		if r.params.Has("max") || r.params.Has("view_at") || r.params.Has("business") {
+			constants["business"] = "archive"
+			valid = decimal(r.params.Get("max"), false, 63) && decimal(r.params.Get("view_at"), false, 63)
+		}
+	case WatchLater:
+		r.path, r.limit = "/x/v2/history/toview", 8<<20
+	case FavoriteFolders:
+		r.path = "/x/v3/fav/folder/created/list-all"
+		allowed = []string{"up_mid"}
+		valid = decimal(r.params.Get("up_mid"), false, 63)
+	case FavoriteVideos:
+		r.path = "/x/v3/fav/resource/list"
+		allowed = []string{"media_id", "pn", "ps", "order", "platform"}
+		constants["ps"], constants["order"], constants["platform"] = "20", "mtime", "web"
+		valid = decimal(r.params.Get("media_id"), false, 63) && decimal(r.params.Get("pn"), false, 31)
 	case Recommendations:
 		r.path, r.needs = "/x/web-interface/wbi/index/top/feed/rcmd", wbiPreparation
 		allowed = []string{"fresh_type", "version", "ps", "fresh_idx", "fresh_idx_1h"}

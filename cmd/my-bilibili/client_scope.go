@@ -13,6 +13,7 @@ type clientScope struct {
 	scope                   *transport.Scope
 	catalog                 *catalogapi.Client
 	browser                 *catalog.Browser
+	library                 clientLibrary
 	covers                  *covers.Presenter
 	coverView               *gui.Signal[*covers.Presenter]
 	view                    *catalogview.View
@@ -93,6 +94,7 @@ func (c *clientCore) retireScope() {
 		return
 	}
 	g.retiring = true
+	g.library.clear()
 	if g.video != nil {
 		c.observeHistory(g.video)
 		c.retireVideo(g.video)
@@ -111,7 +113,7 @@ func (c *clientCore) retireScope() {
 }
 
 func scopeDone(g *clientScope) bool {
-	return g == nil || (g.feed == nil || channelDone(g.feed.Done())) &&
+	return g == nil || g.library.joined() && (g.feed == nil || channelDone(g.feed.Done())) &&
 		(g.browser == nil || channelDone(g.browser.Done())) &&
 		(g.covers == nil || channelDone(g.covers.Done())) && videoDone(g.video)
 }

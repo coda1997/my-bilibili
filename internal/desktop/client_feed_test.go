@@ -166,3 +166,96 @@ func TestCanceledRecommendationReplacementRetainsViewportAcrossRouteReturn(t *te
 		t.Fatal("canceled replacement was treated as a committed batch", offset, h.client.feed.scroll.Y())
 	}
 }
+
+func TestFeedLayoutAndDurationFilterSurvivePlayerReturn(t *testing.T) {
+	h := newClientHarness(t, 1400, 850)
+	cards := liveGridCards(1)
+	cards[0].Duration, cards[1].Duration = 10*time.Minute, 30*time.Minute
+	state := catalog.RecommendationState{Phase: catalog.RecommendationReady, LifecycleRevision: 1, Videos: cards}
+	open := func(entry catalog.Entry) error {
+		h.client.AcceptOpen(NavigationID{1, 1})
+		return nil
+	}
+	set := func() {
+		h.client.SetRecommendationFeed(1, state, true, "", shellCovers{}, open, nil, nil)
+		h.ui.Frame()
+	}
+	set()
+	if h.client.feed.columns != 4 {
+		t.Fatal("wide grid did not show four columns")
+	}
+	click(t, h.harness, "列表视图")
+	click(t, h.harness, "10–30 分钟")
+	set()
+	if !slices.Equal(h.client.VisibleCoverIDs(), []string{"1"}) || h.client.feed.columns != 1 {
+		t.Fatal("filtered list includes out-of-range videos", h.client.VisibleCoverIDs())
+	}
+	label := "推荐 01 · 作者 · 10:00"
+	click(t, h.harness, label)
+	h.client.Mount(h.client.navigation, h.view)
+	h.ui.Frame()
+	click(t, h.harness, "返回")
+	set()
+	if !h.ui.Focused(label) || !access(t, h.harness, "列表视图").Selected || !access(t, h.harness, "10–30 分钟").Selected {
+		t.Fatal("return lost list selection or focus")
+	}
+	click(t, h.harness, "30 分钟以上")
+	if !slices.Equal(h.client.VisibleCoverIDs(), []string{"2"}) {
+		t.Fatal("30 minute boundary excluded")
+	}
+	click(t, h.harness, "全部")
+	click(t, h.harness, "网格视图")
+	if !slices.Equal(h.client.feed.cards, cards) || h.client.feed.columns != 4 {
+		t.Fatal("could not restore original grid")
+	}
+}
+
+func TestWatchPanelViewportTabsShortcutsAndReturn(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	videos := &WatchResult{Videos: liveGridCards(1)}
+	panel := &WatchPanel{Result: videos}
+	h.view.Panel = panel
+	h.openPlayer(h.view)
+	if ids := h.client.VisibleCoverIDs(); len(ids) != 0 {
+		t.Fatal("offscreen recommendations acquired covers", ids)
+	}
+	h.ui.Scroll(gui.Point{X: 100, Y: 510}, 0, 480)
+	h.ui.Frame()
+	if ids := h.client.VisibleCoverIDs(); len(ids) == 0 || len(ids) >= len(videos.Videos) {
+		t.Fatal("compact outer scroll did not expose a subset of covers", ids)
+	}
+	h.ui.Resize(1400, 850)
+	h.ui.Frame()
+	click(t, h.harness, "评论")
+	if !panel.ShowComments || panel.Result != nil || len(h.client.VisibleCoverIDs()) != 0 {
+		t.Fatal("tab switch retained old result")
+	}
+	panel.Result = &WatchResult{Comments: []catalog.Comment{{Author: "小猫", Message: "一条评论"}}}
+	h.ui.Frame()
+	if !h.ui.HasText("一条评论") {
+		t.Fatal("comment missing")
+	}
+	click(t, h.harness, "相关推荐")
+	panel.Result = videos
+	h.ui.Frame()
+	if len(h.client.VisibleCoverIDs()) == 0 {
+		t.Fatal("no visible related covers")
+	}
+	visible := h.view.Danmaku.Settings().Visible
+	h.ui.Key(0, gui.KeyD)
+	if h.view.Danmaku.Settings().Visible == visible {
+		t.Fatal("D did not toggle danmaku")
+	}
+	h.ui.Key(0, gui.KeyT)
+	if !h.view.Theater() || len(h.client.VisibleCoverIDs()) != 0 {
+		t.Fatal("theater did not hide recommendations")
+	}
+	h.ui.Key(0, gui.KeyEscape)
+	if h.view.Theater() || !h.client.PlayerVisible() {
+		t.Fatal("Escape should leave theater before leaving the player")
+	}
+	h.ui.Key(0, gui.KeyEscape)
+	if h.client.PlayerVisible() {
+		t.Fatal("Escape did not return from player")
+	}
+}

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"net/http"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,6 +28,56 @@ func (a *clientApplication) testView() {
 		a.refresh()
 		return true
 	})
+}
+
+func TestWatchRetryAndBackWaitForRelatedRead(t *testing.T) {
+	var calls atomic.Int32
+	gate := make(chan struct{})
+	var release sync.Once
+	h := newCoreHarnessWithTransport(t, false, metricsRoundTripper(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path != "/x/web-interface/archive/related" {
+			t.Error("unexpected panel request")
+		}
+		if calls.Add(1) == 2 {
+			<-gate
+		}
+		return nil, catalog.Network
+	}))
+	t.Cleanup(func() { release.Do(func() { close(gate) }) })
+	startCore(t, h)
+	a := shellForCore(h)
+	ui := gui.NewTester(a.testView, 1280, 800)
+	t.Cleanup(ui.Close)
+	openCore(t, h, "BV0000000001")
+	waitCore(t, h.core, func() bool {
+		a.syncViews()
+		ui.Frame()
+		return ui.HasText("重新加载")
+	})
+	owner := a.mounted
+	initial := owner.player.Panel.Result
+	if err := ui.Click("重新加载"); err != nil {
+		t.Fatal(err)
+	}
+	waitCore(t, h.core, func() bool {
+		a.syncViews()
+		return calls.Load() >= 2
+	})
+	if initial.Error != catalog.Network || owner.player.Panel.Result != nil || calls.Load() != 2 {
+		t.Fatal("retry mutated the previous result or duplicated the request")
+	}
+	if err := ui.Click("返回"); err != nil {
+		t.Fatal(err)
+	}
+	if owner.ctx.Err() == nil || videoDone(owner) {
+		t.Fatal("back must cancel and wait for the in-flight panel request")
+	}
+	release.Do(func() { close(gate) })
+	waitCore(t, h.core, func() bool { return h.core.group.video == nil })
+	a.syncViews()
+	if a.mounted != nil || owner.player.Panel.Result != nil {
+		t.Fatal("retired result reached the UI")
+	}
 }
 
 func TestClientBackWhileDetailHeldAndStaleRetryCannotStealNewVisit(t *testing.T) {

@@ -35,6 +35,9 @@ type View struct {
 	DanmakuPrefetchError catalog.Code
 	RetryDanmaku         func() error
 
+	Panel                *WatchPanel
+	theater              bool
+	back                 func()
 	mount                *playerMount
 	lastActivity         time.Time
 	pendingClick         time.Time
@@ -128,6 +131,30 @@ func (v *View) fullscreen(enabled bool) {
 	v.Refresh()
 }
 
+func (v *View) Theater() bool { return v.theater }
+
+func (v *View) toggleTheater() {
+	if !v.RealContent || v.Fullscreen() {
+		return
+	}
+	v.retireInput()
+	v.theater = !v.theater
+	v.active()
+	v.Refresh()
+}
+
+func (v *View) toggleDanmaku() {
+	if v.Danmaku == nil {
+		return
+	}
+	settings := v.Danmaku.Settings()
+	settings.Visible = !settings.Visible
+	if v.Danmaku.Configure(settings) == nil {
+		v.active()
+		v.Refresh()
+	}
+}
+
 func (v *View) overlayVisible(s app.State) bool {
 	return s.Closing || s.ResolvingPart != "" || s.Resuming || s.ResumeError != catalog.None ||
 		s.SelectionError != catalog.None || s.PlaybackRetryError != catalog.None ||
@@ -203,8 +230,26 @@ func (v *View) shortcuts(enabled func() bool) {
 			v.active()
 		} else if v.Fullscreen() {
 			v.fullscreen(false)
+		} else if !mount.window.ShortcutRepeated() {
+			if v.theater {
+				v.toggleTheater()
+			} else if v.back != nil {
+				v.back()
+			}
 		}
 	})
+	if v.RealContent {
+		bind(gui.KeyT, func(app.State) {
+			if !mount.window.ShortcutRepeated() && !v.menuOpen() {
+				v.toggleTheater()
+			}
+		})
+		bind(gui.KeyD, func(app.State) {
+			if !mount.window.ShortcutRepeated() && !v.menuOpen() {
+				v.toggleDanmaku()
+			}
+		})
+	}
 	bind(gui.KeyF, func(app.State) {
 		if !mount.window.ShortcutRepeated() {
 			v.fullscreen(!v.Fullscreen())

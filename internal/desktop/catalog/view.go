@@ -203,7 +203,6 @@ func (v *View) Render(c *gui.Context, width, height float32) {
 	danger := style.Of(style.Width(content), style.FontSize(12), style.TextColor(style.Palette.Danger))
 	button := style.Of(style.Width(content), style.Height(32))
 	gui.Column().Key("client-discovery").Style(style.Width(max(width, 1)), style.Height(max(height, 1)), style.Padding(12), style.Gap(10)).Children(func() {
-		gui.Text("发现视频").Style(style.FontSize(18), style.TextColor(style.Palette.Text))
 		gui.Show(func() bool { return status.Get().actionError != "" }, func() {
 			gui.Text(func() string { return status.Get().actionError }).Key("client-action-error").Style(danger)
 		})
@@ -249,25 +248,29 @@ func (v *View) Render(c *gui.Context, width, height float32) {
 }
 
 func (v *View) renderRow(ctx *gui.Context, value catalog.Summary, content float32) {
-	gui.Column().Style(style.Width(content), style.PaddingY(8), style.Gap(6)).Children(func() {
-		gui.Row().Style(style.Width(content), style.Gap(8)).Children(func() {
-			v.covers.Render(ctx, value.CoverID, 80, 45)
-			textWidth := max(content-88, 1)
-			gui.Column().Style(style.Width(textWidth), style.Gap(3)).Children(func() {
-				gui.Text(value.Title).Style(style.Width(textWidth), style.MaxLines(2), style.FontSize(13), style.TextColor(style.Palette.Text))
-				gui.Text(value.Creator).Style(style.Width(textWidth), style.SingleLine(true), style.FontSize(11), style.TextColor(style.Palette.TextMuted))
-			})
+	thumb := min(float32(176), content*.4)
+	textWidth := max(content-thumb-28, 1)
+	button := gui.ButtonBase().Label("播放视频").Key(fmt.Sprintf("client-result-%s", value.ID)).Tooltip(value.Title).
+		Style(style.Width(content), style.MinHeight(86), style.Padding(7), style.Gap(14), style.Align(style.Center), style.Radius(12),
+			style.Hover(style.Background(style.Palette.SurfaceHover)))
+	button.Children(func() {
+		gui.Box().Style(style.Width(thumb), style.Height(thumb*9/16), style.Radius(9), style.Overflow(style.Clip)).Children(func() {
+			v.covers.Render(ctx, value.CoverID, thumb, thumb*9/16)
 		})
-		button := gui.Button("播放视频").Key(fmt.Sprintf("client-result-%s", value.ID)).Style(style.Width(content), style.Height(30)).Tooltip(value.Title)
-		if v.restore != "" && v.restore == value.ID {
-			v.restore = ""
-			button.AutoFocus(gui.FocusOptions{PreventScroll: true})
-		}
-		button.OnClick(func() {
-			v.opening = value.ID
-			v.action(func() error { return v.Open(catalog.Entry{Kind: catalog.BVEntry, ID: string(value.ID)}) })
-			v.opening = ""
+		gui.Column().Style(style.Width(textWidth), style.Gap(6)).Children(func() {
+			gui.Text(value.Title).Style(style.Width(textWidth), style.MaxLines(2), style.FontSize(14),
+				style.FontWeight(style.Semibold), style.TextColor(style.Palette.Text))
+			gui.Text(value.Creator).Style(style.Width(textWidth), style.SingleLine(true), style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 		})
+	})
+	if v.restore != "" && v.restore == value.ID {
+		v.restore = ""
+		button.AutoFocus(gui.FocusOptions{PreventScroll: true})
+	}
+	button.OnClick(func() {
+		v.opening = value.ID
+		v.action(func() error { return v.Open(catalog.Entry{Kind: catalog.BVEntry, ID: string(value.ID)}) })
+		v.opening = ""
 	})
 }
 

@@ -18,6 +18,7 @@ const (
 	MaxTextBytes   = 1024
 	MaxWindowBytes = 8 << 20
 	MaxLanes       = 16
+	ScrollGap      = 8 // Minimum spacing in logical pixels on a shared lane.
 )
 
 type ErrorCode string
@@ -51,7 +52,11 @@ func DefaultSettings() Settings {
 type Stats struct{ Input, Loaded, SkippedEmpty, Overflow int }
 
 type Item struct {
-	Index         int
+	Index        int
+	At, Lifetime time.Duration
+	// Shared lanes bound text width by the closest neighbour on either side.
+	// Zero means the item has the lane to itself.
+	MaxWidth      float64
 	Mode          Mode
 	Text          string
 	Color         uint32

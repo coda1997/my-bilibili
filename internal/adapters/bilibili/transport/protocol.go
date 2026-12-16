@@ -95,6 +95,10 @@ func text(raw json.RawMessage) (string, bool) {
 }
 
 func decodeEnvelope(body []byte) (envelope, error) {
+	return decodeResponse(body, false)
+}
+
+func decodeResponse(body []byte, related bool) (envelope, error) {
 	var result envelope
 	if !validJSON(body) {
 		return result, catalog.InvalidResponse
@@ -107,12 +111,17 @@ func decodeEnvelope(body []byte) (envelope, error) {
 	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || json.Unmarshal(raw, &result.code) != nil {
 		return result, catalog.InvalidResponse
 	}
-	if raw, exists := fields["data"]; exists && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-		if result.data, ok = object(raw); !ok {
+	data := bytes.TrimSpace(fields["data"])
+	if related && result.code == 0 {
+		// Only this route returns a top-level array, decoded by the catalog.
+		if !bytes.HasPrefix(data, []byte("[")) {
 			return result, catalog.InvalidResponse
 		}
-	}
-	if result.code == 0 && result.data == nil {
+	} else if len(data) > 0 && !bytes.Equal(data, []byte("null")) {
+		if result.data, ok = object(data); !ok {
+			return result, catalog.InvalidResponse
+		}
+	} else if result.code == 0 {
 		return result, catalog.InvalidResponse
 	}
 	for _, fields := range []map[string]json.RawMessage{fields, result.data} {
@@ -144,12 +153,12 @@ func serviceCode(code int64) catalog.Code {
 }
 
 func (s *Scope) acceptJSON(ctx context.Context, route Route, body []byte) (envelope, error) {
-	return s.acceptJSONResponse(ctx, route, body, route == Recommendations)
+	return s.acceptJSONResponse(ctx, route, body, route == Recommendations || route.library())
 }
 
 // Feed preparation shares envelope validation but not P0 error classification.
 func (s *Scope) acceptJSONResponse(ctx context.Context, route Route, body []byte, recommendations bool) (envelope, error) {
-	value, err := decodeEnvelope(body)
+	value, err := decodeResponse(body, route == Related)
 	if err != nil {
 		return value, err
 	}
@@ -163,9 +172,9 @@ func (s *Scope) acceptJSONResponse(ctx context.Context, route Route, body []byte
 	if recommendations {
 		classify = recommendationServiceCode
 	}
-	if route != Nav {
+	if route != Nav && route != LibraryAccount {
 		if code := classify(value.code); code != catalog.None {
-			if route == Recommendations && code == catalog.LoginRequired {
+			if (route == Recommendations || route.library()) && code == catalog.LoginRequired {
 				return value, s.expireSession(ctx)
 			}
 			return value, code

@@ -299,6 +299,25 @@ func TestDanmakuObservationGoldenGeometry(t *testing.T) {
 	}
 }
 
+func TestDanmakuObservationSharedLaneBoundary(t *testing.T) {
+	o := activeDanmakuObservation()
+	o.State.Playback.Position = 1160 * time.Millisecond
+	d := &o.Danmaku
+	d.Position = o.State.Playback.Position
+	d.Width, d.Height, d.Lanes, d.Active, d.Layouts = 400, 40, 1, 2, 2
+	d.Items = []DanmakuItemObservation{
+		{Index: 0, Mode: danmaku.ScrollRTL, Progress: .145, Width: 48, Height: 30, Y: 5},
+		{Index: 1, Mode: danmaku.ScrollRTL, Progress: .02, Width: 48, Height: 30, Y: 5},
+	}
+	for i := range d.Items {
+		d.Items[i].X = d.Width - d.Items[i].Progress*(d.Width+d.Items[i].Width)
+	}
+	requireDanmakuRoundTrip(t, o)
+	d.Items[1].Width++
+	d.Items[1].X = d.Width - d.Items[1].Progress*(d.Width+d.Items[1].Width)
+	requireInvalidDanmakuObservation(t, marshalDanmakuObservation(t, o))
+}
+
 func TestDanmakuObservationMaximumActiveAndExclusiveLanes(t *testing.T) {
 	o := activeDanmakuObservation()
 	o.Danmaku.Height, o.Danmaku.Lanes, o.Danmaku.Active, o.Danmaku.Layouts = 800, 16, 16, 16

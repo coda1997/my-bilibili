@@ -36,6 +36,10 @@ const (
 	historyTab
 	accountTab
 	feedTab
+	followingTab
+	cloudTab
+	laterTab
+	favoritesTab
 )
 
 // Client mounts the feature views on the UI thread. It never starts or closes
@@ -50,27 +54,30 @@ type Client struct {
 	RetryOpen                  func(NavigationID) error
 	Suspend                    func(NavigationID, TemporaryPane)
 	RecommendationRouteChanged func(bool)
+	LibraryAction              func(LibraryState, LibraryAction) error
+	LibraryRouteChanged        func()
 
-	tab, accountOrigin      clientRoute
-	player                  *View
-	sidebarHidden           bool
-	mountedFullscreen       bool
-	mounted                 *View
-	paneEpoch               uint64
-	paneNotice              bool
-	navigationError         catalog.Code
-	query                   *gui.Signal[string]
-	presentation            *gui.Signal[clientPresentation]
-	status                  func() ClientStatus
-	nextFrame               *gui.FrameLoop
-	focusField, focusRoute  bool
-	openFromField           bool
-	scope, sequence         uint64
-	navigation              NavigationID
-	bookmark                returnBookmark
-	openError               catalog.Code
-	canRetry, suspendFailed bool
-	feed                    recommendationGrid
+	tab, accountOrigin           clientRoute
+	player                       *View
+	sidebarHidden, playerSidebar bool
+	mountedFullscreen            bool
+	mounted                      *View
+	paneEpoch                    uint64
+	paneNotice                   bool
+	navigationError              catalog.Code
+	query                        *gui.Signal[string]
+	presentation                 *gui.Signal[clientPresentation]
+	status                       func() ClientStatus
+	nextFrame                    *gui.FrameLoop
+	focusField, focusRoute       bool
+	openFromField                bool
+	scope, sequence              uint64
+	navigation                   NavigationID
+	bookmark                     returnBookmark
+	openError                    catalog.Code
+	canRetry, suspendFailed      bool
+	feed                         recommendationGrid
+	library                      libraryView
 }
 
 type clientPane struct {
@@ -83,12 +90,13 @@ type clientPane struct {
 	account                              *accountview.View
 	openError                            catalog.Code
 	canRetry, closing, full, hideSidebar bool
-	recommendations                      bool
+	recommendations, playerSidebar       bool
 }
 
 type clientPresentation struct {
 	ClientStatus
 	pane                          clientPane
+	watchTitle                    string
 	inputDisabled, backDisabled   bool
 	keep, paneNotice, suspendFail bool
 	navigationError               catalog.Code
@@ -108,6 +116,7 @@ func (v *Client) show(tab clientRoute) {
 	if v.tab == tab {
 		return
 	}
+	previousSection := v.LibrarySection()
 	if v.tab == playerTab {
 		v.detachPlayer()
 	}
@@ -118,6 +127,8 @@ func (v *Client) show(tab clientRoute) {
 		}
 	case feedTab:
 		v.feed.hide()
+	case followingTab, cloudTab, laterTab, favoritesTab:
+		v.library.grid.hide()
 	case historyTab:
 		if pane := v.History; pane != nil {
 			pane.Hide()
@@ -138,6 +149,10 @@ func (v *Client) show(tab clientRoute) {
 	}
 	v.focusField, v.focusRoute = false, false
 	v.tab = tab
+	if previousSection != v.LibrarySection() && v.LibraryRouteChanged != nil {
+		v.LibraryRouteChanged()
+	}
+	v.playerSidebar = false
 	v.paneEpoch++
 	v.invalidate()
 	if v.RecommendationRouteChanged != nil {
@@ -167,10 +182,11 @@ func (v *Client) PlayerVisible() bool {
 
 func (v *Client) snapshot() clientPresentation {
 	status := v.status()
+	var watchTitle string
 	pane := clientPane{
 		tab: v.tab, navigation: v.navigation, player: v.player, epoch: v.paneEpoch,
 		openError: v.openError, canRetry: v.canRetry && v.RetryOpen != nil,
-		closing: status.Closing, hideSidebar: v.sidebarHidden, recommendations: v.feed.available,
+		closing: status.Closing, hideSidebar: v.sidebarHidden && v.tab != playerTab, playerSidebar: v.playerSidebar, recommendations: v.feed.available,
 	}
 	switch v.tab {
 	case accountTab:
@@ -179,6 +195,9 @@ func (v *Client) snapshot() clientPresentation {
 		pane.history = v.History
 	case playerTab:
 		pane.full = v.player != nil && v.player.Fullscreen()
+		if v.player != nil && v.player.mount != nil {
+			watchTitle = v.player.mount.current.Peek().Video.Title
+		}
 	case catalogTab:
 		pane.catalog = v.Catalog
 	case feedTab:
@@ -188,7 +207,7 @@ func (v *Client) snapshot() clientPresentation {
 		}
 	}
 	return clientPresentation{
-		ClientStatus: status, pane: pane, navigationError: v.navigationError,
+		ClientStatus: status, pane: pane, watchTitle: watchTitle, navigationError: v.navigationError,
 		inputDisabled: status.Closing || v.Catalog == nil || !v.Catalog.AcceptsInput(),
 		backDisabled:  status.Closing || v.Leave == nil || !v.matches(v.navigation),
 		keep:          status.Closing && status.AccountPhase == account.DeleteFailed && !status.AccountBusy && v.KeepAccountAndClose != nil,
@@ -231,6 +250,8 @@ func (v *Client) Refresh() {
 
 func (v *Client) Render(status func() ClientStatus) {
 	context := gui.Current()
+	context.SetThemes(gui.LightTheme().WithAccent(style.Hex("#d72e68")), gui.DarkTheme().WithAccent(style.Hex("#ff80ac")))
+	context.Root().Style(style.Background(style.Transparent))
 	v.status = status
 	v.query = gui.NewSignal("")
 	v.presentation = gui.NewSignal(v.snapshot())
@@ -255,17 +276,20 @@ func (v *Client) Render(status func() ClientStatus) {
 			})
 			return
 		}
-		gui.Column().Key("client-shell").Style(style.Size(style.Fill), style.Background(style.Palette.Background)).Children(func() {
+		gui.Column().Key("client-shell").Style(style.Size(style.Fill)).Children(func() {
 			toolbar := v.toolbar()
 			gui.DynamicOn(v.presentation.Get, v.banner)
 			gui.DynamicOn(func() layout {
 				frame, size := v.presentation.Get(), context.Size().Get()
-				return layout{frame.pane, size.Width, max(size.Height-52-frame.bannerHeight(), 1)}
+				return layout{frame.pane, size.Width, max(size.Height-toolbarHeight-frame.bannerHeight(), 1)}
 			}, func(body layout) {
 				gui.Row().Key("client-body").Style(style.Width(body.width), style.Height(body.height)).Children(func() {
 					sidebar, sidebarWidth := v.sidebar(body.clientPane, body.height)
-					v.renderPane(context, body.clientPane, max(body.width-sidebarWidth, 1), body.height, func() bool {
-						return !toolbar.FocusWithin() && !sidebar.FocusWithin()
+					width := max(body.width-sidebarWidth, 1)
+					gui.Box().Style(style.Width(width), style.Height(body.height), style.Background(style.Palette.Background)).Children(func() {
+						v.renderPane(context, body.clientPane, width, body.height, func() bool {
+							return !toolbar.FocusWithin() && !sidebar.FocusWithin()
+						})
 					})
 				})
 			})
@@ -291,6 +315,8 @@ func (v *Client) renderPane(context *gui.Context, pane clientPane, width, height
 		v.renderDetail(context, pane, width, height, shortcuts)
 	case feedTab:
 		v.feed.render(context, width, height, pane.closing)
+	case followingTab, cloudTab, laterTab, favoritesTab:
+		v.renderLibrary(context, width, height, pane.closing)
 	default:
 		if pane.catalog != nil {
 			pane.catalog.Render(context, width, height)
@@ -308,6 +334,8 @@ func (v *Client) paintPlayer(c *gui.Context, player *View, width, height float32
 	// A new video may restart native generation numbering. Retire GUI capture
 	// by view identity as well, while retaining the public child control keys.
 	gui.Box().Key(fmt.Sprintf("client-player-mount-%d", v.paneEpoch)).Style(style.Width(width), style.Height(height)).Children(func() {
+		id := v.navigation
+		player.back = func() { v.leavePlayer(id) }
 		player.render(c, max(width, 1), max(height, 1), shortcuts)
 	})
 	if player == v.player && tab == v.tab && player.Fullscreen() == full {
@@ -365,7 +393,7 @@ func (v *Client) banner(frame clientPresentation) {
 	if height == 0 {
 		return
 	}
-	gui.Column().Key("client-notices").Style(style.Width(style.Fill), style.Height(height), style.PaddingX(12), style.Gap(6)).Children(func() {
+	gui.Column().Key("client-notices").Style(style.Width(style.Fill), style.Height(height), style.PaddingX(12), style.Gap(6), style.Background(style.Palette.Background)).Children(func() {
 		for index, message := range frame.notices() {
 			gui.Text(message).Key(fmt.Sprintf("client-notice-%d", index)).Style(style.Width(style.Fill), style.Height(32), style.MaxLines(2), style.FontSize(12), style.TextColor(style.Palette.Text))
 		}

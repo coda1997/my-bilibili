@@ -29,6 +29,10 @@ func (a *clientApplication) coverDemand() {
 	if a.core.closing || g == nil || g.retiring {
 		return
 	}
+	if a.shell.LibrarySection() != 0 && !a.libraryEligible(g) {
+		a.core.clearCoverDemand()
+		return
+	}
 	if g.feed != nil && a.shell.RecommendationsVisible() && !a.core.feedEligible() {
 		a.core.clearCoverDemand()
 		return
@@ -37,7 +41,7 @@ func (a *clientApplication) coverDemand() {
 		return
 	}
 	ids := []string{}
-	if a.mounted != nil && a.shell.PlayerVisible() && !a.mounted.player.Fullscreen() {
+	if a.mounted != nil && a.shell.PlayerVisible() && !a.mounted.player.Fullscreen() && !a.mounted.player.Theater() {
 		state := a.mounted.session.State()
 		if state.DetailPhase == app.DetailReady && state.Video.CoverID != "" {
 			ids = append(ids, state.Video.CoverID)

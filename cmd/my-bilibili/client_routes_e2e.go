@@ -94,7 +94,7 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		}
 		return nil, catalog.Invalid
 	}
-	if isRecommendationScene(s.scene) && req.URL.Host == "i0.hdslb.com" {
+	if req.URL.Host == "i0.hdslb.com" {
 		if req.Header.Get("Cookie") != "" || req.Header.Get("Authorization") != "" || req.URL.RawQuery != "" {
 			return nil, catalog.Invalid
 		}
@@ -118,6 +118,11 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 	}
 	q := req.URL.Query()
 	switch req.URL.Path {
+	case "/x/polymer/web-dynamic/v1/feed/all", "/x/web-interface/history/cursor", "/x/v2/history/toview", "/x/v3/fav/folder/created/list-all", "/x/v3/fav/resource/list":
+		if s.scene != signedInRecommendations || req.Header.Get("Cookie") != syntheticClientCookie {
+			return nil, catalog.Invalid
+		}
+		return syntheticLibrary(req)
 	case "/x/frontend/finger/spi":
 		if s.scene != "recommendations" || req.Header.Get("Cookie") != "" {
 			return nil, catalog.Invalid
@@ -151,7 +156,7 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		if s.scene == "recommendations" {
 			return syntheticJSON(map[string]any{"code": -101, "data": map[string]any{"isLogin": false, "wbi_img": map[string]any{"img_url": "https://keys.example.test/0123456789abcdef0123456789abcdef.png", "sub_url": "https://keys.example.test/fedcba9876543210fedcba9876543210.png"}}})
 		}
-		return syntheticEnvelope(map[string]any{"isLogin": true, "wbi_img": map[string]any{"img_url": "https://keys.example.test/0123456789abcdef0123456789abcdef.png", "sub_url": "https://keys.example.test/fedcba9876543210fedcba9876543210.png"}})
+		return syntheticEnvelope(map[string]any{"isLogin": true, "mid": 42, "wbi_img": map[string]any{"img_url": "https://keys.example.test/0123456789abcdef0123456789abcdef.png", "sub_url": "https://keys.example.test/fedcba9876543210fedcba9876543210.png"}})
 	case "/x/web-interface/wbi/search/type":
 		query, page := q.Get("keyword"), q.Get("page")
 		if query == "hold" && s.scene == "close-held" {
@@ -184,6 +189,35 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 			rows = append(rows, map[string]any{"type": "video", "bvid": syntheticBV(n), "title": "原创测试视频" + strconv.Itoa(n), "author": "测试作者", "duration": "00:30", "pic": "https://cover.example.test/" + strconv.Itoa(n) + ".png"})
 		}
 		return syntheticEnvelope(map[string]any{"page": first, "numPages": 2, "numResults": 3, "result": rows})
+	case "/x/web-interface/archive/related":
+		if req.Header.Get("Cookie") != "" {
+			return nil, catalog.Invalid
+		}
+		rows := []any{}
+		for n := 1; n <= min(s.limit(), 10); n++ {
+			if q.Get("bvid") == syntheticBV(n) {
+				continue
+			}
+			rows = append(rows, map[string]any{
+				"bvid": syntheticBV(n), "title": fmt.Sprintf("原创测试视频 %02d", n),
+				"owner": map[string]any{"name": "测试 UP 主"}, "duration": 30,
+				"pic": fmt.Sprintf("https://i0.hdslb.com/bfs/archive/synthetic_%d.png", n),
+			})
+		}
+		return syntheticEnvelope(rows)
+	case "/x/v2/reply":
+		if req.Header.Get("Cookie") != "" {
+			return nil, catalog.Invalid
+		}
+		oid, err := strconv.Atoi(q.Get("oid"))
+		if err != nil {
+			return nil, catalog.Invalid
+		}
+		reply := map[string]any{
+			"oid": oid, "member": map[string]any{"uname": "风铃"},
+			"content": map[string]any{"message": "好喜欢这一段的配乐！"},
+		}
+		return syntheticEnvelope(map[string]any{"replies": []any{reply}})
 	case "/x/web-interface/view":
 		if !s.matchesRecommendationAccount(req) {
 			return nil, catalog.Invalid

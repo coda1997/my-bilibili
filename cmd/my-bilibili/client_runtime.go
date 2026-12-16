@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	"runtime"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -84,7 +85,12 @@ func runClient(resources string, options clientOptions) error {
 			mygo.App.Quit()
 			return
 		}
-		a.window = mygo.NewWindow(mygo.WindowOptions{Title: "My Bilibili", Width: 1120, Height: 760, MinWidth: 800, MinHeight: 600, Content: gui.View(a.render)})
+		window := mygo.WindowOptions{Title: "My Bilibili", Width: 1120, Height: 760, MinWidth: 800, MinHeight: 600, Content: gui.View(a.render)}
+		if runtime.GOOS == "darwin" {
+			window.TitleBarStyle = mygo.TitleBarHiddenInset
+			window.Vibrancy = mygo.VibrancySidebar
+		}
+		a.window = mygo.NewWindow(window)
 		a.window.OnEnterFullScreen(a.refresh)
 		a.window.OnLeaveFullScreen(a.refresh)
 		a.window.OnClose(func(e *mygo.CloseEvent) {
@@ -246,6 +252,7 @@ func (a *clientApplication) finishClose() {
 func (a *clientApplication) syncViews() {
 	g := a.core.group
 	if a.core.closing || g == nil || g.retiring || g.scope.State().Closed {
+		a.shell.SetLibrary(desktop.LibraryState{})
 		if a.scope != nil || a.core.closing {
 			if a.core.config.newFeed != nil {
 				a.publishFeed()
@@ -269,6 +276,7 @@ func (a *clientApplication) syncViews() {
 	if g.feed != nil {
 		a.syncFeed()
 	}
+	a.syncLibrary(g)
 	if request := a.core.lastRequest; request != nil && a.core.openError != catalog.None {
 		a.shell.OpenFailed(request.id, a.core.openError, true)
 		a.mounted = nil
@@ -306,13 +314,16 @@ func (a *clientApplication) syncViews() {
 			}
 		}
 		v.player.RetryDanmaku = a.core.RetryDanmaku
+		v.player.Panel = a.watchPanel(g, v)
 	}
 	v.player.DanmakuError = v.loaderError
 	v.player.DanmakuPrefetchError = catalog.None
 	if v.loader != nil {
 		v.player.DanmakuPrefetchError = v.loader.State().PrefetchError
 	}
-	a.shell.Mount(v.navigation, v.player)
+	if a.shell.Mount(v.navigation, v.player) {
+		a.syncWatch(g, v, state)
+	}
 }
 
 func (a *clientApplication) render() {

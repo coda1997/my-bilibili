@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-15.
+Updated 2026-12-16.
 
 - [PR #28](https://github.com/coda1997/my-bilibili/pull/28) merged the MyGo
   upgrade, desktop verification workflow, shared catalog failure codes and
@@ -8,6 +8,16 @@ Updated 2026-12-15.
 - The desktop client supports signed-in home recommendations, public archive
   covers and [HD playback](docs/architecture.md#window-and-playback-updates)
   for landscape and portrait videos.
+- The local macOS UI update adds a material sidebar, a shared search toolbar,
+  duration filters, grid and list views, and a responsive player with theater
+  mode. The player can request up to 12 related videos and the first 20
+  top-level comments. Both public reads have been exercised offline only.
+- Signed-in users can browse followed videos, cloud history, watch later and
+  their own favorite folders in the local build. These pages are read-only.
+  History and watch later can resume a video from a recorded part and time.
+  Scrolling danmaku shares one presentation clock. Same-direction comments
+  can reuse a lane with eight logical pixels of clearance and a global limit
+  of 16 visible comments.
 - The client uses Go 1.27.3, MyGo `v1.0.0-beta.13` and libmpv. On Apple
   silicon, libmpv prefers hardware decoding and renders into shared IOSurfaces
   with OpenGL. MyGo composites video and danmaku with Metal. GPU setup or
@@ -17,10 +27,10 @@ Updated 2026-12-15.
 
 1. Review the client architecture with the owner.
 2. Check the signed-in feed and the transition back from playback on macOS.
-   Confirm account isolation, visible covers and playback smoothness.
-3. After signed-in recommendations, prioritize followed updates, cloud history,
-   watch later and favorites. Select multi-part queue, read-only comments or
-   creator pages before a dedicated macOS 27 UX pass.
+   Confirm account isolation, visible covers, playback smoothness and live
+   compatibility of related videos and comments.
+3. Verify the four library pages against a live account, including pagination,
+   folder selection and resume on a multi-part video.
 
 ## Owner action queue
 
@@ -28,6 +38,23 @@ The owner architecture review is pending. Live guest and signed-in checks
 each need separate approval. P0, Phase 3, `0028` and `0029` are complete.
 
 ## Verification and availability
+
+**December 16, local build.** Offline tests covered the four library pages,
+navigation, resume, stale requests and sign-out. Tagged race tests, MyGo UI
+vet and four cross-build targets passed. After timeouts entering fullscreen
+while locked, all seven macOS `preview-smoke` stages passed 169 automated
+checks on the unlocked Mac. Independent review confirmed Chinese glyphs for
+both parts. The paused controls still dim bottom-fixed comments.
+
+With the shared clock and lane reuse, the danmaku, fullscreen, full playback
+and client stages passed 128 checks. In a local MyGo benchmark with 16 warm
+layouts, preparation fell from 11 allocations and 5,720 bytes per sample to
+two allocations and 2,816 bytes. Repainting reused all layouts. Three short
+foreground runs on the offline clip measured 59.17–59.33 presentations per
+second using Metal timestamps. After the first half-second, three of 982
+intervals exceeded 25 ms. Follow-ups cover
+[GPU batching](https://github.com/coda1997/my-bilibili/issues/31) and
+[native animation](https://github.com/coda1997/my-bilibili/issues/32).
 
 **December 15.** All seven macOS `preview-smoke` stages passed 169 automated
 checks. `recommendations` and `recommendations-signed-in` use separate

@@ -45,6 +45,7 @@ func (v *Client) SetScope(revision uint64) {
 	v.feed.hide()
 	v.feed.scroll = gui.NewScrollState()
 	v.feed.restore = nil
+	v.SetLibrary(LibraryState{})
 	if v.Catalog != nil {
 		v.Catalog.Hide()
 	}
@@ -72,6 +73,8 @@ func (v *Client) AcceptOpen(id NavigationID) bool {
 	switch origin {
 	case feedTab:
 		mark.card, mark.grid = v.feed.opening, v.feed.bookmark()
+	case followingTab, cloudTab, laterTab, favoritesTab:
+		mark.card, mark.grid = v.library.grid.opening, v.library.grid.bookmark()
 	case catalogTab:
 		if v.Catalog != nil {
 			mark.result = v.Catalog.OpeningResult()
@@ -147,6 +150,10 @@ func (v *Client) Back(id NavigationID) bool {
 	case feedTab:
 		v.feed.restore = &mark.grid
 		v.feed.restore.focus = mark.card
+		v.focusRoute = !mark.field && mark.card == ""
+	case followingTab, cloudTab, laterTab, favoritesTab:
+		v.library.grid.restore = &mark.grid
+		v.library.grid.restore.focus = mark.card
 		v.focusRoute = !mark.field && mark.card == ""
 	case catalogTab:
 		if !mark.field && (v.Catalog == nil || !v.Catalog.RestoreResult(mark.result)) {
