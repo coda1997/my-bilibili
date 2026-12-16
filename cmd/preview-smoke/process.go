@@ -47,11 +47,11 @@ func childEnvironment(in []string, socket, scenario string) []string {
 	return env
 }
 func startOwned(app, cwd, socket, scenario string) (*ownedProcess, error) {
-	return startScenario(app, cwd, socket, scenario, "", "")
+	return startScenario(app, cwd, socket, scenario, "", "", false)
 }
 
-func startScenario(app, cwd, socket, scenario, clientScenario, historyDir string) (*ownedProcess, error) {
-	env, err := scenarioEnvironment(os.Environ(), socket, scenario, clientScenario, historyDir)
+func startScenario(app, cwd, socket, scenario, clientScenario, historyDir string, foreground bool) (*ownedProcess, error) {
+	env, err := scenarioEnvironment(os.Environ(), socket, scenario, clientScenario, historyDir, foreground)
 	if err != nil {
 		return nil, err
 	}
@@ -74,17 +74,21 @@ func startScenario(app, cwd, socket, scenario, clientScenario, historyDir string
 	return p, nil
 }
 
-func scenarioEnvironment(in []string, socket, fixtureScenario, clientScenario, historyDir string) ([]string, error) {
+func scenarioEnvironment(in []string, socket, fixtureScenario, clientScenario, historyDir string, foreground bool) ([]string, error) {
+	env := childEnvironment(in, socket, fixtureScenario)
+	if !foreground {
+		env = append(env, "MYGO_DEV_BACKGROUND=1")
+	}
 	if clientScenario == "" {
 		if historyDir != "" {
 			return nil, errors.New("history override requires a synthetic client scenario")
 		}
-		return childEnvironment(in, socket, fixtureScenario), nil
+		return env, nil
 	}
 	if fixtureScenario != "" || !validClientScenario(clientScenario) {
 		return nil, errors.New("invalid synthetic client scenario")
 	}
-	env := append(childEnvironment(in, socket, ""), "MY_BILIBILI_E2E_CLIENT_SCENARIO="+clientScenario)
+	env = append(env, "MY_BILIBILI_E2E_CLIENT_SCENARIO="+clientScenario)
 	if clientScenario == "browse" || isRecommendationScene(clientScenario) {
 		if historyDir != "" {
 			return nil, errors.New("browse and recommendations require memory history")
@@ -187,7 +191,7 @@ func scenarioInvocation(ctx context.Context, app, name, seam, clientScenario, hi
 	}
 	defer os.RemoveAll(scratch)
 	socket := filepath.Join(scratch, "a.sock")
-	p, err := startScenario(app, scratch, socket, seam, clientScenario, historyDir)
+	p, err := startScenario(app, scratch, socket, seam, clientScenario, historyDir, r.Stage == "fullscreen")
 	if err != nil {
 		return err
 	}
@@ -235,7 +239,11 @@ func scenarioInvocation(ctx context.Context, app, name, seam, clientScenario, hi
 	// ordinary RPC limit. Cancellation checks below retain their strict 200ms.
 	c.callLimit = 20 * time.Second
 	for {
-		if _, err = c.identify(startup); err == nil {
+		window, err := c.identify(startup)
+		if err == nil {
+			if window.Focused && r.Stage != "fullscreen" {
+				return errors.New("background preview took keyboard focus")
+			}
 			break
 		}
 		if p.exited() {

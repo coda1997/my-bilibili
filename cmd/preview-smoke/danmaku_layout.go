@@ -58,7 +58,7 @@ func (c *client) clickVideo(ctx context.Context, x, y float64) (err error) {
 	return err
 }
 
-func (c *client) danmakuLayout(ctx context.Context, dir string, r *report, preserved observed) error {
+func (c *client) danmakuFullscreen(ctx context.Context, dir string, r *report, preserved observed) error {
 	baselineCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	baseline, err := c.ordinaryFullscreenBaseline(baselineCtx, preserved)
 	cancel()
@@ -66,7 +66,7 @@ func (c *client) danmakuLayout(ctx context.Context, dir string, r *report, prese
 		return err
 	}
 	c.cycle = 1
-	entered, err := c.fullscreenEntry(ctx, dir, 1, baseline, preserved)
+	entered, err := c.fullscreenEntry(ctx, dir, "danmaku-fullscreen-entry.png", baseline, preserved)
 	if err != nil {
 		return err
 	}
@@ -101,11 +101,15 @@ func (c *client) danmakuLayout(ctx context.Context, dir string, r *report, prese
 		return errors.New("leaving fullscreen changed native ownership or danmaku settings")
 	}
 	r.pass("danmaku-native-fullscreen-exit", "subsequent Escape receives native DidExit; ordinary geometry, native generation, playback and danmaku settings restored", &exited)
+	return nil
+}
+
+func (c *client) danmakuLayout(ctx context.Context, dir string, r *report, preserved observed) error {
 	c.phase = "danmaku-minimum-size"
-	if err = c.act(ctx, "e2e-narrow"); err != nil {
+	if err := c.act(ctx, "e2e-narrow"); err != nil {
 		return err
 	}
-	if err = c.layout(ctx, false); err != nil {
+	if err := c.layout(ctx, false); err != nil {
 		return err
 	}
 	w, err := c.identify(ctx)

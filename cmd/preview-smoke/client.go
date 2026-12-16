@@ -206,10 +206,10 @@ type node struct {
 	Now    *float64  `json:"now"`
 }
 type window struct {
-	ID            int
-	Title, Kind   string
-	ContentBounds rectangle
-	Visible       bool
+	ID               int
+	Title, Kind      string
+	ContentBounds    rectangle
+	Visible, Focused bool
 }
 
 type windowResult struct{ Windows []window }

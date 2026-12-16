@@ -15,6 +15,8 @@ acceptance criteria. Use offline fixtures. Apply every relevant check:
 - **Platform, adapter, or desktop:** [Cross-compile](../../../docs/testing.md#desktop-and-platform-checks)
   both default and tagged builds.
 - **macOS UI, danmaku, or native playback:** Run the relevant [native fixture stages](../../../docs/testing.md#native-macos-client-checks).
+  Choose background stages by change scope. Ask the user before running
+  `-stage fullscreen -allow-foreground` because it takes focus and switches Spaces.
   Real service and account checks need separate approval.
 
 Report what ran, where, and what remains untested. Cross-compilation is not

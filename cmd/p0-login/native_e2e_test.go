@@ -59,10 +59,10 @@ type nativeNode struct {
 	States []string
 }
 type nativeWindow struct {
-	ID            int
-	Title, Kind   string
-	Visible       bool
-	ContentBounds nativeRect
+	ID               int
+	Title, Kind      string
+	Visible, Focused bool
+	ContentBounds    nativeRect
 }
 type nativeClient struct {
 	conn       net.Conn
@@ -260,7 +260,7 @@ func (c *nativeClient) captureQR(ctx context.Context, outfile string) error {
 	return os.WriteFile(outfile, capture.PNG, 0600)
 }
 func nativeEnvironment(socket string) []string {
-	env := []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "MYGO_AUTOMATION=" + socket}
+	env := []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "MYGO_AUTOMATION=" + socket, "MYGO_DEV_BACKGROUND=1"}
 	for _, key := range []string{"HOME", "TMPDIR", "__CF_USER_TEXT_ENCODING"} {
 		if value, ok := os.LookupEnv(key); ok {
 			env = append(env, key+"="+value)
@@ -365,10 +365,13 @@ func TestNativeSyntheticLogin(t *testing.T) {
 		if w.Windows[0].Title != syntheticTitle || w.Windows[0].Kind != "content" {
 			return false, errors.New("not the assigned synthetic window")
 		}
+		if w.Windows[0].Focused {
+			return false, errors.New("synthetic login took keyboard focus")
+		}
 		client.window = w.Windows[0].ID
 		return client.window > 0, nil
 	}); err != nil {
-		t.Fatal("synthetic window not ready")
+		t.Fatalf("synthetic window not ready: %v", err)
 	}
 	must := func(err error, step string) {
 		t.Helper()

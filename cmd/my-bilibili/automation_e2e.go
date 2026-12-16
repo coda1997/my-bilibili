@@ -20,6 +20,8 @@ import (
 	"my-bilibili/internal/previewbundle"
 )
 
+const automationBuild = true
+
 // The test seam creates its own loopback listener. No caller-supplied media or
 // origin can enter the normal app or this controlled delayed-loading scenario.
 type delayedSource struct {
@@ -82,6 +84,16 @@ func automationText(key string, read func() string) {
 	gui.Show(func() bool { return text.Get() != "" }, func() {
 		gui.Text(text).Key(key).Style(automationPosition, style.Size(1))
 	})
+	// A covered macOS window can stop receiving frames while a worker
+	// changes state. Keep the RPC observation fresh on the UI thread.
+	window := gui.Current()
+	var cancel, poll func()
+	poll = func() {
+		text.Set(read())
+		cancel = window.After(playback.PollInterval, poll)
+	}
+	cancel = window.After(playback.PollInterval, poll)
+	gui.OnCleanup(func() { cancel() })
 	gui.OnFrame(func(gui.Frame) bool {
 		text.Set(read())
 		return true

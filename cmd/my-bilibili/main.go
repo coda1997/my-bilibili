@@ -62,6 +62,16 @@ func run() error {
 	return runFixture(resources)
 }
 
+func showStartupWindow(window *mygo.Window) {
+	// MyGo handles MYGO_DEV_BACKGROUND before main. Explicit focus would
+	// override its inactive Show in automated builds.
+	window.Show()
+	if !automationBuild {
+		mygo.App.Focus()
+		window.Focus()
+	}
+}
+
 func runFixture(resources string) error {
 	source, err := fixture.New(resources)
 	if err != nil {
@@ -132,9 +142,7 @@ func runFixture(resources string) error {
 			a.window.Close()
 			return
 		}
-		a.window.Show()
-		mygo.App.Focus()
-		a.window.Focus()
+		showStartupWindow(a.window)
 	})
 	runErr := mygo.App.Run()
 	disposeErr := a.dispose()

@@ -528,10 +528,14 @@ func (c *client) clientHeldCloseScene(ctx context.Context, p *ownedProcess, r *r
 	return nil
 }
 
-func runClient(ctx context.Context, executable, dir string, r *report) error {
-	if err := scenarioInvocation(ctx, executable, "browse", "", "browse", "", dir, r, func(ctx context.Context, c *client, _ *ownedProcess) error {
+func runBrowse(ctx context.Context, executable, dir string, r *report) error {
+	return scenarioInvocation(ctx, executable, "browse", "", "browse", "", dir, r, func(ctx context.Context, c *client, _ *ownedProcess) error {
 		return c.clientBrowseScene(ctx, dir, r)
-	}); err != nil {
+	})
+}
+
+func runClient(ctx context.Context, executable, dir string, r *report) error {
+	if err := runBrowse(ctx, executable, dir, r); err != nil {
 		return err
 	}
 	scratch, err := os.MkdirTemp("", "p0-client-history-")

@@ -351,13 +351,13 @@ func TestRecommendationsStageIsStandaloneAndKeepsPinnedIdentity(t *testing.T) {
 func TestRecommendationsSceneRequiresIsolatedMemoryHistory(t *testing.T) {
 	const sentinel = "foreign-history-sentinel"
 	for _, scene := range []string{"recommendations", "recommendations-signed-in"} {
-		env, err := scenarioEnvironment([]string{"MY_BILIBILI_E2E_HISTORY_DIR=/" + sentinel, "MY_BILIBILI_E2E_CLIENT_SCENARIO=" + sentinel}, "/tmp/socket", "", scene, "")
+		env, err := scenarioEnvironment([]string{"MY_BILIBILI_E2E_HISTORY_DIR=/" + sentinel, "MY_BILIBILI_E2E_CLIENT_SCENARIO=" + sentinel}, "/tmp/socket", "", scene, "", false)
 		if err != nil || !slices.Contains(env, "MY_BILIBILI_E2E_CLIENT_SCENARIO="+scene) ||
 			strings.Contains(strings.Join(env, "\n"), "MY_BILIBILI_E2E_HISTORY_DIR") || strings.Contains(strings.Join(env, "\n"), sentinel) {
 			t.Fatal("recording scene did not launch in isolation", scene, env, err)
 		}
 		for _, args := range [][2]string{{"", "/tmp/history"}, {"delayed", ""}} {
-			if _, err := scenarioEnvironment(nil, "/tmp/socket", args[0], scene, args[1]); err == nil {
+			if _, err := scenarioEnvironment(nil, "/tmp/socket", args[0], scene, args[1], false); err == nil {
 				t.Fatal("recording scene accepted disk history or mixed fixture selection", scene)
 			}
 		}

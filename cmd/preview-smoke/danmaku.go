@@ -211,7 +211,11 @@ func (c *client) danmaku(ctx context.Context, p *ownedProcess, dir string, r *re
 	if err != nil {
 		return err
 	}
-	c.phase = "danmaku-fullscreen-and-input"
+	if r.Stage == "fullscreen" {
+		c.phase = "danmaku-fullscreen"
+		return c.danmakuFullscreen(ctx, dir, r, retained)
+	}
+	r.deferFullscreen("danmaku-fullscreen")
 	if err = c.danmakuLayout(ctx, dir, r, retained); err != nil {
 		return err
 	}
