@@ -270,7 +270,7 @@ func validRecommendations(videos []Summary) bool {
 	for _, video := range videos {
 		entry, valid := videoEntry(string(video.ID))
 		if !valid || entry.Kind != BVEntry || seen[video.ID] || !boundedText(video.Title, 1, 512) ||
-			!boundedText(video.Creator, 1, 256) || !plainText(video.CoverID) || video.Duration <= 0 || video.Duration > 7*24*time.Hour {
+			!boundedText(video.Creator, 1, 256) || !plainText(video.CoverID) || !plainText(video.AvatarID) || video.Duration <= 0 || video.Duration > 7*24*time.Hour {
 			return false
 		}
 		seen[video.ID] = true

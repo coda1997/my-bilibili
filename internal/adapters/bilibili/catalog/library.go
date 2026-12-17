@@ -96,9 +96,7 @@ func (c *Client) Library(parent context.Context, req domain.LibraryRequest) (dom
 			continue
 		}
 		seen[video.ID] = true
-		if normalized, ok := archiveCoverURL(location); ok {
-			video.CoverID = c.registerCover(normalized)
-		}
+		c.registerCardImages(&video.Summary, location)
 		page.Videos = append(page.Videos, video)
 	}
 	if invalid && len(page.Videos) == 0 {
@@ -231,26 +229,28 @@ func skipLibraryRow(section domain.LibrarySection, row map[string]json.RawMessag
 	return false
 }
 
-func libraryVideo(section domain.LibrarySection, row map[string]json.RawMessage) (domain.LibraryVideo, string, bool) {
+func libraryVideo(section domain.LibrarySection, row map[string]json.RawMessage) (domain.LibraryVideo, cardImages, bool) {
 	var video domain.LibraryVideo
-	var name json.RawMessage
+	var name, face json.RawMessage
 	bv, cover := row["bvid"], row["cover"]
 	title := row["title"]
 	seconds, _ := number(row["duration"])
 	switch section {
 	case domain.WatchLater:
 		summary, ok := archiveSummary(row)
+		owner, _ := object(row["owner"])
+		avatar, _ := text(owner["face"])
 		location, _ := text(row["pic"])
 		video.Summary = summary
 		setProgress(&video, row["cid"], row["progress"])
-		return video, location, ok
+		return video, cardImages{cover: location, avatar: avatar}, ok
 	case domain.Following:
 		modules, _ := object(row["modules"])
 		author, _ := object(modules["module_author"])
 		dynamic, _ := object(modules["module_dynamic"])
 		major, _ := object(dynamic["major"])
 		archive, _ := object(major["archive"])
-		name = author["name"]
+		name, face = author["name"], author["face"]
 		video.CreatorID, _ = number(author["mid"])
 		video.Published, _ = number(author["pub_ts"])
 		bv, title, cover = archive["bvid"], archive["title"], archive["cover"]
@@ -258,13 +258,13 @@ func libraryVideo(section domain.LibrarySection, row map[string]json.RawMessage)
 		seconds = int64(duration / time.Second)
 	case domain.CloudHistory:
 		history, _ := object(row["history"])
-		bv, name = history["bvid"], row["author_name"]
+		bv, name, face = history["bvid"], row["author_name"], row["author_face"]
 		video.CreatorID, _ = number(row["author_mid"])
 		video.PartTitle, _ = plain(history["part"], 1, 512, false, false)
 		video.WatchedAt, _ = number(row["view_at"])
 	case domain.Favorites:
 		upper, _ := object(row["upper"])
-		name = upper["name"]
+		name, face = upper["name"], upper["face"]
 		video.CreatorID, _ = number(upper["mid"])
 		if len(bv) == 0 {
 			bv = row["bv_id"]
@@ -276,7 +276,7 @@ func libraryVideo(section domain.LibrarySection, row map[string]json.RawMessage)
 	creator, ok := plain(name, 1, 256, false, false)
 	label, titleOK := plain(title, 1, 512, false, false)
 	if !ok || !titleOK || !validBV(id) || seconds <= 0 || seconds > 7*24*3600 {
-		return video, "", false
+		return video, cardImages{}, false
 	}
 	video.ID = domain.VideoID(id)
 	video.Creator, video.Title, video.Duration = creator, label, time.Duration(seconds)*time.Second
@@ -285,7 +285,8 @@ func libraryVideo(section domain.LibrarySection, row map[string]json.RawMessage)
 		setProgress(&video, history["cid"], row["progress"])
 	}
 	location, _ := text(cover)
-	return video, location, true
+	avatar, _ := text(face)
+	return video, cardImages{cover: location, avatar: avatar}, true
 }
 
 func setProgress(video *domain.LibraryVideo, part, position json.RawMessage) {

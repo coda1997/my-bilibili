@@ -322,7 +322,12 @@ func (m *Manager) verify(ctx context.Context, g uint64) {
 	m.mu.Lock()
 	material := m.material
 	m.mu.Unlock()
-	err := m.gateway.Verify(ctx, material)
+	var err error
+	if gateway, ok := m.gateway.(ProfileGateway); ok {
+		material.name, material.face, err = gateway.VerifyProfile(ctx, material)
+	} else {
+		err = m.gateway.Verify(ctx, material)
+	}
 	if err == nil {
 		err = ctx.Err()
 	}

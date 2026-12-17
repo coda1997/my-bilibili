@@ -21,7 +21,7 @@ const overlayDelay = 3 * time.Second
 // may be nil to use the window clock. Render pumps source and playback events
 // on the UI thread; RenderSized leaves that pump to the client.
 type View struct {
-	save                 func(catalog.VideoID, string, bool)
+	actions              *Client
 	OpenCreator          func(int64) error
 	Player               app.Player
 	AfterTick            func()

@@ -6,20 +6,20 @@ import (
 	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/catalog"
-	catalogview "my-bilibili/internal/desktop/catalog"
 	"my-bilibili/internal/desktop/controls"
 )
 
 // WatchPanel is scoped to one video. The composition root observes the chosen
 // tab on its regular tick and publishes a completed result for that tab.
 type WatchPanel struct {
-	ShowComments bool
-	Result       *WatchResult
-	Covers       catalogview.CoverRenderer
-	Open         func(catalog.Entry) error
-	Retry        func(bool)
-	page, list   gui.Element
-	cards        []gui.Element
+	ShowComments                 bool
+	Result                       *WatchResult
+	Covers                       cardRenderer
+	Open                         func(catalog.Entry) error
+	Retry                        func(bool)
+	page, list                   gui.Element
+	cards                        []gui.Element
+	relatedScroll, commentScroll *gui.ScrollState
 }
 
 type WatchResult struct {
@@ -103,23 +103,34 @@ func (v *View) realPage(width, height float32, trailing bool) {
 func (v *View) videoInfo(width float32) {
 	current := v.mount.current
 	gui.Text(func() string { return current.Get().Video.Title }).Key("video-title").Style(style.Width(width),
-		style.FontSize(20), style.MaxLines(2), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
+		controls.PageTitle, style.MaxLines(2)).TooltipTruncated()
 	gui.Row().Style(style.Width(width), style.Gap(10), style.Align(style.Center)).Children(func() {
 		authorWidth := width - 46
-		if v.save != nil {
+		if v.actions != nil {
 			authorWidth -= 190
 		}
-		gui.DynamicOn(func() int64 { return current.Get().Video.CreatorID }, func(id int64) {
-			creatorAction(current.Peek().Video.Creator, id, v.OpenCreator, false, func() {
+		type author struct {
+			id           int64
+			name, avatar string
+		}
+		gui.DynamicOn(func() author {
+			video := current.Get().Video
+			return author{video.CreatorID, video.Creator, video.AvatarID}
+		}, func(up author) {
+			var images cardRenderer
+			if v.Panel != nil {
+				images = v.Panel.Covers
+			}
+			creatorAction(up.name, up.id, v.OpenCreator, false, func() {
 				gui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
-					gui.DynamicOn(func() string { return current.Get().Video.Creator }, func(name string) { creatorMark(name, 36) })
-					gui.Text(func() string { return current.Get().Video.Creator }).Style(style.MaxWidth(max(authorWidth, 1)), style.SingleLine(true), style.FontSize(15), style.FontWeight(style.Semibold), style.TextColor(style.Palette.Text))
+					creatorAvatar(images, up.avatar, up.name, 36)
+					gui.Text(up.name).Style(style.MaxWidth(max(authorWidth, 1)), style.SingleLine(true), style.FontSize(14), style.FontWeight(style.Semibold), style.TextColor(style.Palette.Text)).TooltipTruncated()
 				})
 			})
 		})
-		if v.save != nil {
+		if v.actions != nil {
 			gui.Box().Style(style.Grow(1))
-			gui.DynamicOn(func() catalog.VideoID { return current.Get().Video.ID }, func(id catalog.VideoID) { v.save(id, current.Peek().Video.Title, false) })
+			gui.DynamicOn(func() catalog.VideoID { return current.Get().Video.ID }, func(id catalog.VideoID) { v.actions.saveButtons(id, current.Peek().Video.Title, false) })
 		}
 	})
 	gui.Show(func() bool { return current.Get().Video.Description != "" }, func() {
@@ -139,27 +150,12 @@ func (v *View) watchPanel(width, height float32) {
 		result   *WatchResult
 	}
 	gui.Column().Style(style.Width(width), style.Height(height), style.Gap(14)).Children(func() {
-		gui.Row().Style(style.Gap(20), style.Align(style.Center)).Children(func() {
+		controls.ToolbarGroup().FocusGroup(gui.Horizontal).Label("视频侧栏").Children(func() {
 			for i, name := range []string{"相关推荐", "评论"} {
 				comments := i == 1
 				selected := func() bool { return current.Get().comments == comments }
-				button := gui.ButtonBase().Role(gui.RoleTab).Label(name).AccessSelected(selected).Style(style.Height(36))
-				button.Children(func() {
-					gui.Column().Style(style.Gap(7)).Children(func() {
-						gui.Text(name).Style(style.FontWeight(style.Semibold), style.FontSize(16), style.TextColor(func() style.Color {
-							if selected() {
-								return style.Palette.Text
-							}
-							return secondaryInk
-						}))
-						gui.Box().Style(style.Width(style.Fill), style.Height(3), style.Radius(2), style.Background(func() style.Color {
-							if selected() {
-								return brand
-							}
-							return style.Transparent
-						}))
-					})
-				})
+				button := gui.ButtonBase().Role(gui.RoleTab).Label(name).AccessSelected(selected).Style(style.Width((width-6)/2), controls.Segment(selected))
+				button.Children(func() { gui.Text(name).Style(style.FontSize(13), style.TextColor(style.Palette.Text)) })
 				v.playbackButton(button).OnClick(func() {
 					if p.ShowComments == comments {
 						return
@@ -175,6 +171,17 @@ func (v *View) watchPanel(width, height float32) {
 		}, func(state panelState) {
 			p.cards = nil
 			p.list = gui.ScrollView().Style(style.Width(width), style.Height(height-50), style.Gap(14))
+			// Loading placeholders must not clamp the saved reading position.
+			if state.result != nil && state.result.Error == catalog.None {
+				scroll := &p.relatedScroll
+				if state.comments {
+					scroll = &p.commentScroll
+				}
+				if *scroll == nil {
+					*scroll = gui.NewScrollState()
+				}
+				p.list.TrackScroll(*scroll)
+			}
 			p.list.Children(func() {
 				text := style.Of(style.FontSize(13), style.TextColor(secondaryInk))
 				result := state.result
@@ -197,10 +204,10 @@ func (v *View) watchPanel(width, height float32) {
 					for _, reply := range result.Comments {
 						gui.Column().Style(style.Width(width), style.Gap(7), style.Shrink(0)).Children(func() {
 							gui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-								creatorMark(reply.Author, 25)
-								gui.Text(reply.Author).Style(text, style.MaxWidth(width-34), style.SingleLine(true))
+								creatorAvatar(p.Covers, reply.AvatarID, reply.Author, 25)
+								gui.Text(reply.Author).Style(text, style.MaxWidth(width-34), style.SingleLine(true)).TooltipTruncated()
 							})
-							gui.Text(reply.Message).Style(style.Width(width), style.FontSize(14), style.TextColor(style.Palette.Text)).Selectable()
+							gui.Text(reply.Message).Style(style.Width(width), style.FixedLineHeight(21), style.FontSize(14), style.TextColor(style.Palette.Text)).Selectable()
 							gui.Divider()
 						})
 					}
@@ -221,19 +228,19 @@ func (v *View) relatedCard(panel *WatchPanel, item catalog.Summary, width float3
 	thumb := min(float32(185), width*.43)
 	height := max(74, thumb*9/16)
 	caption := width - thumb - 10
-	cardWithSave(v.save, item, width, height, thumb, func() {
-		button := gui.ButtonBase().Key("related-"+string(item.ID)).Label(fmt.Sprintf("%s · %s", item.Title, item.Creator)).Disabled(panel.Open == nil).
+	cardWithSave(v.actions, item, width, height, thumb, func() {
+		button := gui.ButtonBase().Key("related-"+string(item.ID)).Label(fmt.Sprintf("%s · %s", item.Title, item.Creator)).Description(controls.Clock(item.Duration)).Disabled(panel.Open == nil).
 			Style(style.Width(width), style.Height(height), style.Shrink(0), style.Gap(10), style.Radius(9), style.Align(style.Center), controls.BrowseInteraction)
 		panel.cards = append(panel.cards, button)
 		button.Children(func() {
-			videoThumbnail(gui.Current(), panel.Covers, item, thumb, thumb*9/16)
+			videoThumbnail(gui.Current(), panel.Covers, item, thumb, thumb*9/16, controls.Progress{})
 			gui.Column().Style(style.Width(caption), style.Gap(6)).Children(func() {
-				gui.Text(item.Title).Style(style.Width(caption), style.MaxLines(2), style.FontSize(13), style.FontWeight(style.Semibold), style.TextColor(style.Palette.Text))
+				gui.Text(item.Title).Style(style.Width(caption), controls.VideoTitle, style.FontSize(13)).TooltipTruncated()
 				by := item.Creator
 				if item.Views > 0 {
 					by += " · " + controls.ViewCount(item.Views)
 				}
-				gui.Text(by).Style(style.Width(caption), style.SingleLine(true), style.FontSize(12), style.TextColor(secondaryInk))
+				gui.Text(by).Style(style.Width(caption), style.SingleLine(true), controls.Caption).TooltipTruncated()
 			})
 		})
 		button.OnClick(func() {

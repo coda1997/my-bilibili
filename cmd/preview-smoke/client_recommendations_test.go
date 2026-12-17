@@ -45,7 +45,7 @@ func recommendationsTestTree(t *testing.T, first int, scroll float64, focus stri
 	for i := 0; i < 12; i++ {
 		tree.Nodes = append(tree.Nodes, node{ID: fmt.Sprintf("card-%d", first+i), Key: browseCardKey(first + i),
 			Label: fmt.Sprintf("原创推荐视频 %02d · 测试 UP 主 · 00:30", first+i),
-			Bounds: rectangle{X: 186 + float64(i%3)*310, Y: 198 + float64(i/3)*228 - scroll,
+			Bounds: rectangle{X: 186 + float64(i%3)*310, Y: 188 + float64(i/3)*228 - scroll,
 				Width: 296, Height: 214, complete: true}})
 	}
 	tree.Nodes = append(tree.Nodes,

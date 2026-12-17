@@ -36,23 +36,18 @@ func FilterDuration(cards []catalog.Summary, index int) []catalog.Summary {
 }
 
 func DurationFilters(selected int, disabled bool, choose func(int)) {
-	for index, filter := range durations {
-		active := index == selected
-		button := gui.ButtonBase().Label(filter.label).AccessSelected(active).Disabled(disabled).Style(style.Height(29), style.PaddingX(10), style.Radius(15), style.Align(style.Center))
-		color := style.Palette.Text
-		if active {
-			button.Style(style.Background(style.Palette.Text))
-			color = style.Palette.Background
-		} else {
-			button.Style(style.Hover(style.Background(style.Palette.SurfaceHover)))
+	ToolbarGroup().FocusGroup(gui.Horizontal).Children(func() {
+		for index, filter := range durations {
+			active := index == selected
+			button := gui.ButtonBase().Label(filter.label).AccessSelected(active).Disabled(disabled).Style(style.PaddingX(10), Segment(func() bool { return active }))
+			button.Children(func() { gui.Text(filter.label).Style(style.FontSize(13), style.TextColor(style.Palette.Text)) })
+			button.OnClick(func() {
+				if !active {
+					choose(index)
+				}
+			})
 		}
-		button.Children(func() { gui.Text(filter.label).Style(style.FontSize(13), style.TextColor(color)) })
-		button.OnClick(func() {
-			if !active {
-				choose(index)
-			}
-		})
-	}
+	})
 }
 
 func Clock(d time.Duration) string {
@@ -63,12 +58,31 @@ func Clock(d time.Duration) string {
 	return fmt.Sprintf("%02d:%02d", seconds/60, seconds%60)
 }
 
-func ViewCount(n int64) string {
+func ViewCount(n int64) string { return ShortCount(n) + " 播放" }
+
+func ShortCount(n int64) string {
 	if n >= 100000000 {
-		return fmt.Sprintf("%.1f 亿播放", float64(n)/1e8)
+		return fmt.Sprintf("%.1f亿", float64(n)/1e8)
 	}
 	if n >= 10000 {
-		return fmt.Sprintf("%.1f 万播放", float64(n)/1e4)
+		return fmt.Sprintf("%.1f万", float64(n)/1e4)
 	}
-	return fmt.Sprintf("%d 播放", n)
+	return fmt.Sprintf("%d", n)
+}
+
+func DurationMenu(selected int, disabled bool, choose func(int)) {
+	title := DurationLabel(selected)
+	if selected == 0 {
+		title = "全部时长"
+	}
+	button := gui.ButtonBase().Key("duration-menu").Label(title).AccessSelected(selected != 0).Disabled(disabled).Style(style.Height(34), style.Radius(17), style.Background(style.Palette.Surface), style.PaddingX(12), style.Gap(8), style.Align(style.Center), BrowseInteraction)
+	button.Children(func() {
+		gui.Text(title).Style(style.FontSize(13), style.TextColor(style.Palette.Text))
+		gui.Text("⌄").Style(Caption)
+	})
+	button.PopoverMenuButton(func(m *gui.Menu) {
+		for i, filter := range durations {
+			m.Item(filter.label).Radio(i == selected).OnClick(func() { choose(i) })
+		}
+	}, gui.PopoverMenuButtonOptions{Panel: Panel})
 }

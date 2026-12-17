@@ -117,7 +117,8 @@ func (c *Client) Comments(parent context.Context, archiveID int64) ([]domain.Com
 		if !authorOK || !textOK {
 			continue
 		}
-		comments = append(comments, domain.Comment{Author: name, Message: message})
+		avatar, _ := text(member["avatar"])
+		comments = append(comments, domain.Comment{Author: name, Message: message, AvatarID: c.rememberAvatar(avatar)})
 		if len(comments) == 20 {
 			break
 		}

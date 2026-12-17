@@ -5,10 +5,12 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
+	"my-bilibili/internal/desktop/controls"
 	danmakuview "my-bilibili/internal/desktop/danmaku"
 	"my-bilibili/internal/playback"
 )
@@ -155,6 +157,8 @@ func (v *View) sample(state app.State) {
 	v.resuming, v.qualityPart, v.generation = state.Resuming, state.PlaybackPart, state.Playback.Generation
 }
 
+const playerBarInset = 10
+
 func (v *View) Refresh() {
 	mount := v.mount
 	if mount == nil {
@@ -193,7 +197,7 @@ func (v *View) Refresh() {
 		if v.RealContent && (state.Playback.State == playback.Paused || state.Playback.State == playback.Ready) {
 			// The controls can wrap in a narrow window. Only reserve the part
 			// that overlaps the picture, leaving the black bars available.
-			if overlap := mount.controls.LayoutBounds().H - mount.letterbox; overlap > 0 {
+			if overlap := mount.controls.LayoutBounds().H + playerBarInset - mount.letterbox; overlap > 0 {
 				inset = overlap + 6
 			}
 		}
@@ -305,19 +309,31 @@ func (v *View) player(width, height float32, fullscreen, partsMenu bool) {
 		})
 		gui.Show(mount.visible, func() {
 			gui.DynamicOn(func() uint64 { return mount.current.Get().Playback.Generation }, func(generation uint64) {
-				controls := gui.Column().Key(fmt.Sprintf("player-controls-%d", generation)).Style(style.Position(style.Absolute),
+				bar := gui.Column().Key(fmt.Sprintf("player-controls-%d", generation)).Style(style.Position(style.Absolute),
 					style.Left(0), style.Bottom(0), style.Width(width), style.Padding(12), style.Gap(7), style.Background(style.RGBA(15, 18, 24, .92)))
+				innerWidth := width - 24
 				if v.RealContent {
-					controls.Style(style.Padding(6, 12, 9, 12), style.Gap(2), style.Background(style.RGBA(10, 10, 14, .76)))
+					innerWidth -= 2 * playerBarInset
+					bar.Material(glass.Glass{Style: glass.Clear}).Style(controls.Fade, style.Left(playerBarInset), style.Bottom(playerBarInset), style.Width(width-2*playerBarInset), style.Radius(19), style.Padding(5, 12, 8, 12), style.Gap(2))
+					// Keep the white controls readable even over a completely white frame.
+					bar.Children(func() {
+						gui.Box().PassThrough(true).Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Bottom(0), style.Radius(19), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .25)), style.Dynamic(func() style.Attr {
+							prefs := mount.window.Preferences()
+							if prefs.ReduceTransparency || prefs.HighContrast {
+								return style.Background(style.Hex("#16161a"))
+							}
+							return style.Background(style.RGBA(10, 10, 14, .70))
+						}))
+					})
 				}
-				controls.Children(func() { v.transport(max(float32(1), width-24), partsMenu) })
-				mount.controls = controls
+				bar.Children(func() { v.transport(max(float32(1), innerWidth), partsMenu) })
+				mount.controls = bar
 				var hovered, focused bool
-				controls.OnHover(func(inside bool) {
+				bar.OnHover(func(inside bool) {
 					hovered = inside
 					v.controlsHeld = hovered || focused
 				})
-				gui.Watch(controls.FocusWithin, func(inside, _ bool) {
+				gui.Watch(bar.FocusWithin, func(inside, _ bool) {
 					focused = inside
 					v.controlsHeld = hovered || focused
 				})

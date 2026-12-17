@@ -138,8 +138,8 @@ func durationText(raw json.RawMessage) (time.Duration, bool) {
 	return time.Duration(seconds) * time.Second, seconds > 0
 }
 
-func decodeSearch(body []byte, expected int) (domain.Page, []string, error) {
-	invalid := func() (domain.Page, []string, error) { return domain.Page{}, nil, domain.InvalidResponse }
+func decodeSearch(body []byte, expected int) (domain.Page, []cardImages, error) {
+	invalid := func() (domain.Page, []cardImages, error) { return domain.Page{}, nil, domain.InvalidResponse }
 	data, ok := dataObject(body)
 	if !ok {
 		return invalid()
@@ -152,7 +152,7 @@ func decodeSearch(body []byte, expected int) (domain.Page, []string, error) {
 		return invalid()
 	}
 	result := domain.Page{Number: expected, TotalPages: int(pages), TotalResults: int(total), Videos: make([]domain.Summary, 0, len(rows))}
-	locations := make([]string, 0, len(rows))
+	locations := make([]cardImages, 0, len(rows))
 	invalidDuration := false
 	for _, raw := range rows {
 		row, ok := object(raw)
@@ -182,7 +182,8 @@ func decodeSearch(body []byte, expected int) (domain.Page, []string, error) {
 		video.Danmaku, _ = number(row["video_review"])
 		video.Published, _ = number(row["pubdate"])
 		result.Videos = append(result.Videos, video)
-		locations = append(locations, location)
+		face, _ := text(row["upic"])
+		locations = append(locations, cardImages{cover: location, avatar: face})
 	}
 	if invalidDuration && len(result.Videos) == 0 {
 		return invalid()
@@ -190,7 +191,11 @@ func decodeSearch(body []byte, expected int) (domain.Page, []string, error) {
 	return result, locations, nil
 }
 
-func decodeRecommendations(body []byte) ([]domain.Summary, []string, error) {
+type cardImages struct {
+	cover, avatar string
+}
+
+func decodeRecommendations(body []byte) ([]domain.Summary, []cardImages, error) {
 	data, ok := dataObject(body)
 	if !ok {
 		return nil, nil, domain.InvalidResponse
@@ -200,7 +205,7 @@ func decodeRecommendations(body []byte) ([]domain.Summary, []string, error) {
 		return nil, nil, domain.InvalidResponse
 	}
 	videos := make([]domain.Summary, 0, min(len(rows), 18))
-	locations := make([]string, 0, cap(videos))
+	locations := make([]cardImages, 0, cap(videos))
 	seen := make(map[string]bool)
 	invalid := false
 	for _, raw := range rows {
@@ -228,9 +233,11 @@ func decodeRecommendations(body []byte) ([]domain.Summary, []string, error) {
 			continue
 		}
 		seen[id] = true
+		owner, _ := object(row["owner"])
+		face, _ := text(owner["face"])
 		location, _ := text(row["pic"])
 		videos = append(videos, summary)
-		locations = append(locations, location)
+		locations = append(locations, cardImages{cover: location, avatar: face})
 		if len(videos) == 18 {
 			break
 		}
@@ -276,8 +283,8 @@ func supported(data map[string]json.RawMessage) error {
 	return nil
 }
 
-func decodeDetail(body []byte, requested domain.Entry) (domain.Video, string, error) {
-	invalid := func() (domain.Video, string, error) { return domain.Video{}, "", domain.InvalidResponse }
+func decodeDetail(body []byte, requested domain.Entry) (domain.Video, cardImages, error) {
+	invalid := func() (domain.Video, cardImages, error) { return domain.Video{}, cardImages{}, domain.InvalidResponse }
 	data, ok := dataObject(body)
 	if !ok {
 		return invalid()
@@ -289,7 +296,7 @@ func decodeDetail(body []byte, requested domain.Entry) (domain.Video, string, er
 		return invalid()
 	}
 	if err := supported(data); err != nil {
-		return domain.Video{}, "", err
+		return domain.Video{}, cardImages{}, err
 	}
 	title, tOK := plain(data["title"], 1, 512, false, false)
 	description, dOK := plain(data["desc"], 0, 65536, true, false)
@@ -328,5 +335,6 @@ func decodeDetail(body []byte, requested domain.Entry) (domain.Video, string, er
 		}
 	}
 	location, _ := text(data["pic"])
-	return video, location, nil
+	face, _ := text(owner["face"])
+	return video, cardImages{cover: location, avatar: face}, nil
 }

@@ -130,7 +130,7 @@ func assertSafe(t *testing.T, err error) {
 
 func TestWebLoginPollAndFixedNavValueRoundTrip(t *testing.T) {
 	for _, host := range []string{"passport.bilibili.com", "account.bilibili.com"} {
-		steps := []response{beginStep(generated(host)), pollStep("86101"), pollStep("86090"), pollStep("0", cookieLine, "unknown="+secret+"; Domain=.other.invalid; Path=/"), {path: "/x/web-interface/nav", body: `{"code":0,"data":{"isLogin":true,"uname":"PRIVATE_SYNTHETIC_SECRET"}}`, authenticated: true}}
+		steps := []response{beginStep(generated(host)), pollStep("86101"), pollStep("86090"), pollStep("0", cookieLine, "unknown="+secret+"; Domain=.other.invalid; Path=/"), {path: "/x/web-interface/nav", body: `{"code":0,"data":{"isLogin":true,"uname":"风铃","face":"//i0.hdslb.com/bfs/face/profile.jpg"}}`, authenticated: true}}
 		script := &sequence{t: t, steps: steps}
 		g := New(script)
 		a, err := g.Begin(context.Background())
@@ -149,7 +149,7 @@ func TestWebLoginPollAndFixedNavValueRoundTrip(t *testing.T) {
 				if result.Material.Empty() {
 					t.Fatal("complete lacks material")
 				}
-				if g.Verify(context.Background(), result.Material) != nil {
+				if name, face, err := g.VerifyProfile(context.Background(), result.Material); err != nil || name != "风铃" || face != "//i0.hdslb.com/bfs/face/profile.jpg" {
 					t.Fatal("saved material failed nav round trip")
 				}
 				encoded, _ := json.Marshal(result.Material)

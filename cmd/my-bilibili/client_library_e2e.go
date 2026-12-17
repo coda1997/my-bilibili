@@ -123,7 +123,7 @@ func (s *syntheticClientRoutes) syntheticLibrary(req *http.Request) (*http.Respo
 	rows := []any{}
 	for _, n := range videos {
 		title := fmt.Sprintf("原创测试视频 %02d", n)
-		owner := map[string]any{"name": "测试 UP 主"}
+		owner := map[string]any{"name": "测试 UP 主", "face": syntheticAvatar(n)}
 		pic := fmt.Sprintf("https://i0.hdslb.com/bfs/archive/synthetic_%d.png", n)
 		progress := n * 3 % 28
 		if n%4 == 0 {
@@ -141,7 +141,7 @@ func (s *syntheticClientRoutes) syntheticLibrary(req *http.Request) (*http.Respo
 				data["cursor"] = map[string]any{"max": 8, "view_at": 1700000000, "business": "archive"}
 			}
 			history := map[string]any{"business": "archive", "bvid": syntheticBV(n), "cid": n*100 + 1}
-			rows = append(rows, map[string]any{"history": history, "author_name": owner["name"], "title": title, "duration": 30, "progress": progress, "cover": pic})
+			rows = append(rows, map[string]any{"history": history, "author_name": owner["name"], "author_face": owner["face"], "title": title, "duration": 30, "progress": progress, "cover": pic})
 		case "/x/v2/history/toview":
 			rows = append(rows, map[string]any{"bvid": syntheticBV(n), "title": title, "owner": owner, "duration": 30, "pic": pic, "progress": progress, "cid": n*100 + 1})
 		case "/x/v3/fav/resource/list":

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/cmd/my-bilibili/internal/liveverify"
 	"my-bilibili/internal/account"
@@ -33,6 +34,7 @@ type clientBackend struct {
 }
 
 type clientApplication struct {
+	commands                       map[desktop.Command]*mygo.MenuItem
 	core                           *clientCore
 	backend                        clientBackend
 	shell                          *desktop.Client
@@ -74,6 +76,10 @@ func runClient(resources string, options clientOptions) error {
 		return err
 	}
 	a := &clientApplication{core: core, backend: backend}
+	if options.singleInstance() {
+		defer mygo.App.OnSecondInstance(func([]string, string) { a.reopen() })()
+		defer mygo.App.OnActivate(func(bool) { a.reopen() })()
+	}
 	mygo.App.WhenReady(func() {
 		a.interval, err = doubleClickInterval()
 		if err != nil {
@@ -83,7 +89,19 @@ func runClient(resources string, options clientOptions) error {
 			return
 		}
 		a.wireShell()
+		a.shell.UseBrandAccent = useBrandAccent
 		if backend.verify == nil {
+			a.shell.VideoLink = func(id catalog.VideoID, open bool) error {
+				entry, err := catalog.ParseEntry(string(id))
+				if core.closing || err != nil || entry.Kind != catalog.BVEntry || entry.ID != string(id) {
+					return catalog.Invalid
+				}
+				link := "https://www.bilibili.com/video/" + entry.ID
+				if open {
+					return mygo.Shell.OpenExternal(link)
+				}
+				return mygo.Clipboard.Write(transfer.TextData(link))
+			}
 			a.shell.OpenCreator = func(id int64) error {
 				if id <= 0 || core.closing {
 					return catalog.Invalid
@@ -106,6 +124,9 @@ func runClient(resources string, options clientOptions) error {
 			return
 		}
 		a.window = mygo.NewWindow(a.windowOptions())
+		if runtime.GOOS == "darwin" && backend.verify == nil {
+			a.installMenu()
+		}
 		a.window.OnEnterFullScreen(a.refresh)
 		a.window.OnLeaveFullScreen(a.refresh)
 		a.window.OnClose(func(e *mygo.CloseEvent) {
@@ -201,6 +222,21 @@ func runClient(resources string, options clientOptions) error {
 	return a.closeError
 }
 
+// Dock reopens and launches from another bundle both target this window.
+// Keep shutdown decisions reachable until the actual close is queued.
+func (a *clientApplication) reopen() {
+	if a.window == nil || a.closed || a.closeQueued {
+		return
+	}
+	if mygo.App.IsHidden() {
+		mygo.App.Show()
+	}
+	if a.window.IsMinimized() {
+		a.window.Restore()
+	}
+	showStartupWindow(a.window)
+}
+
 func (a *clientApplication) requestClose(discard bool) {
 	if a.closed {
 		return
@@ -236,6 +272,7 @@ func (a *clientApplication) tick() {
 		}
 	}
 	a.shell.Refresh()
+	a.syncMenu()
 	if a.core.closed && a.finalJoin == nil && (a.backend.pending == nil || a.backend.pending() == 0) {
 		a.shell.History.Close()
 		_ = a.shell.Account.Hide()
@@ -288,6 +325,13 @@ func (a *clientApplication) syncViews() {
 	}
 	if g.feed != nil {
 		a.syncFeed()
+	}
+	if a.backend.verify == nil {
+		name, face := g.scope.DisplayProfile()
+		if name != g.profile.Name || face != g.profileFace {
+			g.profileFace = face
+			g.profile = desktop.AccountProfile{Name: name, AvatarID: g.catalog.SetAccountAvatar(face), Covers: scopeCoverView{g}}
+		}
 	}
 	a.syncSaved(g)
 	a.syncLibrary(g)
@@ -355,8 +399,13 @@ func (a *clientApplication) render() {
 
 func (a *clientApplication) status() desktop.ClientStatus {
 	accountState, historyState := a.core.account.Snapshot(), a.core.history.State()
-	return desktop.ClientStatus{AccountPhase: accountState.Phase, AccountError: accountState.Error, AccountBusy: accountState.Busy, Stored: accountState.Stored,
-		HistoryPhase: historyState.Phase, HistoryError: historyState.Error, HistoryDirty: historyState.Dirty, Switching: a.core.pending != nil, Closing: a.core.closing,
+	var profile desktop.AccountProfile
+	if g := a.core.group; g != nil && !g.retiring && accountState.Phase == account.SignedIn && g.scope.State().Authenticated {
+		profile = g.profile
+	}
+	return desktop.ClientStatus{Profile: profile, AccountPhase: accountState.Phase, AccountError: accountState.Error, AccountBusy: accountState.Busy, Stored: accountState.Stored,
+		HistoryPhase: historyState.Phase, HistoryError: historyState.Error, HistoryDirty: historyState.Dirty, HistoryBusy: historyState.Busy,
+		Switching: a.core.pending != nil, Closing: a.core.closing,
 		Error: a.core.shellError()}
 }
 

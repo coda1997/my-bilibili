@@ -81,6 +81,12 @@ and [verification on macOS](../reports/0039-p0-real-client.md).
 
 ## Window and playback updates
 
+Ordinary launches use MyGo's single-instance lock. A second launch restores
+the existing window. The history worker still needs exclusive file access.
+Only lock contention triggers automatic retries, spaced 1, 2, 4 and then 8
+seconds apart. The history pane keeps recovery actions available after the
+temporary notification disappears.
+
 The normal client mounts a retained mygo view once. The [client pump](../cmd/my-bilibili/client_pump.go)
 dispatches one acknowledged UI-thread update at a time, on a 40 ms timer.
 The [window controller](../cmd/my-bilibili/client_runtime.go) samples visible
@@ -119,7 +125,10 @@ the feed, library and save actions.
 
 The [cover adapter](../internal/adapters/bilibili/catalog/cover.go) upgrades
 public Bilibili archive URLs to HTTPS and requests 320 × 180 thumbnails for
-those validated archive objects. All image requests omit credentials.
+those validated archive objects. It requests 96 × 96 avatars for visible
+creators and commenters using public face URLs. The same worker loads both
+kinds of images, with separate caches of 12 bitmaps each. All image requests
+omit credentials.
 It checks the 2 MiB response limit after decompression, then checks dimensions
 before decoding. Each side is at most 4096 pixels and the image can contain up
 to 4096 × 2160 pixels. The worker scales covers to fit 320 × 180.

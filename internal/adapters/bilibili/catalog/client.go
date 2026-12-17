@@ -27,6 +27,8 @@ type Client struct {
 	closed         bool
 	urls           map[string]string
 	order          []string
+	avatarOrder    []string
+	accountAvatar  string
 	sequence       uint64
 	coverSlot      chan struct{}
 }
@@ -111,7 +113,8 @@ func (c *Client) Search(parent context.Context, query string, page int) (domain.
 		return domain.Page{}, err
 	}
 	for i, location := range locations {
-		result.Videos[i].CoverID = c.rememberCover(location)
+		result.Videos[i].CoverID = c.rememberCover(location.cover)
+		result.Videos[i].AvatarID = c.rememberAvatar(location.avatar)
 	}
 	if err := c.check(ctx); err != nil {
 		return domain.Page{}, err
@@ -145,14 +148,19 @@ func (c *Client) Recommendations(parent context.Context, freshIdx uint64) ([]dom
 		return nil, err
 	}
 	for i, location := range locations {
-		if normalized, ok := archiveCoverURL(location); ok {
-			videos[i].CoverID = c.registerCover(normalized)
-		}
+		c.registerCardImages(&videos[i], location)
 	}
 	if err := c.check(ctx); err != nil {
 		return nil, err
 	}
 	return videos, nil
+}
+
+func (c *Client) registerCardImages(video *domain.Summary, images cardImages) {
+	if normalized, ok := archiveCoverURL(images.cover); ok {
+		video.CoverID = c.registerCover(normalized)
+	}
+	video.AvatarID = c.rememberAvatar(images.avatar)
 }
 
 func entryParams(entry domain.Entry) (url.Values, error) {
@@ -183,14 +191,15 @@ func (c *Client) Detail(parent context.Context, entry domain.Entry) (domain.Vide
 	if err != nil {
 		return domain.Video{}, err
 	}
-	video, location, err := decodeDetail(body, entry)
+	video, images, err := decodeDetail(body, entry)
 	if err != nil {
 		return domain.Video{}, err
 	}
 	if err := c.check(ctx); err != nil {
 		return domain.Video{}, err
 	}
-	video.CoverID = c.rememberCover(location)
+	video.CoverID = c.rememberCover(images.cover)
+	video.AvatarID = c.rememberAvatar(images.avatar)
 	if err := c.check(ctx); err != nil {
 		return domain.Video{}, err
 	}
@@ -207,24 +216,35 @@ func (c *Client) rememberCover(location string) string {
 
 // Each route validates and normalizes its public HTTPS location before registration.
 func (c *Client) registerCover(location string) string {
+	return c.registerImage(location, &c.order)
+}
+
+// A full watch-later list can have 1000 covers and as many distinct faces.
+// Keep separate eviction queues so avatars cannot displace video artwork.
+func (c *Client) registerImage(location string, order *[]string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed || c.ctx.Err() != nil {
 		return ""
 	}
-	for id, current := range c.urls {
-		if current == location {
+	for _, id := range *order {
+		if c.urls[id] == location {
 			return id
 		}
 	}
-	if len(c.order) == 1001 {
-		delete(c.urls, c.order[0])
-		c.order = c.order[1:]
+	if len(*order) == 1001 {
+		delete(c.urls, (*order)[0])
+		*order = (*order)[1:]
 	}
+	id := c.newImage(location)
+	*order = append(*order, id)
+	return id
+}
+
+func (c *Client) newImage(location string) string {
 	c.sequence++
 	id := "cover-" + strconv.FormatUint(c.sequence, 10)
 	c.urls[id] = location
-	c.order = append(c.order, id)
 	return id
 }
 
@@ -247,7 +267,7 @@ func (c *Client) Close() {
 		return
 	}
 	c.closed = true
-	c.urls, c.order = nil, nil
+	c.urls, c.order, c.avatarOrder = nil, nil, nil
 	c.mu.Unlock()
 	c.cancel()
 }

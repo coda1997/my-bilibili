@@ -7,6 +7,8 @@ import (
 	gui "github.com/egoist/mygo/ui"
 )
 
+var Fade = style.Of(style.Enter(style.Opacity(0)), style.Exit(style.Opacity(0)), gui.Animate(&gui.Transition{Opacity: true, Animation: gui.Animation{Duration: 120 * time.Millisecond}, ExitDuration: 90 * time.Millisecond}))
+
 var BrowseInteraction = style.Of(
 	style.Hover(style.Background(style.Palette.SurfaceHover)),
 	style.Pressed(style.Background(style.Palette.SurfacePressed)),

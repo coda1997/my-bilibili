@@ -3,29 +3,38 @@ package desktop
 import (
 	"errors"
 	"fmt"
+	"slices"
 
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/account"
 	"my-bilibili/internal/catalog"
 	accountview "my-bilibili/internal/desktop/account"
 	catalogview "my-bilibili/internal/desktop/catalog"
+	"my-bilibili/internal/desktop/controls"
 	historyview "my-bilibili/internal/desktop/history"
 	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 )
 
+type AccountProfile struct {
+	Name, AvatarID string
+	Covers         cardRenderer
+}
+
 // ClientStatus contains presentation state only. Composition owns all account,
 // content, persistence and close decisions, including rechecking button actions.
 type ClientStatus struct {
-	AccountPhase        account.Phase
-	AccountError        account.Code
-	AccountBusy, Stored bool
-	HistoryPhase        history.Phase
-	HistoryError        history.Code
-	HistoryDirty        bool
-	Switching, Closing  bool
-	Error               catalog.Code
+	Profile                   AccountProfile
+	AccountPhase              account.Phase
+	AccountError              account.Code
+	AccountBusy, Stored       bool
+	HistoryPhase              history.Phase
+	HistoryError              history.Code
+	HistoryDirty, HistoryBusy bool
+	Switching, Closing        bool
+	Error                     catalog.Code
 }
 
 type clientRoute uint8
@@ -46,9 +55,11 @@ const (
 // their controllers, performs I/O, or owns the native window. Show methods are
 // explicit transitions.
 type Client struct {
+	UseBrandAccent             func() bool
 	SaveAction                 SaveAction
 	save                       saveDialog
 	OpenCreator                func(int64) error
+	VideoLink                  func(catalog.VideoID, bool) error
 	LocalHistory               func() []history.Record
 	Catalog                    *catalogview.View
 	History                    *historyview.View
@@ -69,20 +80,25 @@ type Client struct {
 	mounted                      *View
 	paneEpoch                    uint64
 	paneNotice                   bool
-	navigationError              catalog.Code
 	query                        *gui.Signal[string]
-	presentation                 *gui.Signal[clientPresentation]
-	status                       func() ClientStatus
-	nextFrame                    *gui.FrameLoop
-	focusField, focusRoute       bool
-	openFromField                bool
-	scope, sequence              uint64
-	navigation                   NavigationID
-	bookmark                     returnBookmark
-	openError                    catalog.Code
-	canRetry, suspendFailed      bool
-	feed                         recommendationGrid
-	library                      libraryView
+	recent                       *gui.Signal[[]string]
+	searchInput                  *gui.TextInputElement
+	contentFocus                 gui.Element
+	context                      *gui.Context
+	popup                        *gui.Signal[bool]
+
+	presentation            *gui.Signal[clientPresentation]
+	status                  func() ClientStatus
+	nextFrame               *gui.FrameLoop
+	focusField, focusRoute  bool
+	openFromField           bool
+	scope, sequence         uint64
+	navigation              NavigationID
+	bookmark                returnBookmark
+	openError               catalog.Code
+	canRetry, suspendFailed bool
+	feed                    recommendationGrid
+	library                 libraryView
 }
 
 type clientPane struct {
@@ -100,12 +116,12 @@ type clientPane struct {
 }
 
 type clientPresentation struct {
+	scope uint64
 	ClientStatus
 	pane                          clientPane
 	watchTitle                    string
 	inputDisabled, backDisabled   bool
 	keep, paneNotice, suspendFail bool
-	navigationError               catalog.Code
 }
 
 func (v *Client) ShowCatalog() { v.browse(catalogTab) }
@@ -218,7 +234,7 @@ func (v *Client) snapshot() clientPresentation {
 		}
 	}
 	return clientPresentation{
-		ClientStatus: status, pane: pane, watchTitle: watchTitle, navigationError: v.navigationError,
+		scope: v.scope, ClientStatus: status, pane: pane, watchTitle: watchTitle,
 		inputDisabled: status.Closing || v.Catalog == nil || !v.Catalog.AcceptsInput(),
 		backDisabled:  status.Closing || v.Leave == nil || !v.matches(v.navigation),
 		keep:          status.Closing && status.AccountPhase == account.DeleteFailed && !status.AccountBusy && v.KeepAccountAndClose != nil,
@@ -237,6 +253,10 @@ func (v *Client) Refresh() {
 		return
 	}
 	v.presentation.Set(v.snapshot())
+	if v.focusField && v.searchInput != nil && !v.presentation.Peek().inputDisabled {
+		v.focusField = false
+		v.searchInput.AutoFocus()
+	}
 	switch v.tab {
 	case accountTab:
 		if v.Account != nil {
@@ -261,18 +281,29 @@ func (v *Client) Refresh() {
 
 func (v *Client) Render(status func() ClientStatus) {
 	context := gui.Current()
-	context.SetThemes(gui.LightTheme().WithAccent(style.Hex("#d72e68")), gui.DarkTheme().WithAccent(style.Hex("#ff80ac")))
+	controls.FollowAppearance(context, v.UseBrandAccent)
 	context.Root().Style(style.Background(style.Transparent))
 	v.status = status
+	v.context = context
+	// MyGo emits KeyBack for a committed macOS swipe or a mouse back button.
+	gui.Shortcut(0, gui.KeyBack, func() {
+		if !context.ShortcutRepeated() {
+			v.Perform(Back)
+		}
+	})
 	v.query = gui.NewSignal("")
+	v.recent = gui.NewSignalFunc([]string(nil), slices.Equal[[]string])
+	v.feed.frame = gui.NewSignal(v.feed.snapshot())
+	gui.OnCleanup(func() { v.feed.frame = nil; v.recent = nil; v.query = nil })
 	v.presentation = gui.NewSignal(v.snapshot())
 	v.setupSave()
+	v.setupToasts(context)
 	v.nextFrame = gui.OnFrame(func(gui.Frame) bool {
 		v.Refresh()
 		return false
 	})
 	gui.OnCleanup(func() {
-		v.mounted, v.presentation, v.nextFrame, v.status = nil, nil, nil, nil
+		v.mounted, v.presentation, v.nextFrame, v.status, v.context = nil, nil, nil, nil, nil
 	})
 	type layout struct {
 		clientPane
@@ -290,19 +321,33 @@ func (v *Client) Render(status func() ClientStatus) {
 		}
 		gui.Column().Key("client-shell").Style(style.Size(style.Fill)).Children(func() {
 			toolbar := v.toolbar()
-			gui.DynamicOn(v.presentation.Get, v.banner)
 			gui.DynamicOn(func() layout {
 				frame, size := v.presentation.Get(), context.Size().Get()
-				return layout{frame.pane, size.Width, max(size.Height-ToolbarHeight-frame.bannerHeight(), 1)}
+				return layout{frame.pane, size.Width, max(size.Height-ToolbarHeight, 1)}
 			}, func(body layout) {
 				gui.Row().Key("client-body").Style(style.Width(body.width), style.Height(body.height)).Children(func() {
 					sidebar, sidebarWidth := v.sidebar(body.clientPane, body.height)
 					width := max(body.width-sidebarWidth, 1)
-					gui.Box().Style(style.Width(width), style.Height(body.height), style.Background(style.Palette.Background)).Children(func() {
+					v.contentFocus = gui.Box().Focusable().TabStop(false).Style(style.Width(width), style.Height(body.height), style.Background(style.Palette.Background))
+					v.contentFocus.Children(func() {
 						v.renderPane(context, body.clientPane, width, body.height, func() bool {
-							return !toolbar.FocusWithin() && !sidebar.FocusWithin()
+							return !context.FocusTakesText() && !toolbar.FocusWithin() && !sidebar.FocusWithin() && (v.popup == nil || !v.popup.Peek())
 						})
+						if body.tab != playerTab {
+							gui.Show(func() bool { return !context.Preferences().ReduceTransparency }, func() {
+								gui.Box().PassThrough(true).Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Width(width), style.Height(8)).Material(glass.ScrollEdge{})
+							})
+						}
 					})
+				})
+			})
+			// A blocking close decision must remain available until resolved.
+			gui.Show(func() bool { return v.presentation.Get().keep }, func() {
+				gui.Button("保留登录并关闭").Key("client-keep-account-close").Style(style.Position(style.Absolute), style.Right(22), style.Bottom(22), style.Height(34)).OnClick(func() {
+					if v.snapshot().keep {
+						v.KeepAccountAndClose()
+						v.invalidate()
+					}
 				})
 			})
 		})
@@ -325,7 +370,7 @@ func (v *Client) renderPane(context *gui.Context, pane clientPane, width, height
 		v.feed.progress = v.localProgress()
 		v.feed.openCreator = v.OpenCreator
 		if v.SaveAction != nil {
-			v.feed.save = v.saveButtons
+			v.feed.actions = v
 		}
 		v.feed.render(context, width, height, pane.closing)
 	case followingTab, laterTab, favoritesTab:
@@ -333,7 +378,9 @@ func (v *Client) renderPane(context *gui.Context, pane clientPane, width, height
 	default:
 		if pane.catalog != nil {
 			pane.catalog.Progress = v.localProgress()
-			pane.catalog.SetQuery = func(query string) { v.query.Set(query) }
+			pane.catalog.Recent = v.recentSearches
+			pane.catalog.Author = v.searchAuthor
+			pane.catalog.SetQuery = func(query string) { v.query.Set(query); v.rememberSearch(query) }
 			pane.catalog.Render(context, width, height)
 		} else {
 			clientPlaceholder(width, height, "搜索页面正在准备…")
@@ -352,7 +399,7 @@ func (v *Client) paintPlayer(c *gui.Context, player *View, width, height float32
 		id := v.navigation
 		player.back = func() { v.leavePlayer(id) }
 		if v.SaveAction != nil {
-			player.save = v.saveButtons
+			player.actions = v
 		}
 		player.render(c, max(width, 1), max(height, 1), shortcuts)
 	})
@@ -364,65 +411,6 @@ func (v *Client) paintPlayer(c *gui.Context, player *View, width, height float32
 func clientPlaceholder(width, height float32, text string) {
 	gui.Column().Style(style.Width(width), style.Height(height), style.Padding(24)).Children(func() {
 		gui.Text(text).Style(style.Width(max(width-48, 1)), style.FontSize(15), style.TextColor(style.Palette.TextMuted))
-	})
-}
-
-func (frame clientPresentation) notices() []string {
-	messages := []string{}
-	if frame.Closing {
-		messages = append(messages, "正在关闭应用，请等待当前操作完成。")
-	} else if frame.Switching {
-		messages = append(messages, "正在切换视频，请稍候。")
-	}
-	if frame.Error != catalog.None {
-		messages = append(messages, contentMessage(frame.Error))
-	}
-	if frame.navigationError != catalog.None {
-		messages = append(messages, contentMessage(frame.navigationError))
-	}
-	if frame.AccountError != account.None {
-		messages = append(messages, accountMessage(frame.AccountError))
-	}
-	if text := historyMessage(frame.ClientStatus); text != "" {
-		messages = append(messages, text)
-	}
-	if frame.paneNotice {
-		messages = append(messages, "账号面板已收起，但取消登录未完成，请在账号页检查。")
-	}
-	if frame.suspendFail {
-		messages = append(messages, "暂停尚未确认，播放器保持可见。")
-	}
-	return messages
-}
-
-func (frame clientPresentation) bannerHeight() float32 {
-	rows := len(frame.notices())
-	if frame.keep {
-		rows++
-	}
-	if rows == 0 {
-		return 0
-	}
-	return float32(rows*32 + (rows-1)*6 + 8)
-}
-
-func (v *Client) banner(frame clientPresentation) {
-	height := frame.bannerHeight()
-	if height == 0 {
-		return
-	}
-	gui.Column().Key("client-notices").Style(style.Width(style.Fill), style.Height(height), style.PaddingX(12), style.Gap(6), style.Background(style.Palette.Background)).Children(func() {
-		for index, message := range frame.notices() {
-			gui.Text(message).Key(fmt.Sprintf("client-notice-%d", index)).Style(style.Width(style.Fill), style.Height(32), style.MaxLines(2), style.FontSize(12), style.TextColor(style.Palette.Text))
-		}
-		if frame.keep {
-			gui.Button("保留登录并关闭").Key("client-keep-account-close").Style(style.Height(32), style.AlignSelf(style.Start)).OnClick(func() {
-				if v.snapshot().keep {
-					v.KeepAccountAndClose()
-					v.invalidate()
-				}
-			})
-		}
 	})
 }
 
@@ -536,8 +524,8 @@ func accountMessage(code account.Code) string {
 }
 
 func historyMessage(s ClientStatus) string {
-	if s.HistoryPhase == history.Failed && s.Closing && !s.HistoryDirty {
-		return "历史记录清理未完成，请在历史页重试。"
+	if s.Closing || s.HistoryPhase == history.Loading {
+		return ""
 	}
 	if s.HistoryError == history.Uncertain || s.HistoryPhase == history.Failed && s.HistoryDirty {
 		return "最新播放进度尚未确认保存，请在历史页处理。"
@@ -546,7 +534,7 @@ func historyMessage(s ClientStatus) string {
 	case history.None:
 		return ""
 	case history.InUse:
-		return "另一个应用正在使用历史记录，当前播放进度暂不保存。"
+		return "本机历史记录被占用"
 	case history.LockUnsupported:
 		return "当前系统无法安全访问历史记录，当前播放进度暂不保存。"
 	case history.Corrupt, history.UnsupportedVersion:

@@ -30,6 +30,9 @@ func TestClientModeAndVerificationOptionsAreExplicit(t *testing.T) {
 	} {
 		got, err := parseClientOptions(test.args, test.e2e, test.scene)
 		if test.valid {
+			if got.singleInstance() != (!test.e2e && len(test.args) == 0) {
+				t.Fatalf("wrong instance scope for %+v", got)
+			}
 			if err != nil || got.fixture != test.fixture || got.scenario != test.scene {
 				t.Fatal("valid explicit mode rejected")
 			}

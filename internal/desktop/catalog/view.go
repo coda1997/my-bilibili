@@ -26,7 +26,9 @@ type CoverRenderer interface {
 }
 
 type View struct {
-	Progress       map[catalog.VideoID]string
+	Recent         func(bool)
+	Author         func(CoverRenderer, catalog.Summary, float32)
+	Progress       map[catalog.VideoID]controls.Progress
 	controller     Controller
 	open           func(catalog.Entry) error
 	covers         CoverRenderer
@@ -235,19 +237,22 @@ func (v *View) Render(c *gui.Context, width, height float32) {
 		gui.Show(func() bool { return status.Get().actionError != "" }, func() {
 			gui.Text(func() string { return status.Get().actionError }).Key("client-action-error").Style(danger)
 		})
-		gui.Show(func() bool { return status.Get().message != "" }, func() {
-			gui.Row().Style(style.Width(content), style.Height(height*.66), style.Gap(9), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+		gui.Show(func() bool { return !status.Get().initial && status.Get().message != "" }, func() {
+			gui.Row().Style(style.Width(content), style.Height(height*.45), style.Gap(9), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 				gui.Show(func() bool { return status.Get().loading }, func() {
 					gui.Spinner().Label("正在搜索").Style(style.Size(16))
 				})
 				gui.Text(func() string { return status.Get().message }).Key("client-search-state").Style(style.MaxWidth(max(1, content-26)), style.FontSize(14), style.TextColor(style.Palette.Text))
 			})
 		})
-		gui.Show(func() bool { return status.Get().sourceError != "" }, func() {
-			gui.Text(func() string { return status.Get().sourceError }).Key("client-search-error").Style(danger)
-			gui.Button("重试搜索").Key("client-retry-search").Style(button).Disabled(func() bool { return status.Get().retryDisabled }).OnClick(func() {
+		retry := func(label string, size style.Attr) {
+			gui.Text(func() string { return status.Get().sourceError }).Key("client-search-error").Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
+			gui.Button(label).Key("client-retry-search").Style(size).Disabled(func() bool { return status.Get().retryDisabled }).OnClick(func() {
 				v.action(func() error { return v.controller.Retry() })
 			})
+		}
+		gui.Show(func() bool { return status.Get().sourceError != "" && status.Get().page == 0 }, func() {
+			retry("重试搜索", button)
 		})
 		list := gui.List(rows, func(value catalog.Summary) catalog.VideoID { return value.ID }, func(value catalog.Summary, _ gui.ListRow) {
 			if v.status == status && !v.hidden {
@@ -267,7 +272,15 @@ func (v *View) Render(c *gui.Context, width, height float32) {
 			}
 		}
 		list.TrackScroll(v.scroll)
-		gui.Show(func() bool { return status.Get().hasRows || status.Get().hasNext }, func() {
+		gui.Show(func() bool { return status.Get().sourceError != "" && status.Get().page > 0 }, func() {
+			gui.Row().Style(style.Width(content), style.Align(style.Center), style.Justify(style.Center), style.Gap(10)).Children(func() {
+				retry("重试下一页", style.Of(style.Height(32), style.Shrink(0)))
+			})
+		})
+		gui.Show(func() bool {
+			s := status.Get()
+			return s.sourceError == "" && (s.hasRows || s.hasNext)
+		}, func() {
 			v.pageButton(status, button)
 		})
 	})
@@ -300,27 +313,34 @@ func (v *View) renderRow(ctx *gui.Context, value catalog.Summary, content float3
 	button := gui.ButtonBase().Label("播放视频").Key(fmt.Sprintf("client-result-%s", value.ID)).
 		Style(style.Width(content), style.MinHeight(86), style.Padding(7), style.Gap(14), style.Align(style.Center), style.Radius(12),
 			controls.BrowseInteraction)
+	button.Description(value.Title + " · " + value.Creator + " · " + controls.Clock(value.Duration) + " · " + v.Progress[value.ID].Label)
 	button.Children(func() {
 		gui.Box().Style(style.Width(thumb), style.Height(thumb*9/16), style.Radius(9), style.Overflow(style.Clip)).Children(func() {
 			v.covers.Render(ctx, value.CoverID, thumb, thumb*9/16)
+			v.Progress[value.ID].Draw(thumb)
 			if value.Duration > 0 {
 				gui.Text(controls.Clock(value.Duration)).Style(style.Position(style.Absolute), style.Right(5), style.Bottom(5), style.Padding(2, 5), style.FontSize(11), style.Radius(4), style.Background(style.RGBA(0, 0, 0, .7)), style.TextColor(style.Hex("#ffffff")))
 			}
 		})
 		gui.Column().Style(style.Width(textWidth), style.Gap(6)).Children(func() {
-			gui.Text(value.Title).Style(style.Width(textWidth), style.MaxLines(2), style.FontSize(14),
-				style.FontWeight(style.Semibold), style.TextColor(style.Palette.Text)).TooltipTruncated()
-			by := value.Creator
-			if value.Published > 0 {
-				by += " · " + time.Unix(value.Published, 0).Format("2006-01-02")
+			gui.Text(value.Title).Style(style.Width(textWidth), controls.VideoTitle).TooltipTruncated()
+			if v.Author != nil {
+				v.Author(v.covers, value, textWidth)
+			} else {
+				gui.Text(value.Creator).Style(controls.Caption, style.MaxWidth(textWidth), style.SingleLine(true)).TooltipTruncated()
 			}
-			if value.Views > 0 {
-				by += " · " + controls.ViewCount(value.Views)
-			}
-			if progress := v.Progress[value.ID]; progress != "" {
-				gui.Text(progress).Style(style.Width(textWidth), style.SingleLine(true), style.FontSize(12), style.TextColor(style.Palette.Text)).TooltipTruncated()
-			}
-			gui.Text(by).Style(style.Width(textWidth), style.SingleLine(true), style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			date, exact := controls.PublicationDate(value.Published, time.Now())
+			gui.Row().Style(style.Width(textWidth), style.Gap(10), style.Align(style.Center)).Children(func() {
+				if date != "" {
+					gui.Text(date).Tooltip(exact).Style(controls.Caption)
+				}
+				if value.Views > 0 {
+					gui.Text(controls.ViewCount(value.Views)).Style(controls.Caption)
+				}
+				if progress := v.Progress[value.ID].Label; progress != "" {
+					gui.Text(progress).Style(style.Width(0), style.Grow(1), style.SingleLine(true), controls.Caption).TooltipTruncated()
+				}
+			})
 		})
 	})
 	if v.restore != "" && v.restore == value.ID {
@@ -362,28 +382,39 @@ func (v *View) Close() {
 	v.closed, v.hidden = true, true
 	v.controller, v.open, v.covers = nil, nil, nil
 	v.listQuery, v.restore = "", ""
-	v.Progress, v.SetQuery = nil, nil
+	v.Progress, v.SetQuery, v.Recent, v.Author = nil, nil, nil, nil
 	v.rows, v.list, v.status, v.scroll, v.actionError = nil, nil, nil, nil, ""
 }
 
+var Suggestions = []string{"美食制作", "游戏实况", "旅行记录", "科普"}
+
 func (v *View) searchHeader(status *gui.Signal[searchStatus], content float32) {
 	gui.Show(func() bool { return status.Get().initial }, func() {
-		gui.Row().Style(style.Width(content), style.Wrap(true), style.Gap(8)).Children(func() {
-			for _, query := range []string{"美食制作", "游戏实况", "旅行记录", "科普"} {
-				gui.Button(query).Style(style.Height(30)).OnClick(func() {
-					if v.status != status || v.hidden {
-						return
-					}
-					if v.SetQuery != nil {
-						v.SetQuery(query)
-					}
-					v.action(func() error { return v.Search(query) })
-				})
+		gui.Column().Style(style.Width(content), style.Height(300), style.Align(style.Center), style.Justify(style.Center), style.Gap(16)).Children(func() {
+			gui.Text(func() string { return status.Get().message }).Key("client-search-state").Style(controls.PageTitle)
+			if v.Recent != nil {
+				v.Recent(false)
 			}
+			gui.Row().Style(style.Width(content), style.Justify(style.Center), style.Wrap(true), style.Gap(8)).Children(func() {
+				for _, query := range Suggestions {
+					gui.Button(query).Style(style.Height(30)).OnClick(func() {
+						if v.status != status || v.hidden {
+							return
+						}
+						if v.SetQuery != nil {
+							v.SetQuery(query)
+						}
+						v.action(func() error { return v.Search(query) })
+					})
+				}
+			})
 		})
 	})
 	gui.Show(func() bool { return status.Get().query != "" }, func() {
 		gui.Row().Style(style.Width(content), style.Gap(10), style.Align(style.Center)).Children(func() {
+			if v.Recent != nil {
+				v.Recent(true)
+			}
 			gui.Text(func() string { return "「" + status.Get().query + "」" }).Key("search-submitted").Style(style.Width(0), style.Grow(1), style.SingleLine(true), style.FontSize(15), style.FontWeight(style.Semibold), style.TextColor(style.Palette.Text)).TooltipTruncated()
 			gui.Text(func() string {
 				s := status.Get()
@@ -407,13 +438,11 @@ func (v *View) searchHeader(status *gui.Signal[searchStatus], content float32) {
 			gui.Row().Style(style.Width(content), style.Wrap(true), style.Gap(4), style.Align(style.Center)).Children(func() {
 				controls.DurationFilters(current[0], false, func(filter int) { change(filter, current[1]) })
 				gui.Box().Style(style.Grow(1))
-				gui.Row().Style(style.Gap(3), style.Align(style.Center)).Children(func() {
-					gui.Text("已加载").Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+				gui.Text("已加载结果").Style(controls.Caption)
+				controls.ToolbarGroup().Children(func() {
 					for order, name := range []string{"综合", "最新", "播放量"} {
-						b := gui.ButtonBase().Label(name).AccessSelected(order == current[1]).Style(style.PaddingX(7), style.Height(29), style.Align(style.Center), style.Radius(12), controls.BrowseInteraction)
-						if order == current[1] {
-							b.Style(style.Background(style.Palette.SurfacePressed))
-						}
+						active := order == current[1]
+						b := gui.ButtonBase().Label(name).AccessSelected(active).Style(style.PaddingX(8), controls.Segment(func() bool { return active }))
 						b.Children(func() { gui.Text(name).Style(style.FontSize(13), style.TextColor(style.Palette.Text)) })
 						b.OnClick(func() { change(current[0], order) })
 					}

@@ -6,13 +6,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	domain "my-bilibili/internal/account"
-	"my-bilibili/internal/adapters/bilibili/sessiondata"
 	"net"
 	"net/http"
 	"net/url"
 	"sync"
 	"time"
+
+	domain "my-bilibili/internal/account"
+	"my-bilibili/internal/adapters/bilibili/sessiondata"
 )
 
 const bodyLimit = 1 << 20
@@ -190,32 +191,43 @@ func (g *Gateway) decode(material domain.Material) (*sessiondata.Session, error)
 }
 
 func (g *Gateway) Verify(ctx context.Context, material domain.Material) error {
+	_, _, err := g.VerifyProfile(ctx, material)
+	return err
+}
+
+func (g *Gateway) VerifyProfile(ctx context.Context, material domain.Material) (string, string, error) {
 	cookies, err := g.decode(material)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	body, _, err := g.request(ctx, "https://api.bilibili.com/x/web-interface/nav", cookies)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	code, data, err := envelope(body)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	if code == -101 {
-		return domain.ExpiredSession
+		return "", "", domain.ExpiredSession
 	}
 	if code != 0 {
-		return domain.ServiceRejected
+		return "", "", domain.ServiceRejected
 	}
 	var value struct {
 		IsLogin *bool `json:"isLogin"`
 	}
 	if json.Unmarshal(data, &value) != nil || value.IsLogin == nil {
-		return domain.Invalid
+		return "", "", domain.Invalid
 	}
 	if !*value.IsLogin {
-		return domain.ExpiredSession
+		return "", "", domain.ExpiredSession
 	}
-	return nil
+	var display struct {
+		Name string `json:"uname"`
+		Face string `json:"face"`
+	}
+	// A missing or malformed optional field must not invalidate the login.
+	_ = json.Unmarshal(data, &display)
+	return display.Name, display.Face, nil
 }

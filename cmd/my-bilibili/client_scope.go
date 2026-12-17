@@ -11,6 +11,8 @@ import (
 )
 
 type clientScope struct {
+	profile                 desktop.AccountProfile
+	profileFace             string
 	saving                  *saveOperation
 	savedTarget             *desktop.SaveTarget
 	saved                   *desktop.SaveStatus

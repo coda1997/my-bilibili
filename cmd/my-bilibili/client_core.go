@@ -49,6 +49,7 @@ type clientCore struct {
 	feedRoute          bool
 	retiredFeedMetrics catalog.RecommendationMetrics
 	coverDemand        []string
+	showAvatars        bool
 
 	pending         *clientVideo
 	lastRequest     *navigationRequest

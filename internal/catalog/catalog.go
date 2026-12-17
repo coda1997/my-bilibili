@@ -20,16 +20,16 @@ type Part struct {
 
 // Comment is the public text of a single top-level reply.
 type Comment struct {
-	Author, Message string
+	Author, Message, AvatarID string
 }
 
-// Video contains display data, with an opaque cover identity for presentation.
+// Video contains display data, with opaque image identities for presentation.
 type Video struct {
 	CreatorID                   int64
 	ArchiveID                   int64
 	ID                          VideoID
 	Title, Creator, Description string
-	CoverID                     string
+	CoverID, AvatarID           string
 	Parts                       []Part
 }
 
@@ -38,7 +38,7 @@ type Video struct {
 func ValidateVideo(video Video) error {
 	if !nonemptyIdentity(string(video.ID)) || !boundedText(video.Title, 1, 512) ||
 		!boundedText(video.Creator, 1, 256) || !boundedText(video.Description, 0, 65536) ||
-		!plainText(video.CoverID) || len(video.Parts) == 0 || len(video.Parts) > 1000 {
+		!plainText(video.CoverID) || !plainText(video.AvatarID) || len(video.Parts) == 0 || len(video.Parts) > 1000 {
 		return Invalid
 	}
 	seen := make(map[PartID]bool, len(video.Parts))

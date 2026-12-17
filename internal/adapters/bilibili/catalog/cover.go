@@ -69,6 +69,10 @@ func normalizeCoverURL(raw string) (string, bool) {
 // Recommendations and scheme upgrades require a public archive object.
 // Reject queries, fragments and escapes before normalizing the URL.
 func archiveCoverURL(raw string) (string, bool) {
+	return publicImageURL(raw, "/bfs/archive/")
+}
+
+func publicImageURL(raw, prefix string) (string, bool) {
 	if strings.ContainsAny(raw, "?#%") || strings.ContainsFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
 		return "", false
 	}
@@ -80,7 +84,7 @@ func archiveCoverURL(raw string) (string, bool) {
 	if host != "i0.hdslb.com" && host != "i1.hdslb.com" && host != "i2.hdslb.com" {
 		return "", false
 	}
-	name, ok := strings.CutPrefix(u.Path, "/bfs/archive/")
+	name, ok := strings.CutPrefix(u.Path, prefix)
 	if !ok {
 		return "", false
 	}
@@ -94,6 +98,37 @@ func archiveCoverURL(raw string) (string, bool) {
 		}
 	}
 	return "https://" + host + u.Path, true
+}
+
+func avatarURL(location string) string {
+	if strings.HasPrefix(location, "//") {
+		location = "https:" + location
+	}
+	face, ok := publicImageURL(location, "/bfs/face/")
+	if !ok {
+		return ""
+	}
+	return face + "@96w_96h_1c.jpg"
+}
+
+func (c *Client) rememberAvatar(location string) string {
+	if face := avatarURL(location); face != "" {
+		return c.registerImage(face, &c.avatarOrder)
+	}
+	return ""
+}
+
+// Keep the current account independent of the bounded creator image queue.
+func (c *Client) SetAccountAvatar(location string) string {
+	face := avatarURL(location)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.urls, c.accountAvatar)
+	c.accountAvatar = ""
+	if face != "" && !c.closed && c.ctx.Err() == nil {
+		c.accountAvatar = c.newImage(face)
+	}
+	return c.accountAvatar
 }
 
 func (c *Client) Cover(parent context.Context, id string) (domain.Cover, error) {

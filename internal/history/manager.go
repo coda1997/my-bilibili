@@ -31,6 +31,8 @@ type Manager struct {
 	loaded   bool
 	pending  *storeRequest
 	failed   storeOperation
+	retryAt  time.Time
+	backoff  time.Duration
 
 	visit          uint64
 	ref            catalog.PartRef
@@ -243,7 +245,14 @@ func (m *Manager) Retry() error {
 	if m.state.Busy || m.failed == noOperation {
 		return Invalid
 	}
+	m.backoff = 0
+	m.retry()
+	return nil
+}
+
+func (m *Manager) retry() {
 	operation := m.failed
+	m.retryAt = time.Time{}
 	m.failed = noOperation
 	request := storeRequest{operation: operation}
 	if operation == saveStore || operation == resetStore {
@@ -251,7 +260,6 @@ func (m *Manager) Retry() error {
 		request.revision = m.state.Revision
 	}
 	m.submit(request)
-	return nil
 }
 
 func (m *Manager) submit(request storeRequest) {
@@ -307,6 +315,10 @@ func (m *Manager) accept(result storeResult) {
 		m.state.Phase, m.state.Error = Failed, historyError(result.err)
 		m.failed = operation
 		m.pending = nil
+		if !m.closing && operation == loadStore && !result.acquired && m.state.Error == InUse {
+			m.backoff = min(max(time.Second, 2*m.backoff), 8*time.Second)
+			m.retryAt = m.now().Add(m.backoff)
+		}
 		if operation == closeStore {
 			m.state.Error = Storage
 		}
@@ -375,6 +387,12 @@ func (m *Manager) Tick() {
 		return
 	}
 	if !m.closing {
+		if !m.retryAt.IsZero() && !m.now().Before(m.retryAt) {
+			// Keep the recovery UI mounted during a background attempt.
+			// Busy still serializes this with explicit Retry and shutdown.
+			m.retry()
+			m.state.Phase = Failed
+		}
 		m.periodic()
 	}
 }
@@ -395,6 +413,9 @@ func (m *Manager) RequestClose(discardUnsaved bool) bool {
 	}
 	m.closing = true
 	m.startWorker()
+	if m.state.Busy && m.state.Phase == Failed {
+		m.state.Phase = Closing
+	}
 	if m.state.Busy || m.closeAccepted || m.cleaning {
 		return false
 	}
