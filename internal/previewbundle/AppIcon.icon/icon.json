@@ -1,0 +1,23 @@
+{
+  "fill-specializations": [
+    { "value": { "automatic-gradient": "srgb:1.00000,0.27059,0.50980,1.00000" } },
+    { "appearance": "dark", "value": { "automatic-gradient": "srgb:0.14118,0.11765,0.18039,1.00000" } }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "name": "Wink",
+          "image-name": "Wink.svg",
+          "fill-specializations": [
+            { "value": { "solid": "srgb:1.00000,0.98039,0.98824,1.00000" } },
+            { "appearance": "dark", "value": { "automatic-gradient": "srgb:1.00000,0.36863,0.57255,1.00000" } }
+          ]
+        }
+      ],
+      "shadow": { "kind": "neutral", "opacity": 0.4 },
+      "translucency": { "enabled": true, "value": 0.12 }
+    }
+  ],
+  "supported-platforms": { "squares": ["macOS"] }
+}
