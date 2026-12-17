@@ -1,6 +1,7 @@
 package previewbundle
 
 import (
+	"bytes"
 	"context"
 	"my-bilibili/internal/app"
 	"os"
@@ -18,6 +19,15 @@ func TestBundleResourcesOutsideWorkingDirectory(t *testing.T) {
 	output := filepath.Join(t.TempDir(), "Preview.app")
 	if err := Populate(output, assets); err != nil {
 		t.Fatal(err)
+	}
+	info, err := os.ReadFile(filepath.Join(output, "Contents", "Info.plist"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"CFBundleIconName", "CFBundleIconFile"} {
+		if !bytes.Contains(info, []byte("<key>"+key+"</key><string>AppIcon</string>")) {
+			t.Errorf("bundle is missing the AppIcon reference for %s", key)
+		}
 	}
 	executable := filepath.Join(output, "Contents", "MacOS", "my-bilibili")
 	resources, err := Resources(executable)

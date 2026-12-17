@@ -45,6 +45,9 @@ func command(args []string, out, stderr io.Writer) error {
 	if err = previewbundle.Populate(*output, filepath.Join(root, "internal", "fixture", "assets")); err != nil {
 		return err
 	}
+	if err := packageIcon(root, *output, stderr); err != nil {
+		return fmt.Errorf("package app icon: %w", err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	buildArgs := []string{"build", "-trimpath", "-o", filepath.Join(*output, "Contents", "MacOS", "my-bilibili")}
