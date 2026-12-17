@@ -288,12 +288,33 @@ func startCore(t *testing.T, h *coreHarness) {
 }
 func openCore(t *testing.T, h *coreHarness, id string) {
 	t.Helper()
-	if err := h.core.OpenEntry(catalog.Entry{Kind: catalog.BVEntry, ID: id}); err != nil {
+	if err := h.core.Open(catalog.Entry{Kind: catalog.BVEntry, ID: id}, app.Options{}); err != nil {
 		t.Fatal(err)
 	}
 	waitCore(t, h.core, func() bool {
 		return h.core.group != nil && h.core.group.video != nil && !h.core.group.video.retiring && h.core.group.video.session.State().PlaybackPart != "" && h.core.group.video.session.State().Playback.State == playback.Ready
 	})
+}
+
+func TestClientOpenEntryAutoplaysUntilUserPauses(t *testing.T) {
+	h := newCoreHarness(t, false)
+	startCore(t, h)
+	if err := h.core.OpenEntry(catalog.Entry{Kind: catalog.BVEntry, ID: "BV0000000001", Page: 2}); err != nil {
+		t.Fatal(err)
+	}
+	session := h.core.pending.session
+	waitCore(t, h.core, func() bool {
+		s := session.State()
+		return s.PlaybackPart == "102" && s.DesiredPlaying && s.Playback.State == playback.Playing
+	})
+	if err := session.Toggle(); err != nil {
+		t.Fatal(err)
+	}
+	waitCore(t, h.core, func() bool { return session.State().Playback.State == playback.Paused })
+	h.core.Tick()
+	if s := session.State(); s.DesiredPlaying || s.Playback.State != playback.Paused {
+		t.Fatal("autoplay overrode manual pause")
+	}
 }
 
 func TestClientConstructionAndCloseBeforeStartArePure(t *testing.T) {
@@ -632,5 +653,36 @@ func TestClientPendingCloseUnsavedDiscardRetainsStoredData(t *testing.T) {
 	waitCore(t, h.core, func() bool { return h.core.closed })
 	if h.accountStore.saves.Load() != 1 || h.accountStore.deletes.Load() != 0 {
 		t.Fatal("discard mutated stored account material")
+	}
+}
+
+func TestClientVolumeFollowsViewerAcrossVideos(t *testing.T) {
+	h := newCoreHarness(t, false)
+	startCore(t, h)
+	openCore(t, h, "BV0000000001")
+	first := h.core.group.video.session
+	if err := first.SetVolume(.2); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.ToggleMute(); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.core.OpenEntry(catalog.Entry{Kind: catalog.BVEntry, ID: "BV0000000002"}); err != nil {
+		t.Fatal(err)
+	}
+	second := h.core.pending.session
+	waitCore(t, h.core, func() bool { return second.State().Playback.State == playback.Playing })
+	if h.opener.engines[1].state.Volume != 0 {
+		t.Fatal("autoplay lost mute")
+	}
+	if err := second.ToggleMute(); err != nil || second.State().Volume != .2 {
+		t.Fatal("unmute lost previous volume", err)
+	}
+	if !h.core.leave(h.core.group.video.navigation) {
+		t.Fatal("leave")
+	}
+	openCore(t, h, "BV0000000003")
+	if h.opener.engines[2].state.Volume != .2 {
+		t.Fatal("volume lost on return to list")
 	}
 }

@@ -284,7 +284,16 @@ func TestFailureLatchShapeBoundsAndExplicitRetry(t *testing.T) {
 			}
 			p := presenter(t, source)
 			p.SetVisible([]string{"opaque"})
+			ui := gui.NewTester(func() { p.Render(gui.Current(), "opaque", 80, 45) }, 120, 80)
+			t.Cleanup(ui.Close)
+			if ui.HasText("暂无封面") {
+				t.Fatal("pending cover already reported missing")
+			}
 			settle(t, p)
+			ui.Frame()
+			if !ui.HasText("暂无封面") {
+				t.Fatal("failed cover did not show fallback")
+			}
 			if p.State().Error == catalog.None || p.State().Cached != 0 {
 				t.Fatal("failure became a bitmap")
 			}
@@ -311,6 +320,10 @@ func TestFailureLatchShapeBoundsAndExplicitRetry(t *testing.T) {
 			source.mu.Unlock()
 			if err := p.RetryVisible(); err != nil {
 				t.Fatal(err)
+			}
+			ui.Frame()
+			if ui.HasText("暂无封面") {
+				t.Fatal("retry retained old failure")
 			}
 			settle(t, p)
 			if source.count() != 3 || p.State().Cached != 1 || p.State().Error != catalog.None {

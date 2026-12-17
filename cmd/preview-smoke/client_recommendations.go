@@ -350,7 +350,7 @@ func (c *client) clientRecommendationsScene(ctx context.Context, dir string, r *
 	if selected == 18 {
 		parts = 1 // The unchanged shared synthetic detail scene has one part for BV18.
 	}
-	current, err := c.browseReady(ctx, initial, selected, parts)
+	current, err := c.browseReady(ctx, initial, selected, 1, parts)
 	if err != nil {
 		return fmt.Errorf("replacement card same-window open: %w", err)
 	}
@@ -363,9 +363,6 @@ func (c *client) clientRecommendationsScene(ctx context.Context, dir string, r *
 	if err = c.key(ctx, "Escape"); err != nil {
 		return err
 	}
-	if _, err = c.clientPlay(ctx); err != nil {
-		return fmt.Errorf("replacement card explicit Play: %w", err)
-	}
 	current, err = c.browseMotion(ctx, dir, "recommendations-playing", w, selected, 1)
 	if err != nil {
 		return fmt.Errorf("replacement exact BV/CID and fitted motion: %w", err)
@@ -373,7 +370,7 @@ func (c *client) clientRecommendationsScene(ctx context.Context, dir string, r *
 	if !recommendationsReplacementReady(current, initial) {
 		return errors.New("playing a card changed the account scope or feed")
 	}
-	r.passClient("recommendations-same-window-play", fmt.Sprintf("BV%010d/CID%d explicitly played; two changing fitted-video captures with advancing native time in the original window", selected, selected*100+1), current)
+	r.passClient("recommendations-same-window-play", fmt.Sprintf("BV%010d/CID%d autoplayed with two changing fitted-video captures and advancing native time in the original window", selected, selected*100+1), current)
 	if err = c.clientAction(ctx, "client-back"); err != nil {
 		return err
 	}
@@ -388,7 +385,7 @@ func (c *client) clientRecommendationsScene(ctx context.Context, dir string, r *
 	if err = c.key(ctx, "Enter"); err != nil {
 		return err
 	}
-	reopened, err := c.browseReady(ctx, back, selected, parts)
+	reopened, err := c.browseReady(ctx, back, selected, 1, parts)
 	if err != nil {
 		return fmt.Errorf("restored recommendation keyboard open: %w", err)
 	}

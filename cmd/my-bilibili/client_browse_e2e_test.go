@@ -54,7 +54,7 @@ func TestBrowseFixtureColdCoverDemandAndAllNativeInputs(t *testing.T) {
 			}
 			waitCore(t, core, func() bool {
 				state := owner.session.State()
-				return state.DetailPhase == app.DetailReady && state.PlaybackPart == cid && state.Playback.State == playback.Ready
+				return state.DetailPhase == app.DetailReady && state.PlaybackPart == cid && state.DesiredPlaying && state.Playback.State == playback.Playing
 			})
 			state := owner.session.State()
 			if state.Video.ID != card.ID || len(state.Video.Parts) != wantParts {

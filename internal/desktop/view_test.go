@@ -353,7 +353,7 @@ func TestPlayerSliderPageKeys(t *testing.T) {
 		harness.ui.Key(0, gui.KeyPageUp)
 		harness.ui.Key(0, gui.KeyPageDown)
 	}
-	wantCalls(t, harness, call{name: "seek", value: 2}, call{name: "seek", value: 0}, call{name: "volume", value: .3}, call{name: "volume", value: .1})
+	wantCalls(t, harness, call{name: "seek", value: 2}, call{name: "seek", value: 1}, call{name: "volume", value: .3}, call{name: "volume", value: .1})
 	harness.player.calls = nil
 	harness.player.state.Playback.Duration = 750 * time.Millisecond
 	harness.player.state.Playback.Position = 600 * time.Millisecond
@@ -391,6 +391,52 @@ func TestSeekCaptureRetiresOnDurationChange(t *testing.T) {
 	wantCalls(t, harness, call{name: "seek", value: 5})
 }
 
+func TestSeekReleaseIgnoresStaleSamplesUntilLatestTarget(t *testing.T) {
+	h := newHarness()
+	defer h.ui.Close()
+	r := rect(t, h, "Seek position")
+	point := r.Center()
+	h.ui.Press(point, 0)
+	point.X += r.W / 4
+	h.ui.MoveTo(point)
+	h.ui.Release(point)
+	target := h.player.calls[len(h.player.calls)-1].value
+	if target < 7 || target >= 8 {
+		t.Fatalf("drag did not move past the initial press: %v", h.player.calls)
+	}
+	for _, old := range []time.Duration{time.Second, 5 * time.Second} {
+		h.player.state.Playback.Position = old
+		h.ui.Advance(100 * time.Millisecond)
+		h.refresh()
+		if got := access(t, h, "Seek position").Now; got != target || !h.ui.HasText("00:07 / 00:10") {
+			t.Fatalf("stale %s moved thumb to %g, want %g and matching clock", old, got, target)
+		}
+	}
+	h.player.state.Playback.Position = time.Duration(target * float64(time.Second))
+	h.refresh()
+	h.player.state.Playback.Position = 9 * time.Second
+	h.refresh()
+	if got := access(t, h, "Seek position").Now; got != 9 {
+		t.Fatalf("thumb stuck at %g after confirmation", got)
+	}
+}
+
+func TestSeekReleaseFallsBackOnFailureOrTimeout(t *testing.T) {
+	for _, err := range []error{nil, playback.Invalid} {
+		h := newHarness()
+		defer h.ui.Close()
+		h.player.err = err
+		h.ui.ClickAt(rect(t, h, "Seek position").Center())
+		if err == nil {
+			h.ui.Advance(6 * time.Second)
+		}
+		h.refresh()
+		if got := access(t, h, "Seek position").Now; got != 1 {
+			t.Fatalf("seek error %v left thumb at %g", err, got)
+		}
+	}
+}
+
 func TestSliderCaptureSamplesAndReplacement(t *testing.T) {
 	for _, label := range []string{"Seek position", "Volume"} {
 		t.Run(label, func(t *testing.T) {
@@ -415,7 +461,7 @@ func TestSliderCaptureSamplesAndReplacement(t *testing.T) {
 			}
 			h.ui.Release(gui.Point{X: x, Y: y + 100})
 			h.refresh()
-			want := 2.
+			want := 5.
 			if label == "Volume" {
 				want = .8
 			}

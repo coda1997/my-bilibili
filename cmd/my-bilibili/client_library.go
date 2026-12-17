@@ -12,6 +12,7 @@ import (
 // A scope owns a single paged collection. Cancel before changing routes and
 // join the old worker before admitting a replacement, even after a fast Back.
 type clientLibrary struct {
+	reload   bool
 	section  catalog.LibrarySection
 	page     *catalog.LibraryPage
 	previous []catalog.LibraryRequest
@@ -92,6 +93,18 @@ func (a *clientApplication) syncLibrary(g *clientScope) {
 		l.clear()
 		l.section = section
 	}
+	if l.reload {
+		if l.pending != nil {
+			return
+		}
+		request := l.current
+		if request.Section == 0 {
+			request.Section = section
+		}
+		request.ReloadFolders = section == catalog.Favorites
+		l.reload, l.page = false, nil
+		l.load(g, request, len(l.previous))
+	}
 	if l.pending == nil && l.page == nil && l.failed == nil {
 		l.load(g, catalog.LibraryRequest{Section: section}, 0)
 	}
@@ -155,6 +168,9 @@ func (a *clientApplication) libraryAction(state desktop.LibraryState, action des
 		for _, v := range page.Videos {
 			if v.ID == action.Video {
 				entry := catalog.Entry{Kind: catalog.BVEntry, ID: string(v.ID)}
+				if state.Section == catalog.Favorites || state.Section == catalog.Following {
+					return a.core.OpenEntry(entry)
+				}
 				return a.core.Open(entry, app.Options{InitialPart: v.Part, StartAt: v.Position, Autoplay: true})
 			}
 		}

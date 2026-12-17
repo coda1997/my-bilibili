@@ -38,15 +38,19 @@ func (c *client) clientOpen(ctx context.Context, entry string, part int) (client
 	if err = c.clientText(ctx, "client-search-text", entry); err != nil {
 		return before, err
 	}
-	if err = c.clientAction(ctx, "client-open-submit"); err != nil {
+	if err = c.clientAction(ctx, "client-search-submit"); err != nil {
 		return before, err
 	}
-	return c.clientUntil(ctx, 10*time.Second, func(o clientObserved) bool {
-		return clientReady(o) && o.Navigation > before.Navigation && o.Visit > before.Visit &&
+	opened, err := c.clientUntil(ctx, 10*time.Second, func(o clientObserved) bool {
+		return clientPlaying(o) && o.Navigation > before.Navigation && o.Visit > before.Visit &&
 			o.Parts == 2 && o.PlaybackPart == part && o.SelectedPart == part &&
 			o.Qualities == 2 && o.PlaybackQuality == 1 && o.SelectedQuality == 1 &&
-			!o.Resolving && !o.DesiredPlaying && o.SourceActive == 0 && o.SourceCalls >= before.SourceCalls+2
+			!o.Resolving && o.SourceActive == 0 && o.SourceCalls >= before.SourceCalls+2
 	})
+	if err != nil {
+		return opened, err
+	}
+	return c.clientProgress(ctx, opened)
 }
 
 func clientPlaying(o clientObserved) bool {
@@ -261,15 +265,17 @@ func (c *client) clientPlaybackScene(ctx context.Context, _ *ownedProcess, dir s
 	if _, err := c.clientStart(ctx, true); err != nil {
 		return err
 	}
-	o, err := c.clientOpen(ctx, "BV0000000001", 1)
-	if err != nil {
+	if _, err := c.clientOpen(ctx, "BV0000000001", 1); err != nil {
+		return err
+	}
+	if _, err := c.clientPause(ctx); err != nil {
 		return err
 	}
 	first, err := c.picture(ctx, dir, "client-play-paused.png")
 	if err != nil {
 		return err
 	}
-	o, err = c.clientPlay(ctx)
+	o, err := c.clientPlay(ctx)
 	if err != nil {
 		return err
 	}
@@ -319,9 +325,6 @@ func (c *client) clientSegmentScene(ctx context.Context, _ *ownedProcess, _ stri
 		return err
 	}
 	if _, err := c.clientOpen(ctx, "BV0000000001", 1); err != nil {
-		return err
-	}
-	if _, err := c.clientPlay(ctx); err != nil {
 		return err
 	}
 	if _, err := c.clientSeek(ctx, 5*time.Second); err != nil {
@@ -399,9 +402,6 @@ func (c *client) clientAccountScene(ctx context.Context, _ *ownedProcess, expiry
 		return err
 	}
 	if _, err := c.clientOpen(ctx, "BV0000000001", 1); err != nil {
-		return err
-	}
-	if _, err := c.clientPlay(ctx); err != nil {
 		return err
 	}
 	before, err := c.clientUntil(ctx, 3*time.Second, func(o clientObserved) bool { return o.HistoryCount > 0 })

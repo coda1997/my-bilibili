@@ -73,6 +73,8 @@ func archiveSummary(row map[string]json.RawMessage) (domain.Summary, bool) {
 	}
 	item := domain.Summary{ID: domain.VideoID(id), Title: title, Creator: creator, Duration: time.Duration(seconds) * time.Second}
 	stats, _ := object(row["stat"])
+	item.CreatorID, _ = number(owner["mid"])
+	item.Danmaku, _ = number(stats["danmaku"])
 	if n, ok := number(stats["view"]); ok && n > 0 {
 		item.Views = n
 	}

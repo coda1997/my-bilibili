@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
@@ -147,6 +148,10 @@ func TestSearchLoadingEmptyAppendRetryAndPageBounds(t *testing.T) {
 	if !h.ui.HasText("原创测试视频 1") || !h.ui.HasText("正在加载下一页…") {
 		t.Fatal("append removed accepted rows")
 	}
+	pending, ok := h.ui.Find("搜索结果")
+	if !ok {
+		t.Fatal("missing search viewport")
+	}
 	click(t, h, "加载下一页")
 	if len(h.controller.calls) != 0 {
 		t.Fatal("duplicate page queued")
@@ -164,6 +169,9 @@ func TestSearchLoadingEmptyAppendRetryAndPageBounds(t *testing.T) {
 	h.controller.calls = nil
 	h.controller.state.Error = catalog.None
 	h.refresh()
+	if ready, ok := h.ui.Find("搜索结果"); !ok || ready != pending {
+		t.Fatalf("loading next page changed viewport from %+v to %+v", ready, pending)
+	}
 	click(t, h, "加载下一页")
 	if !slices.Equal(h.controller.calls, []string{"next"}) {
 		t.Fatal("next page not dispatched")
@@ -371,5 +379,31 @@ func TestNavigationCallbackCanRetireItsView(t *testing.T) {
 	h.ui.Frame()
 	if !h.view.closed || h.view.covers != nil || h.view.controller != nil {
 		t.Fatal("navigation did not retire view")
+	}
+}
+
+func TestCommittedQueryAndFiltersSurvivePagination(t *testing.T) {
+	a, b := summary(1), summary(2)
+	a.Duration, b.Duration = time.Minute, 11*time.Minute
+	a.Views, b.Views = 2, 4
+	h := newHarness(t, catalog.SearchState{Query: "测试", Phase: catalog.SearchReady, Page: 1, TotalPages: 2, Results: []catalog.Summary{a, b}})
+	if !h.ui.HasText("「测试」") || !h.ui.HasText("11:00") {
+		t.Fatal("no committed query or duration")
+	}
+	click(t, h, "播放量")
+	if h.view.VisibleCoverIDs()[0] != b.CoverID {
+		t.Fatal("not sorted")
+	}
+	click(t, h, "10 分钟内")
+	click(t, h, "加载下一页")
+	c := summary(3)
+	c.Duration = time.Minute
+	c.Views = 8
+	h.controller.state.Results = append(h.controller.state.Results, c)
+	h.controller.state.Page = 2
+	h.controller.state.LoadingMore = false
+	h.refresh()
+	if !slices.Equal(h.view.VisibleCoverIDs(), []string{c.CoverID, a.CoverID}) {
+		t.Fatal("filter or sort lost")
 	}
 }

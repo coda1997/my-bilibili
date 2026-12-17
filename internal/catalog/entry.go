@@ -93,6 +93,23 @@ func ParseEntry(text string) (Entry, error) {
 	return entry, nil
 }
 
+// ParseSearchInput returns either a direct video entry or a search keyword.
+// Never send a rejected video link or its tracking parameters to search.
+func ParseSearchInput(text string) (Entry, string, error) {
+	entry, err := ParseEntry(text)
+	if err == nil {
+		return entry, "", nil
+	}
+	lower := strings.ToLower(strings.TrimSpace(text))
+	if strings.Contains(lower, "://") || strings.HasPrefix(lower, "//") ||
+		strings.HasPrefix(lower, "https:") || strings.HasPrefix(lower, "http:") ||
+		strings.Contains(lower, "bilibili.com/") || strings.Contains(lower, "b23.tv/") {
+		return Entry{}, "", err
+	}
+	query, err := ValidateQuery(text)
+	return Entry{}, query, err
+}
+
 func ValidateQuery(text string) (string, error) {
 	if !utf8.ValidString(text) {
 		return "", Invalid

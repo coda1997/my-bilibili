@@ -19,9 +19,6 @@ func runClientHistory(ctx context.Context, executable, historyDir, dir string, r
 		if _, err = c.clientOpen(ctx, "BV0000000001", 1); err != nil {
 			return err
 		}
-		if _, err = c.clientPlay(ctx); err != nil {
-			return err
-		}
 		if _, err = c.clientSeek(ctx, 7*time.Second); err != nil {
 			return err
 		}

@@ -176,7 +176,12 @@ func decodeSearch(body []byte, expected int) (domain.Page, []string, error) {
 			continue
 		}
 		location, _ := text(row["pic"])
-		result.Videos = append(result.Videos, domain.Summary{ID: domain.VideoID(id), Title: title, Creator: creator, Duration: duration})
+		video := domain.Summary{ID: domain.VideoID(id), Title: title, Creator: creator, Duration: duration}
+		video.CreatorID, _ = number(row["mid"])
+		video.Views, _ = number(row["play"])
+		video.Danmaku, _ = number(row["video_review"])
+		video.Published, _ = number(row["pubdate"])
+		result.Videos = append(result.Videos, video)
 		locations = append(locations, location)
 	}
 	if invalidDuration && len(result.Videos) == 0 {
@@ -297,7 +302,8 @@ func decodeDetail(body []byte, requested domain.Entry) (domain.Video, string, er
 	if !tOK || !dOK || !cOK || !pOK {
 		return invalid()
 	}
-	video := domain.Video{ArchiveID: aid, ID: domain.VideoID(id), Title: title, Creator: creator, Description: description, Parts: make([]domain.Part, 0, len(pages))}
+	mid, _ := number(owner["mid"])
+	video := domain.Video{CreatorID: mid, ArchiveID: aid, ID: domain.VideoID(id), Title: title, Creator: creator, Description: description, Parts: make([]domain.Part, 0, len(pages))}
 	for i, raw := range pages {
 		page, ok := object(raw)
 		if !ok {

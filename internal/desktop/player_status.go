@@ -73,28 +73,32 @@ func (v *View) status(frame playerPresentation, width float32) {
 				}
 			})
 		}
-		if frame.real {
-			v.danmakuStatus(frame, width)
-		}
 	})
 }
 
-func (v *View) danmakuStatus(frame playerPresentation, width float32) {
-	if frame.danmakuError == catalog.None && frame.prefetchError == catalog.None && frame.danmakuActionError == catalog.None {
+func (v *View) danmakuStatus(frame playerPresentation) {
+	if frame.danmakuError == catalog.None && frame.prefetchError == catalog.None {
 		return
 	}
-	errorStyle := style.Of(style.FontSize(12), style.TextColor(style.RGB(255, 230, 238)))
-	gui.Column().Key("client-danmaku-status").Style(style.Width(max(width-36, 1)), style.Gap(6)).Children(func() {
-		if frame.danmakuError != catalog.None {
-			gui.Text("当前弹幕加载未完成。" + contentMessage(frame.danmakuError)).Key("client-danmaku-error").Style(errorStyle)
-		}
-		if frame.prefetchError != catalog.None {
-			gui.Text("下一段弹幕预加载未完成，当前弹幕可继续显示。" + contentMessage(frame.prefetchError)).Key("client-danmaku-prefetch-error").Style(errorStyle)
-		}
-		if frame.danmakuActionError != catalog.None {
-			gui.Text("弹幕重试未完成。" + contentMessage(frame.danmakuActionError)).Key("client-danmaku-action-error").Style(errorStyle)
-		}
-		gui.Button("重试弹幕").Key("client-retry-danmaku").Style(style.Height(32)).Disabled(closed(frame.State) || !frame.retryDanmaku).OnClick(func() {
+	key, message, code := "client-danmaku-prefetch-error", "弹幕预加载未完成", frame.prefetchError
+	if frame.danmakuError != catalog.None {
+		key, message, code = "client-danmaku-error", "当前弹幕加载未完成", frame.danmakuError
+	}
+	if frame.danmakuActionError != catalog.None {
+		key, message, code = "client-danmaku-action-error", "弹幕重试未完成", frame.danmakuActionError
+	}
+	switch code {
+	case catalog.InvalidResponse:
+		message += "，返回的数据格式异常。"
+	case catalog.Unavailable:
+		message += "，请稍后重试。"
+	default:
+		message += "。" + contentMessage(code)
+	}
+	gui.Column().Key("client-danmaku-status").Style(style.Width(240), style.PaddingTop(8), style.Gap(6)).Children(func() {
+		gui.Divider()
+		gui.Text(message).Key(key).Style(style.Width(240), style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+		gui.Button("重试弹幕").Key("client-retry-danmaku").Style(style.Size(90, 28)).Disabled(closed(frame.State) || !frame.retryDanmaku).OnClick(func() {
 			if v.RetryDanmaku != nil {
 				v.lastDanmakuError = contentCode(v.RetryDanmaku())
 				v.clearClick()

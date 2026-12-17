@@ -7,6 +7,7 @@ import (
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/desktop"
+	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 )
 
@@ -80,9 +81,21 @@ func (a *clientApplication) wireShell() {
 		a.shell = &desktop.Client{}
 	}
 	a.shell.KeepAccountAndClose = a.core.KeepAccountAndClose
+	a.shell.LocalHistory = func() []history.Record { return a.core.history.State().Records }
 	a.shell.Leave = a.leave
+	a.shell.PreviousVideo = func(id desktop.NavigationID) bool {
+		c := a.core
+		if !c.accepts(id) || c.lastRequest.previous == nil {
+			return false
+		}
+		if err := c.restoreRequest(c.lastRequest.previous); err != nil {
+			c.navigationError = catalog.FailureCode(err)
+		}
+		return true
+	}
 	a.shell.RetryOpen = a.core.retryOpen
 	if a.backend.verify == nil {
+		a.shell.SaveAction = a.saveAction
 		a.shell.LibraryAction = a.libraryAction
 		a.shell.LibraryRouteChanged = func() {
 			a.syncLibrary(a.core.group)
@@ -144,11 +157,15 @@ func suspendEligible(s app.State) bool {
 }
 
 func (a *clientApplication) suspend(id desktop.NavigationID, pane desktop.TemporaryPane, now time.Time) {
-	if !a.core.accepts(id) || pane != desktop.HistoryPane && pane != desktop.AccountPane {
+	if !a.core.accepts(id) || pane != desktop.HistoryPane && pane != desktop.AccountPane && pane != desktop.SaveAccountPane {
 		return
 	}
 	v := a.core.group.video
 	if v == nil || v.retiring || v.navigation != id || !suspendEligible(v.session.State()) || v.session.Engine() == nil {
+		if pane == desktop.SaveAccountPane {
+			a.shell.SuspendFailed(id)
+			return
+		}
 		a.leave(id)
 		if pane == desktop.HistoryPane {
 			a.shell.ShowHistory()

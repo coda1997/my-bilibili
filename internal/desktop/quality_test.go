@@ -3,6 +3,7 @@ package desktop
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -241,13 +242,13 @@ func TestQualityFailureKeepsAcceptedPlaybackAndTransportVisible(t *testing.T) {
 
 func realPopup(t *testing.T, h *harness, name string) {
 	t.Helper()
-	if h.view.partsOpen.Peek() != (name == "分集") || h.view.speedOpen.Peek() != (name == "播放速度") || h.view.danmakuOpen.Peek() != (name == "弹幕") || h.view.qualityOpen.Peek() != (name == "画质") {
+	if h.view.partsOpen.Peek() != (name == "分集") || h.view.speedOpen.Peek() != (name == "播放速度") || h.view.danmakuOpen.Peek() != (name == "弹幕设置") || h.view.qualityOpen.Peek() != (name == "画质") {
 		t.Fatalf("menus are not exclusive for %s: parts=%v speed=%v danmaku=%v quality=%v", name, h.view.partsOpen.Peek(), h.view.speedOpen.Peek(), h.view.danmakuOpen.Peek(), h.view.qualityOpen.Peek())
 	}
 }
 
 func TestFourMenusKeyboardExclusivity(t *testing.T) {
-	menus := []string{"分集", "播放速度", "弹幕", "画质"}
+	menus := []string{"分集", "播放速度", "弹幕设置", "画质"}
 	for _, first := range menus {
 		for _, second := range menus {
 			if first == second {
@@ -257,7 +258,7 @@ func TestFourMenusKeyboardExclusivity(t *testing.T) {
 				h := newRealHarness(t)
 				click(t, h, second)
 				click(t, h, second)
-				h.view.setMenu(map[string]*gui.Signal[bool]{"分集": h.view.partsOpen, "播放速度": h.view.speedOpen, "弹幕": h.view.danmakuOpen, "画质": h.view.qualityOpen}[first])
+				h.view.setMenu(map[string]*gui.Signal[bool]{"分集": h.view.partsOpen, "播放速度": h.view.speedOpen, "弹幕设置": h.view.danmakuOpen, "画质": h.view.qualityOpen}[first])
 				h.refresh()
 				if !h.ui.Focused(second) {
 					t.Fatal("test did not retain the target anchor's native focus")
@@ -415,10 +416,20 @@ func TestDanmakuLoaderFailuresHaveIndependentExplicitRetry(t *testing.T) {
 	h := newRealHarness(t)
 	retries := 0
 	h.view.RetryDanmaku = func() error { retries++; return errors.New("private retry error sentinel") }
-	h.view.DanmakuPrefetchError = catalog.Network
+	h.view.DanmakuPrefetchError = catalog.InvalidResponse
 	h.refresh()
-	if !h.ui.HasText("下一段弹幕预加载未完成") || h.ui.HasText("当前弹幕加载未完成") || h.view.Danmaku.State().Active != 1 {
+	if _, shown := h.ui.Find("重试弹幕"); shown || h.ui.HasText("预加载") {
+		t.Fatal("background prefetch failure covered the video or flagged current comments")
+	}
+	if _, marked := h.ui.Find("弹幕加载失败"); marked {
+		t.Fatal("prefetch failure flagged current comments")
+	}
+	click(t, h, "弹幕设置")
+	if !h.ui.HasText("弹幕预加载未完成，返回的数据格式异常。") || h.ui.HasText("当前弹幕加载未完成") || h.view.Danmaku.State().Active != 1 {
 		t.Fatal("prefetch failure hid or misrepresented current comments")
+	}
+	if r := rect(t, h, "重试弹幕"); r.W > 120 || r.X < 0 || r.Y < 0 || r.X+r.W > 800 || r.Y+r.H > 600 {
+		t.Fatalf("retry did not fit the settings popup: %+v", r)
 	}
 	h.ui.Advance(time.Second)
 	if retries != 0 {
@@ -428,10 +439,25 @@ func TestDanmakuLoaderFailuresHaveIndependentExplicitRetry(t *testing.T) {
 	if retries != 1 || !h.ui.HasText("弹幕重试未完成") || h.ui.HasText("private retry error sentinel") || h.view.lastError != playback.NoError {
 		t.Fatal("danmaku retry failed privacy or changed playback error")
 	}
-	h.view.DanmakuError = catalog.Timeout
+	h.view.DanmakuPrefetchError = catalog.Network
+	h.refresh()
+	if !h.ui.HasText("网络暂时不可用") {
+		t.Fatal("new prefetch error was masked by an earlier retry")
+	}
 	h.view.DanmakuPrefetchError = catalog.None
 	h.refresh()
-	if !h.ui.HasText("当前弹幕加载未完成") || h.ui.HasText("下一段弹幕预加载未完成") {
+	if _, shown := h.ui.Find("重试弹幕"); shown || h.ui.HasText("弹幕重试未完成") {
+		t.Fatal("recovered segment kept a stale retry error")
+	}
+	h.ui.Key(0, gui.KeyEscape)
+	h.view.DanmakuError = catalog.Timeout
+	h.refresh()
+	if _, shown := h.ui.Find("重试弹幕"); shown || h.ui.HasText("当前弹幕加载未完成") {
+		t.Fatal("current segment error covered the video")
+	}
+	rect(t, h, "弹幕加载失败")
+	click(t, h, "弹幕设置")
+	if !h.ui.HasText("当前弹幕加载未完成") || h.ui.HasText("弹幕预加载未完成") {
 		t.Fatal("current and prefetch failures were conflated")
 	}
 	h.view.RetryDanmaku = nil
@@ -442,10 +468,10 @@ func TestDanmakuLoaderFailuresHaveIndependentExplicitRetry(t *testing.T) {
 	h.view.RetryDanmaku = func() error { retries++; return nil }
 	h.player.state.Closing = true
 	h.refresh()
-	if !access(t, h, "重试弹幕").Disabled {
-		t.Fatal("closing loader retry enabled")
+	if _, shown := h.ui.Find("重试弹幕"); shown || !access(t, h, "弹幕设置").Disabled {
+		t.Fatal("closing loader left the retry menu available")
 	}
-	click(t, h, "重试弹幕")
+	click(t, h, "弹幕设置")
 	if retries != 1 {
 		t.Fatal("disabled retry ran")
 	}
@@ -489,7 +515,7 @@ func TestRealControlsWrapWithinPaneAndQualityPopupFits(t *testing.T) {
 	h.ui = gui.NewTester(func() { h.view.RenderSized(gui.Current(), 540, 500) }, 800, 600)
 	t.Cleanup(h.ui.Close)
 	video := rect(t, h, "视频画面")
-	for _, label := range []string{"播放", "下一集", "分集", "播放速度", "画质", "静音", "音量", "全屏", "弹幕", "播放进度"} {
+	for _, label := range []string{"播放", "下一集", "分集", "播放速度", "画质", "静音", "音量", "全屏", "弹幕设置", "播放进度"} {
 		a := access(t, h, label)
 		if a.Bounds.W < 28 || a.Bounds.H < 28 || !a.Focusable || a.Offscreen || a.Bounds.X < video.X || a.Bounds.X+a.Bounds.W > video.X+video.W+1 || a.Bounds.Y+a.Bounds.H > video.Y+video.H+1 {
 			t.Fatalf("control outside player pane: %s %+v video=%+v", label, a, video)
@@ -501,5 +527,79 @@ func TestRealControlsWrapWithinPaneAndQualityPopupFits(t *testing.T) {
 		if a.Bounds.X < 0 || a.Bounds.Y < 0 || a.Bounds.X+a.Bounds.W > 800 || a.Bounds.Y+a.Bounds.H > 600 {
 			t.Fatalf("quality option outside window: %+v", a)
 		}
+	}
+}
+
+func TestPointerMuteThenSpaceControlsPlayback(t *testing.T) {
+	h := newRealHarness(t)
+	click(t, h, "静音")
+	h.ui.Key(0, gui.KeySpace)
+	wantCalls(t, h, call{name: "mute"}, call{name: "toggle"})
+	if err := h.ui.Focus("静音"); err != nil {
+		t.Fatal(err)
+	}
+	h.ui.Key(0, gui.KeySpace)
+	wantCalls(t, h, call{name: "mute"}, call{name: "toggle"}, call{name: "mute"})
+}
+
+func TestPlayerMenuOwnsArrows(t *testing.T) {
+	h := newRealHarness(t)
+	click(t, h, "播放速度")
+	h.ui.Key(0, gui.KeyDown)
+	h.ui.Key(0, gui.KeyRight)
+	wantCalls(t, h)
+	h.ui.Key(0, gui.KeyEnter)
+	wantCalls(t, h, call{name: "rate", value: 1.25})
+	h.player.calls = nil
+	click(t, h, "画质")
+	h.ui.Key(0, gui.KeyDown)
+	h.ui.Key(0, gui.KeyLeft)
+	h.ui.Key(0, gui.KeyEscape)
+	wantCalls(t, h)
+	h.ui.Key(0, gui.KeyRight)
+	wantCalls(t, h, call{name: "seek", value: 6})
+}
+
+func TestPlaybackStateAndDanmakuSwitch(t *testing.T) {
+	h := newRealHarness(t)
+	h.player.state.Playback.State = playback.Paused
+	h.refresh()
+	click(t, h, "分集")
+	if !h.ui.HasText("P1 · 第一集 · 已暂停") {
+		t.Fatal("wrong paused part")
+	}
+	h.ui.Key(0, gui.KeyEscape)
+	before := h.view.Danmaku.Settings()
+	click(t, h, "切换弹幕")
+	before.Visible = !before.Visible
+	if h.view.Danmaku.Settings() != before || h.view.menuOpen() || len(h.player.calls) != 0 {
+		t.Fatal("toggle affected settings or playback")
+	}
+	h.player.state.Playback.State = playback.Ended
+	h.refresh()
+	click(t, h, "分集")
+	if !h.ui.HasText("P1 · 第一集 · 已播完") {
+		t.Fatal("wrong ended part")
+	}
+}
+func TestSeekHoverDoesNotSeek(t *testing.T) {
+	h := newRealHarness(t)
+	h.player.state.Playback.Duration = 2 * time.Hour
+	h.refresh()
+	r := rect(t, h, "播放进度")
+	for _, tc := range []struct {
+		x     float32
+		label string
+	}{{r.X + 1, "00:00"}, {r.Center().X, "1:00:00"}, {r.X + r.W - 1, "2:00:00"}} {
+		h.ui.MoveTo(gui.Point{X: tc.x, Y: r.Center().Y})
+		h.ui.Frame()
+		if !slices.Contains(h.ui.Texts(), tc.label) || len(h.player.calls) != 0 {
+			t.Fatalf("missing preview %s", tc.label)
+		}
+	}
+	h.ui.MoveTo(gui.Point{})
+	h.ui.Frame()
+	if slices.Contains(h.ui.Texts(), "2:00:00") {
+		t.Fatal("preview outlived hover")
 	}
 }

@@ -103,7 +103,7 @@ func TestClientBackWhileDetailHeldAndStaleRetryCannotStealNewVisit(t *testing.T)
 	if err := ui.Click("返回"); err != nil {
 		t.Fatal(err)
 	}
-	if h.core.accepts(idA) || !ownerA.retiring || videoDone(ownerA) || !ui.HasText("发现视频") {
+	if h.core.accepts(idA) || !ownerA.retiring || videoDone(ownerA) || !ui.HasText("搜索视频") {
 		t.Fatal("Back lost or resurrected the still-draining owner")
 	}
 	if err := h.core.OpenEntry(catalog.Entry{Kind: catalog.BVEntry, ID: "BV0000000002"}); err != nil {
@@ -305,5 +305,87 @@ func TestClientCloseBeforeFirstPaintDisposesAcceptedEngine(t *testing.T) {
 	waitCore(t, h.core, func() bool { return h.core.closed })
 	if len(h.opener.engines) != 1 || !h.opener.engines[0].closed || h.core.PendingOwners() != 0 || a.shell.PlayerVisible() {
 		t.Fatal("pre-paint close leaked a native owner or mount")
+	}
+}
+
+func TestBrowseResumesMostRecentPartUnlessExplicit(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		page      int
+		saved     catalog.PartID
+		completed bool
+		want      time.Duration
+	}{
+		{"continue", 0, "102", false, 19 * time.Second}, {"explicit page", 1, "102", false, 0}, {"finished", 0, "102", true, 0}, {"removed", 0, "103", false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newCoreHarness(t, false)
+			const id = "BV0000000001"
+			h.historyStore.records = []history.Record{{Ref: catalog.PartRef{Video: id, Part: tc.saved}, Title: "Video", PartTitle: "Second", Position: 19 * time.Second, Duration: 30 * time.Second, UpdatedAt: time.Now().UTC(), Completed: tc.completed}}
+			startCore(t, h)
+			if err := h.core.OpenEntry(catalog.Entry{Kind: catalog.BVEntry, ID: id, Page: tc.page}); err != nil {
+				t.Fatal(err)
+			}
+			v := h.core.pending
+			waitCore(t, h.core, func() bool { return v.session.State().Playback.State == playback.Playing })
+			s := v.session.State()
+			if s.Playback.Position != tc.want || (s.PlaybackPart == "102") != (tc.want > 0) {
+				t.Fatalf("opened part %s at %v", s.PlaybackPart, s.Playback.Position)
+			}
+			h.core.leave(v.navigation)
+			if tc.want > 0 && h.core.history.State().Records[0].Position != tc.want {
+				t.Fatal("quick exit lost progress")
+			}
+		})
+	}
+}
+
+func TestRelatedBackRetracesVideos(t *testing.T) {
+	h := newCoreHarness(t, false)
+	startCore(t, h)
+	a := shellForCore(h)
+	ui := gui.NewTester(a.testView, 1120, 760)
+	defer ui.Close()
+	entry := func(id string) catalog.Entry { return catalog.Entry{Kind: catalog.BVEntry, ID: id} }
+	const first, second, third = "BV0000000001", "BV0000000002", "BV0000000003"
+	if err := h.core.Open(entry(first), app.Options{InitialPart: "102", StartAt: 19 * time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	ready := func(id string) {
+		t.Helper()
+		waitCore(t, h.core, func() bool {
+			a.syncViews()
+			ui.Frame()
+			if a.mounted == nil {
+				return false
+			}
+			s := a.mounted.session.State()
+			return string(s.Video.ID) == id && s.PlaybackPart != "" && !s.Resuming && s.Playback.Duration > 0
+		})
+	}
+	ready(first)
+	for _, id := range []string{second, third} {
+		if err := a.mounted.player.Panel.Open(entry(id)); err != nil {
+			t.Fatal(err)
+		}
+		ready(id)
+	}
+	for _, id := range []string{second, first, ""} {
+		if err := ui.Click("返回"); err != nil {
+			t.Fatal(err)
+		}
+		if id == "" {
+			if h.core.lastRequest != nil || a.shell.PlayerVisible() {
+				t.Fatal("did not return to list")
+			}
+			break
+		}
+		if req := h.core.lastRequest; req == nil || req.entry.ID != id {
+			t.Fatalf("expected back to %s", id)
+		}
+		ready(id)
+		if s := a.mounted.session.State(); id == first && (s.PlaybackPart != "102" || s.Playback.Position != 19*time.Second || s.DesiredPlaying) {
+			t.Fatal("lost part, pause or progress")
+		}
 	}
 }

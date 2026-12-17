@@ -7,6 +7,7 @@ import (
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/catalog"
 	catalogview "my-bilibili/internal/desktop/catalog"
+	"my-bilibili/internal/desktop/controls"
 )
 
 // WatchPanel is scoped to one video. The composition root observes the chosen
@@ -56,6 +57,17 @@ func (v *View) realPage(width, height float32, trailing bool) {
 		playerWidth = content - rail - gap
 	}
 	playerHeight := min(playerWidth*9/16, max(float32(200), height-80))
+	if !trailing && v.Panel != nil {
+		playerHeight = max(1, min(playerHeight, height*.55))
+		gui.Column().Style(style.Width(width), style.Height(height), style.Align(style.Center)).Children(func() {
+			v.player(content, playerHeight, false, true)
+			remaining := max(1, height-playerHeight)
+			page := gui.ScrollView().Key("client-player-pane").Style(style.Width(width), style.Height(remaining), style.Padding(14, 20), style.Gap(14))
+			v.Panel.page = page
+			page.Children(func() { v.videoInfo(content); v.watchPanel(content, max(200, remaining-28)) })
+		})
+		return
+	}
 	page := gui.ScrollView().Key("client-player-pane").Style(style.Width(width), style.Height(height),
 		style.Padding(6, 20, 20, 20), style.Gap(gap), style.Background(style.Palette.Background))
 	if v.Panel != nil {
@@ -93,14 +105,27 @@ func (v *View) videoInfo(width float32) {
 	gui.Text(func() string { return current.Get().Video.Title }).Key("video-title").Style(style.Width(width),
 		style.FontSize(20), style.MaxLines(2), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
 	gui.Row().Style(style.Width(width), style.Gap(10), style.Align(style.Center)).Children(func() {
-		gui.DynamicOn(func() string { return current.Get().Video.Creator }, func(name string) { creatorMark(name, 36) })
-		gui.Text(func() string { return current.Get().Video.Creator }).Style(style.MaxWidth(max(width-160, 1)),
-			style.SingleLine(true), style.FontSize(15), style.FontWeight(style.Semibold), style.TextColor(style.Palette.Text))
-		gui.Box().Style(style.Grow(1))
-		gui.Box().Key("preview-cover").Role(gui.RoleImage).Label("视频封面").Style(style.Size(80, 45), style.Radius(6), style.Overflow(style.Clip)).Children(v.cover)
+		authorWidth := width - 46
+		if v.save != nil {
+			authorWidth -= 190
+		}
+		gui.DynamicOn(func() int64 { return current.Get().Video.CreatorID }, func(id int64) {
+			creatorAction(current.Peek().Video.Creator, id, v.OpenCreator, false, func() {
+				gui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+					gui.DynamicOn(func() string { return current.Get().Video.Creator }, func(name string) { creatorMark(name, 36) })
+					gui.Text(func() string { return current.Get().Video.Creator }).Style(style.MaxWidth(max(authorWidth, 1)), style.SingleLine(true), style.FontSize(15), style.FontWeight(style.Semibold), style.TextColor(style.Palette.Text))
+				})
+			})
+		})
+		if v.save != nil {
+			gui.Box().Style(style.Grow(1))
+			gui.DynamicOn(func() catalog.VideoID { return current.Get().Video.ID }, func(id catalog.VideoID) { v.save(id, current.Peek().Video.Title, false) })
+		}
 	})
-	gui.Text("视频详情").Style(style.FontSize(14), style.FontWeight(style.Semibold), style.TextColor(style.Palette.Text))
-	gui.Text(func() string { return current.Get().Video.Description }).Key("video-description").Style(style.Width(width), style.FontSize(13), style.TextColor(secondaryInk)).Selectable()
+	gui.Show(func() bool { return current.Get().Video.Description != "" }, func() {
+		gui.Text("视频详情").Style(style.FontSize(14), style.FontWeight(style.Semibold), style.TextColor(style.Palette.Text))
+		gui.Text(func() string { return current.Get().Video.Description }).Key("video-description").Style(style.Width(width), style.FontSize(13), style.TextColor(secondaryInk)).Selectable()
+	})
 }
 
 func (v *View) watchPanel(width, height float32) {
@@ -135,7 +160,7 @@ func (v *View) watchPanel(width, height float32) {
 						}))
 					})
 				})
-				button.OnClick(func() {
+				v.playbackButton(button).OnClick(func() {
 					if p.ShowComments == comments {
 						return
 					}
@@ -155,7 +180,7 @@ func (v *View) watchPanel(width, height float32) {
 				result := state.result
 				switch {
 				case result == nil:
-					gui.Text("正在加载…").Style(text)
+					controls.LoadingLabel("正在加载…")
 				case result.Error != catalog.None:
 					gui.Text(contentMessage(result.Error)).Style(text, style.Width(width))
 					if p.Retry != nil {
@@ -196,24 +221,26 @@ func (v *View) relatedCard(panel *WatchPanel, item catalog.Summary, width float3
 	thumb := min(float32(185), width*.43)
 	height := max(74, thumb*9/16)
 	caption := width - thumb - 10
-	button := gui.ButtonBase().Key("related-"+string(item.ID)).Label(fmt.Sprintf("%s · %s", item.Title, item.Creator)).Disabled(panel.Open == nil).
-		Style(style.Width(width), style.Height(height), style.Shrink(0), style.Gap(10), style.Radius(9), style.Align(style.Center), style.Hover(style.Background(style.Palette.SurfaceHover)))
-	panel.cards = append(panel.cards, button)
-	button.Children(func() {
-		videoThumbnail(gui.Current(), panel.Covers, item, thumb, thumb*9/16)
-		gui.Column().Style(style.Width(caption), style.Gap(6)).Children(func() {
-			gui.Text(item.Title).Style(style.Width(caption), style.MaxLines(2), style.FontSize(13), style.FontWeight(style.Semibold), style.TextColor(style.Palette.Text))
-			by := item.Creator
-			if item.Views > 0 {
-				by += " · " + viewCount(item.Views)
-			}
-			gui.Text(by).Style(style.Width(caption), style.SingleLine(true), style.FontSize(12), style.TextColor(secondaryInk))
+	cardWithSave(v.save, item, width, height, thumb, func() {
+		button := gui.ButtonBase().Key("related-"+string(item.ID)).Label(fmt.Sprintf("%s · %s", item.Title, item.Creator)).Disabled(panel.Open == nil).
+			Style(style.Width(width), style.Height(height), style.Shrink(0), style.Gap(10), style.Radius(9), style.Align(style.Center), controls.BrowseInteraction)
+		panel.cards = append(panel.cards, button)
+		button.Children(func() {
+			videoThumbnail(gui.Current(), panel.Covers, item, thumb, thumb*9/16)
+			gui.Column().Style(style.Width(caption), style.Gap(6)).Children(func() {
+				gui.Text(item.Title).Style(style.Width(caption), style.MaxLines(2), style.FontSize(13), style.FontWeight(style.Semibold), style.TextColor(style.Palette.Text))
+				by := item.Creator
+				if item.Views > 0 {
+					by += " · " + controls.ViewCount(item.Views)
+				}
+				gui.Text(by).Style(style.Width(caption), style.SingleLine(true), style.FontSize(12), style.TextColor(secondaryInk))
+			})
 		})
-	})
-	button.OnClick(func() {
-		if err := panel.Open(catalog.Entry{Kind: catalog.BVEntry, ID: string(item.ID)}); err != nil {
-			v.lastContentError = contentCode(err)
-			v.Refresh()
-		}
+		button.OnClick(func() {
+			if err := panel.Open(catalog.Entry{Kind: catalog.BVEntry, ID: string(item.ID)}); err != nil {
+				v.lastContentError = contentCode(err)
+				v.Refresh()
+			}
+		})
 	})
 }

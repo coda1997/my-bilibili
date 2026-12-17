@@ -8,6 +8,7 @@ import (
 
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/catalog"
+	"my-bilibili/internal/history"
 )
 
 func liveGridCards(first int) []catalog.Summary {
@@ -66,7 +67,7 @@ func TestLiveRecommendationStatesAvailabilityAndControls(t *testing.T) {
 	if !access(t, h.harness, "推荐").Selected {
 		t.Fatal("ineligible route disappeared")
 	}
-	click(t, h.harness, "发现")
+	click(t, h.harness, "视频搜索")
 	state.Phase, state.Blocked, state.Error, state.Videos, state.LifecycleRevision = catalog.RecommendationReady, false, catalog.None, liveGridCards(1), 4
 	set(true, "")
 	if h.client.RecommendationsVisible() {
@@ -96,6 +97,9 @@ func TestLiveRecommendationReplacementViewportFocusAndBack(t *testing.T) {
 			set()
 			if !access(t, h.harness, "换一换").Disabled || h.client.feed.scroll.Y() != offset {
 				t.Fatal("pending refresh lost viewport")
+			}
+			if pending := rect(t, h.harness, "推荐视频列表"); pending != grid {
+				t.Fatalf("refresh shifted cards from %+v to %+v", grid, pending)
 			}
 			state.Refreshing, state.Phase, state.Error, state.Retryable, state.LifecycleRevision = false, catalog.RecommendationFailed, catalog.Network, true, 2
 			set()
@@ -139,6 +143,67 @@ func TestLiveRecommendationReplacementViewportFocusAndBack(t *testing.T) {
 				t.Fatal("old control capture activated replacement")
 			}
 		})
+	}
+}
+
+func TestFeedLayoutSwitchKeepsFirstVisibleVideo(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	h.client.SetRecommendations(liveGridCards(1), shellCovers{}, nil)
+	h.ui.Frame()
+	grid := rect(t, h.harness, "推荐视频列表")
+	h.ui.Scroll(gui.Point{X: grid.X + 60, Y: grid.Y + 80}, 0, 620)
+	h.ui.Frame()
+	first := h.client.VisibleCoverIDs()[0]
+	if first == "1" {
+		t.Fatal("fixture did not scroll")
+	}
+	for _, layout := range []string{"列表视图", "网格视图"} {
+		click(t, h.harness, layout)
+		h.ui.Frame()
+		if visible := h.client.VisibleCoverIDs(); !slices.Contains(visible, first) {
+			t.Fatalf("%s lost video %s, visible %v", layout, first, visible)
+		}
+	}
+	h.ui.Resize(1120, 600)
+	h.ui.Frame()
+	if visible := h.client.VisibleCoverIDs(); !slices.Contains(visible, first) {
+		t.Fatalf("resize lost video %s, visible %v", first, visible)
+	}
+}
+
+func TestLibraryLoadingDoesNotMoveCurrentPage(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	h.client.LibraryAction = func(LibraryState, LibraryAction) error { return nil }
+	h.client.show(favoritesTab)
+	state := LibraryState{Section: catalog.Favorites, Loading: true, Number: 1, Covers: shellCovers{}}
+	set := func() {
+		h.client.SetLibrary(state)
+		h.ui.Frame()
+	}
+	set()
+	if !h.ui.HasText("正在加载我的收藏") || len(h.client.VisibleCoverIDs()) != 0 {
+		t.Fatal("initial loading exposed covers or lost progress feedback")
+	}
+	state.Loading = false
+	state.Page = &catalog.LibraryPage{Folder: 1}
+	set()
+	if !h.ui.HasText("这个收藏夹里还没有视频") {
+		t.Fatal("missing empty folder feedback")
+	}
+	state.Number = 2
+	set()
+	if !h.ui.HasText("本页已空，请返回上一页") || access(t, h.harness, "上一页").Disabled {
+		t.Fatal("empty last page hid the previous favorites")
+	}
+	state.Number = 1
+	state.Page = &catalog.LibraryPage{Folder: 1, Videos: []catalog.LibraryVideo{{Summary: liveGridCards(1)[0]}}}
+	set()
+	const card = "推荐 01 · 作者 · 00:30"
+	before := rect(t, h.harness, card)
+	state.Loading = true
+	set()
+	if rect(t, h.harness, card) != before || !access(t, h.harness, card).Disabled {
+		t.Fatal("refresh moved or enabled a pending library card")
 	}
 }
 
@@ -216,13 +281,25 @@ func TestWatchPanelViewportTabsShortcutsAndReturn(t *testing.T) {
 	panel := &WatchPanel{Result: videos}
 	h.view.Panel = panel
 	h.openPlayer(h.view)
-	if ids := h.client.VisibleCoverIDs(); len(ids) != 0 {
-		t.Fatal("offscreen recommendations acquired covers", ids)
+	page := panel.page.Bounds()
+	var visibleCovers []string
+	for i, card := range panel.cards {
+		rect := card.Bounds()
+		if rect.Y < page.Y+page.H && rect.Y+rect.H > page.Y {
+			visibleCovers = append(visibleCovers, videos.Videos[i].CoverID)
+		}
 	}
+	if ids := h.client.VisibleCoverIDs(); !slices.Equal(ids, visibleCovers) {
+		t.Fatal("offscreen recommendations acquired covers", ids, visibleCovers)
+	}
+	originalVideo := rect(t, h.harness, "视频画面")
 	h.ui.Scroll(gui.Point{X: 100, Y: 510}, 0, 480)
 	h.ui.Frame()
 	if ids := h.client.VisibleCoverIDs(); len(ids) == 0 || len(ids) >= len(videos.Videos) {
 		t.Fatal("compact outer scroll did not expose a subset of covers", ids)
+	}
+	if rect(t, h.harness, "视频画面") != originalVideo {
+		t.Fatal("compact scrolling moved video out of view")
 	}
 	h.ui.Resize(1400, 850)
 	h.ui.Frame()
@@ -257,5 +334,101 @@ func TestWatchPanelViewportTabsShortcutsAndReturn(t *testing.T) {
 	h.ui.Key(0, gui.KeyEscape)
 	if h.client.PlayerVisible() {
 		t.Fatal("Escape did not return from player")
+	}
+}
+
+func TestDurationFilterSurvivesEmptyRefresh(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	state := catalog.RecommendationState{Phase: catalog.RecommendationReady, LifecycleRevision: 1, Videos: liveGridCards(1)}
+	set := func() {
+		h.client.SetRecommendationFeed(1, state, true, "", shellCovers{}, nil, func(uint64, uint64) error { return nil }, nil)
+		h.ui.Frame()
+	}
+	set()
+	click(t, h.harness, "30 分钟以上")
+	state.LifecycleRevision++
+	state.Videos = liveGridCards(15)
+	set()
+	if len(h.client.feed.cards) != 0 || !h.ui.HasText("本批暂无「30 分钟以上」的视频") {
+		t.Fatal("empty refresh lost duration filter")
+	}
+	state.Videos[0].Duration = time.Hour
+	state.LifecycleRevision++
+	set()
+	if len(h.client.feed.cards) != 1 || !access(t, h.harness, "30 分钟以上").Selected {
+		t.Fatal("refresh did not apply duration filter")
+	}
+	state.Videos = liveGridCards(30)
+	state.LifecycleRevision++
+	set()
+	click(t, h.harness, "查看全部")
+	if len(h.client.feed.cards) != 12 {
+		t.Fatal("clear did not restore videos")
+	}
+}
+
+func TestSidebarToggleHasStablePositionDuringPlayback(t *testing.T) {
+	for _, width := range []int{800, 1120} {
+		h := newClientHarness(t, width, 600)
+		h.ui.SetTitleBar(gui.TitleBar{Left: 80, Height: 60})
+		h.ui.Frame()
+		toggle := rect(t, h.harness, "切换侧栏")
+		h.openPlayer(h.view)
+		if r := rect(t, h.harness, "切换侧栏"); r != toggle || toggle.X+toggle.W > rect(t, h.harness, "返回").X {
+			t.Fatalf("sidebar toggle moved from %v to %v", toggle, r)
+		}
+	}
+}
+
+func TestFeedProgressAndAuthorAction(t *testing.T) {
+	h := newClientHarness(t, 1120, 760)
+	cards := liveGridCards(1)
+	cards[0].CreatorID = 123
+	cards[0].Danmaku = 311
+	h.client.LocalHistory = func() []history.Record {
+		return []history.Record{{Ref: catalog.PartRef{Video: cards[0].ID, Part: "102"}, PartTitle: "第二集", Position: 19 * time.Second}}
+	}
+	var author int64
+	h.client.OpenCreator = func(id int64) error { author = id; return nil }
+	h.client.SetRecommendations(cards, shellCovers{}, func(e catalog.Entry) error { h.opened = append(h.opened, e); return nil })
+	h.ui.Frame()
+	if !h.ui.HasText("00:19") || !h.ui.HasText("311 弹幕") {
+		t.Fatal("missing progress or danmaku")
+	}
+	click(t, h.harness, "查看作者的投稿")
+	if author != 123 || len(h.opened) > 0 {
+		t.Fatal("creator click started playback or lost identity")
+	}
+	click(t, h.harness, "推荐 01 · 作者 · 00:30")
+	if len(h.opened) != 1 {
+		t.Fatal("card no longer plays")
+	}
+}
+
+func TestSelectedDurationRetainsBackgroundOnHover(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	h.client.SetRecommendations(liveGridCards(1), shellCovers{}, nil)
+	for _, dark := range []bool{false, true} {
+		h.ui.SetDark(dark)
+		for _, contrast := range []bool{false, true} {
+			h.ui.SetPreferences(gui.Preferences{HighContrast: contrast})
+			h.ui.Frame()
+			for _, label := range []string{"10 分钟内", "10–30 分钟", "30 分钟以上", "全部"} {
+				click(t, h.harness, label)
+				r := rect(t, h.harness, label)
+				x, y := int(r.X+6), int(r.Center().Y)
+				h.ui.MoveTo(gui.Point{})
+				h.ui.Frame()
+				bg := h.ui.Image().RGBAAt(x, y)
+				if err := h.ui.Hover(label); err != nil {
+					t.Fatal(err)
+				}
+				h.ui.Frame()
+				hovered := h.ui.Image().RGBAAt(x, y)
+				if !access(t, h.harness, label).Selected || bg != hovered || bg.A == 0 {
+					t.Fatalf("%s background changed on hover %v to %v", label, bg, hovered)
+				}
+			}
+		}
 	}
 }

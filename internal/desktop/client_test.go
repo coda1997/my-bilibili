@@ -147,6 +147,51 @@ func (h *clientHarness) openPlayer(player *View) NavigationID {
 	return id
 }
 
+func TestSidebarStaysAlignedAcrossRoutes(t *testing.T) {
+	for _, width := range []int{800, 1120} {
+		h := newClientHarness(t, width, 700)
+		h.client.LibraryAction = func(LibraryState, LibraryAction) error { return nil }
+		h.client.SetRecommendations(liveGridCards(1), shellCovers{}, nil)
+		h.ui.Frame()
+		item := rect(t, h.harness, "视频搜索")
+		toggle := rect(t, h.harness, "切换侧栏")
+		for _, label := range []string{"视频搜索", "关注动态", "历史", "我的收藏", "账号", "推荐"} {
+			click(t, h.harness, label)
+			if r := rect(t, h.harness, "视频搜索"); r.W != item.W || rect(t, h.harness, "切换侧栏") != toggle {
+				t.Fatalf("%d pt window: sidebar moved on %s, item width %g -> %g", width, label, item.W, r.W)
+			}
+		}
+	}
+}
+
+func TestHistorySourcesShareNavigationAndReturnToPlayer(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	h.client.LibraryAction = func(LibraryState, LibraryAction) error { return nil }
+	h.client.SetRecommendations(liveGridCards(1), shellCovers{}, nil)
+	h.ui.Frame()
+	if _, exists := h.ui.Find("云历史"); exists {
+		t.Fatal("duplicate history item in the sidebar")
+	}
+	h.openPlayer(h.view)
+	click(t, h.harness, "历史")
+	if !access(t, h.harness, "本机").Selected || !h.ui.HasText("历史视频") {
+		t.Fatal("current device progress unavailable on entry")
+	}
+	click(t, h.harness, "B 站")
+	if !access(t, h.harness, "历史").Selected || !access(t, h.harness, "B 站").Selected || h.ui.HasText("历史视频") {
+		t.Fatal("cloud source lost sidebar selection or exposed local records")
+	}
+	click(t, h.harness, "本机")
+	if !h.ui.HasText("历史视频") {
+		t.Fatal("switching back lost the local record")
+	}
+	click(t, h.harness, "B 站")
+	click(t, h.harness, "返回播放器")
+	if !h.client.PlayerVisible() {
+		t.Fatal("switching history sources discarded the suspended player")
+	}
+}
+
 func TestClientCompactWideAccountAndFullscreenLayout(t *testing.T) {
 	h := newClientHarness(t, 800, 600)
 	before := h.player.State()
@@ -175,7 +220,7 @@ func TestClientCompactWideAccountAndFullscreenLayout(t *testing.T) {
 		t.Fatalf("account was squeezed or double padded: %+v", r)
 	}
 	h.ui.Resize(1320, 800)
-	if r := rect(t, h.harness, copy); r.X != 192 || r.W != 1104 {
+	if r := rect(t, h.harness, copy); r.X != 230 || r.W != 1066 {
 		t.Fatalf("wide account was squeezed: %+v", r)
 	}
 	click(t, h.harness, "关闭面板")
@@ -364,20 +409,33 @@ func TestClientReplacementAndTabsRetireCapturedAndDeferredInput(t *testing.T) {
 	}
 }
 
+func TestToolbarEnterOpensExactVideoIDs(t *testing.T) {
+	h := newClientHarness(t, 1320, 800)
+	for _, text := range []string{" BV0123456789 ", "av123"} {
+		h.client.query.Set(text)
+		h.ui.Key(gui.Super, gui.KeyF)
+		h.ui.Key(0, gui.KeyEnter)
+	}
+	want := []catalog.Entry{{Kind: catalog.BVEntry, ID: "BV0123456789"}, {Kind: catalog.AVEntry, ID: "123"}}
+	if !slices.Equal(h.opened, want) || len(h.search.calls) != 0 {
+		t.Fatalf("opened=%v searches=%v", h.opened, h.search.calls)
+	}
+}
+
 func TestClientFeatureInputsOwnKeysBeforePlayerShortcuts(t *testing.T) {
 	h := newClientHarness(t, 1320, 800)
 	h.ui.Key(gui.Super, gui.KeyF)
 	if !h.ui.Focused(toolbarLabel) {
 		t.Fatal("command-F did not focus the toolbar")
 	}
-	h.ui.Type("BV0123456789")
+	h.ui.Type("BV教程")
 	h.ui.Frame()
 	if len(h.search.calls) != 0 || len(h.opened) != 0 {
 		t.Fatal("typing implicitly submitted")
 	}
 	h.ui.Key(0, gui.KeyEnter)
-	if !slices.Equal(h.search.calls, []string{"search:BV0123456789"}) || len(h.opened) != 0 || !h.ui.Focused(toolbarLabel) {
-		t.Fatal("Enter did not search the exact BV keyword")
+	if !slices.Equal(h.search.calls, []string{"search:BV教程"}) || len(h.opened) != 0 || !h.ui.Focused(toolbarLabel) {
+		t.Fatal("Enter did not search a keyword with a BV prefix")
 	}
 	h.onOpen = func(catalog.Entry) error {
 		h.client.AcceptOpen(NavigationID{1, 1})
@@ -385,14 +443,14 @@ func TestClientFeatureInputsOwnKeysBeforePlayerShortcuts(t *testing.T) {
 	}
 	h.client.query.Set("https://www.bilibili.com/video/BV0123456789?p=2")
 	h.ui.Frame()
-	click(t, h.harness, "打开链接或编号")
+	click(t, h.harness, "搜索")
 	if !slices.Equal(h.opened, []catalog.Entry{{Kind: catalog.BVEntry, ID: "BV0123456789", Page: 2}}) || len(h.search.calls) != 1 {
 		t.Fatal("Open did not use only the parsed entry")
 	}
 	h.client.Mount(NavigationID{1, 1}, h.view)
 	h.client.query.Set("www.bilibili.com/video/BV0123456789")
 	h.ui.Frame()
-	click(t, h.harness, "打开链接或编号")
+	click(t, h.harness, "搜索")
 	if len(h.opened) != 1 || len(h.search.calls) != 1 || !h.client.PlayerVisible() || !h.ui.HasText(contentMessage(catalog.Invalid)) {
 		t.Fatal("invalid Open dispatched I/O or retired the player")
 	}
@@ -552,7 +610,7 @@ func TestRecommendationWheelReturnAndReflow(t *testing.T) {
 			for _, dark := range []bool{false, true} {
 				h.ui.SetDark(dark)
 				h.ui.Frame()
-				for _, label := range []string{"切换侧栏", toolbarLabel, "发现", "历史", first} {
+				for _, label := range []string{"切换侧栏", toolbarLabel, "视频搜索", "历史", first} {
 					r := rect(t, h.harness, label)
 					if r.W <= 0 || r.H <= 0 || r.X+r.W > float32(width) || r.Y+r.H > float32(height) {
 						t.Fatalf("out of window %s: %+v", label, r)
@@ -637,7 +695,7 @@ func TestNavigationRejectsStaleUpdatesAndRevokedAccountReturn(t *testing.T) {
 	h.client.SetScope(2)
 	h.ui.Frame()
 	click(t, h.harness, "关闭面板")
-	if h.client.PlayerVisible() || h.client.Mount(second, h.view) || !h.ui.HasText("发现视频") {
+	if h.client.PlayerVisible() || h.client.Mount(second, h.view) || !h.ui.HasText("搜索视频") {
 		t.Fatal("account dismissed to a revoked player instead of landing")
 	}
 }

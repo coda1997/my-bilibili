@@ -46,7 +46,7 @@ func TestLibraryRetryLeaveAndCloseJoin(t *testing.T) {
 	}
 	waitCore(t, h.core, func() bool { return len(pending) > 0 })
 	req := <-pending
-	if err := ui.Click("发现"); err != nil {
+	if err := ui.Click("视频搜索"); err != nil {
 		t.Fatal(err)
 	}
 	waitCore(t, h.core, func() bool { return req.Context().Err() != nil })
@@ -75,7 +75,10 @@ func TestGuestLibraryHasLoginActionAndNoRequests(t *testing.T) {
 	a := shellForCore(h)
 	ui := gui.NewTester(a.testView, 800, 600)
 	defer ui.Close()
-	for _, name := range []string{"关注动态", "云历史", "稍后再看", "我的收藏"} {
+	if err := ui.Click("历史"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"B 站", "关注动态", "稍后再看", "我的收藏"} {
 		if err := ui.Click(name); err != nil {
 			t.Fatal(err)
 		}

@@ -41,7 +41,16 @@ func clientBuildMode() (bool, string, error) {
 	return true, scene, nil
 }
 
-const syntheticClientCookie = "SESSDATA=SYNTHETIC_CLIENT_ONLY"
+const syntheticSession = "SESSDATA=SYNTHETIC_CLIENT_ONLY"
+const syntheticToken = "SYNTHETIC_FORM_ONLY"
+const syntheticClientCookie = syntheticSession + "; bili_jct=" + syntheticToken
+
+func syntheticClientMaterial() (account.Material, error) {
+	return sessiondata.Parse([]string{
+		syntheticSession + "; Domain=bilibili.com; Path=/; Secure; Max-Age=3600",
+		"bili_jct=" + syntheticToken + "; Domain=bilibili.com; Path=/; Secure; Max-Age=3600",
+	}, time.Now())
+}
 
 type syntheticAccountStore struct{ material account.Material }
 
@@ -104,7 +113,7 @@ func composeClient(resources string, options clientOptions) (clientBackend, erro
 	if err != nil {
 		return clientBackend{}, err
 	}
-	material, err := sessiondata.Parse([]string{syntheticClientCookie + "; Domain=bilibili.com; Path=/; Secure; Max-Age=3600"}, time.Now())
+	material, err := syntheticClientMaterial()
 	if err != nil {
 		return clientBackend{}, err
 	}

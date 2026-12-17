@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/catalog"
+	"my-bilibili/internal/desktop/controls"
 	"my-bilibili/internal/history"
 )
 
@@ -36,7 +37,17 @@ const (
 	resetRecords
 )
 
+type coverRenderer interface {
+	Render(*gui.Context, string, float32, float32)
+}
+
+type artwork struct {
+	creator, cover string
+}
+
 type View struct {
+	media       map[catalog.VideoID]artwork
+	covers      coverRenderer
 	controller  Controller
 	actions     Actions
 	list        *gui.ListElement[catalog.PartRef, catalog.PartRef]
@@ -69,6 +80,48 @@ func New(controller Controller, actions Actions) (*View, error) {
 		return nil, history.Invalid
 	}
 	return &View{controller: controller, actions: actions, scroll: gui.NewScrollState()}, nil
+}
+
+// Only the current catalog session can resolve its opaque cover IDs.
+func (v *View) ResetMedia() {
+	v.media = nil
+	v.covers = nil
+}
+
+func (v *View) RememberVideo(video catalog.Video, covers coverRenderer) {
+	if v.closed || video.ID == "" {
+		return
+	}
+	if v.media == nil {
+		v.media = make(map[catalog.VideoID]artwork)
+	}
+	if len(v.media) >= 500 {
+		active := make(map[catalog.VideoID]artwork)
+		for _, record := range v.controller.State().Records {
+			if data, ok := v.media[record.Ref.Video]; ok {
+				active[record.Ref.Video] = data
+			}
+		}
+		v.media = active
+	}
+	v.covers = covers
+	v.media[video.ID] = artwork{video.Creator, video.CoverID}
+}
+
+func (v *View) VisibleCoverIDs() []string {
+	if v.list == nil || v.rows == nil || v.paneSize.Width < 724 {
+		return nil
+	}
+	rows := v.rows.Peek()
+	first, last := v.list.Visible()
+	var ids []string
+	for index := max(first, 0); index < min(last, len(rows)); index++ {
+		id := v.media[rows[index].Ref.Video].cover
+		if id != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 func storageText(s history.State, closing bool) string {
@@ -141,13 +194,16 @@ func (v *View) dismiss() {
 }
 
 func (v *View) ask(anchor gui.Element, kind confirmation, ref catalog.PartRef, disabled func() bool, fn func() error) {
-	var key, question string
+	var key, question, label string
 	switch kind {
 	case deleteRecord:
+		label = "删除这条记录"
 		key, question = "history-delete-confirmation", "确认删除这条本地播放记录？"
 	case clearRecords:
+		label = "清空本机历史"
 		key, question = "history-clear-confirmation", "确认清空这台设备上的全部历史记录？"
 	case resetRecords:
+		label = "重置本机历史"
 		key, question = "history-reset-confirmation", "重置会删除这台设备上的历史记录，是否继续？"
 	}
 	status := v.status
@@ -172,13 +228,23 @@ func (v *View) ask(anchor gui.Element, kind confirmation, ref catalog.PartRef, d
 		panel.Key(key)
 		gui.Column().Style(style.Width(240), style.Gap(8)).Children(func() {
 			gui.Text(question).Style(style.Width(240), style.FontSize(13))
-			gui.Button("确认").Key("confirm").Style(style.Width(240), style.Height(32)).Disabled(disabled).OnClick(func() {
+			if kind == deleteRecord {
+				for _, record := range v.rows.Peek() {
+					if record.Ref == ref {
+						gui.Text("《"+record.Title+"》").Style(style.Width(240), style.FontSize(14), style.FontWeight(style.Semibold), style.MaxLines(4)).Tooltip(record.Title)
+						gui.Text("分集 · "+record.PartTitle).Style(style.Width(240), style.FontSize(13), style.MaxLines(3)).Tooltip(record.PartTitle)
+						break
+					}
+				}
+			}
+			gui.Button("取消").Key("cancel").Style(style.Width(240), style.Height(32)).AutoFocus().OnClick(func() { open.Set(false) })
+			gui.Button(label).Key("confirm").Style(style.Width(240), style.Height(32)).Disabled(disabled).OnClick(func() {
 				if v.status == status && v.popup == open && open.Peek() {
 					v.dismiss()
 					v.action(fn)
 				}
 			})
-			gui.Button("取消").Key("cancel").Style(style.Width(240), style.Height(32)).OnClick(func() { open.Set(false) })
+
 		})
 	})
 }
@@ -275,9 +341,15 @@ func (v *View) Render(_ *gui.Context, width, height float32, closing bool) {
 	muted := style.Of(style.Width(content), style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 	danger := style.Of(style.Width(content), style.FontSize(12), style.TextColor(style.Palette.Danger))
 	gui.Column().Key("history-pane").Style(style.Width(max(width, 1)), style.Height(max(height, 1)), style.Padding(12), style.Gap(10)).Children(func() {
-		gui.Text("本地历史记录").Style(style.FontSize(18), style.TextColor(style.Palette.Text))
-		clearButton := gui.Button("清空历史记录…").Key("history-clear").Style(button)
-		v.ask(clearButton, clearRecords, catalog.PartRef{}, func() bool { return !status.Get().mutable || status.Get().empty }, func() error { return v.controller.Clear() })
+		gui.Row().Style(style.Width(content), style.Height(34), style.Align(style.Center)).Children(func() {
+			gui.Text("本地历史记录").Style(style.FontSize(15), style.FontWeight(style.Semibold), style.TextColor(style.Palette.Text))
+			if content >= 410 {
+				gui.Text("  ·  进度仅保存在这台设备").Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			}
+			gui.Box().Style(style.Grow(1))
+			clearButton := gui.Button("清空历史记录…").Key("history-clear").Style(style.Height(30), style.Width(118))
+			v.ask(clearButton, clearRecords, catalog.PartRef{}, func() bool { return !status.Get().mutable || status.Get().empty }, func() error { return v.controller.Clear() })
+		})
 		gui.Show(func() bool { return status.Get().message != "" }, func() {
 			gui.Text(func() string { return status.Get().message }).Key("history-error").Style(danger)
 		})
@@ -285,13 +357,15 @@ func (v *View) Render(_ *gui.Context, width, height float32, closing bool) {
 			gui.Text(func() string { return status.Get().actionError }).Key("history-action-error").Style(danger)
 		})
 		gui.Show(func() bool { return status.Get().phase == history.Initial || status.Get().phase == history.Loading }, func() {
-			gui.Text("正在读取本地历史记录…").Style(muted)
+			controls.LoadingLabel("正在读取本地历史记录…")
 		})
 		gui.Show(func() bool { return status.Get().phase == history.Closing }, func() {
 			gui.Text("正在结束历史记录操作…").Style(muted)
 		})
 		gui.Show(func() bool { return status.Get().phase == history.Ready && status.Get().empty }, func() {
-			gui.Text("还没有播放记录。").Key("history-empty").Style(muted)
+			gui.Box().Style(style.Width(content), style.Height(height*.62), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+				gui.Text("还没有播放记录。").Key("history-empty").Style(style.FontSize(15), style.TextColor(style.Palette.Text))
+			})
 		})
 		gui.Show(func() bool { return status.Get().phase == history.Failed }, func() {
 			busy := func() bool { return status.Get().busy }
@@ -362,25 +436,91 @@ func (v *View) renderList(content float32) {
 	list.TrackScroll(v.scroll)
 }
 
+const recordActionsWidth = 3*94 + 2*8
+
 func (v *View) renderRow(content float32, ref catalog.PartRef, current *gui.Memo[history.Record]) {
+	gui.Column().Style(style.Width(content), style.PaddingY(12), style.Gap(10)).Children(func() {
+		if content >= 600 {
+			gui.Row().Style(style.Width(content), style.Gap(24), style.Align(style.Center)).Children(func() {
+				v.recordDetails(content-recordActionsWidth-24, current)
+				v.recordActions(recordActionsWidth, ref, current)
+			})
+			return
+		}
+		v.recordDetails(content, current)
+		v.recordActions(content, ref, current)
+	})
+}
+
+func (v *View) recordDetails(content float32, current *gui.Memo[history.Record]) {
+	status := v.status
+	media := v.media[current.Peek().Ref.Video]
+	button := gui.ButtonBase().Label(func() string { return "播放 · " + current.Get().Title + " · " + current.Get().PartTitle }).Disabled(func() bool { return !status.Get().mutable }).Style(style.Width(content), style.Radius(8), controls.BrowseInteraction)
+	button.OnClick(func() {
+		if v.status == status {
+			record := current.Peek()
+			v.open(record, record.Completed)
+		}
+	})
+	button.Children(func() {
+		gui.Row().Style(style.Width(content), style.Align(style.Center), style.Gap(12)).Children(func() {
+			if v.paneSize.Width >= 724 && media.cover != "" && v.covers != nil {
+				gui.Box().Style(style.Size(112, 63), style.Radius(7), style.Overflow(style.Clip)).Children(func() { v.covers.Render(gui.Current(), media.cover, 112, 63) })
+				content -= 124
+			}
+			muted := style.Of(style.Width(content), style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			gui.Column().Style(style.Width(content), style.Gap(6)).Children(func() {
+				gui.Text(func() string { return current.Get().Title }).TooltipTruncated().Style(style.Width(content), style.MaxLines(2), style.FontSize(14), style.FontWeight(style.Semibold), style.TextColor(style.Palette.Text))
+				gui.Text(func() string {
+					r := current.Get()
+					part := r.PartTitle
+					if part == "" {
+						part = "正片"
+					}
+					if media.creator != "" {
+						part += " · " + media.creator
+					}
+					if !r.UpdatedAt.IsZero() {
+						return r.UpdatedAt.Local().Format("2006-01-02 15:04") + " · " + part
+					}
+					return part
+				}).Style(muted, style.SingleLine(true)).TooltipTruncated()
+				gui.Row().Style(style.Width(content), style.Gap(10), style.Align(style.Center)).Children(func() {
+					gui.ProgressBar(func() float64 {
+						record := current.Get()
+						if record.Completed {
+							return 1
+						}
+						if record.Duration <= 0 {
+							return 0
+						}
+						return max(0, float64(record.Position)/float64(record.Duration))
+					}).Label("已观看进度").Style(style.Width(0), style.Grow(1), style.MaxWidth(220), style.Height(3), style.Radius(1.5))
+					gui.Text(func() string {
+						record := current.Get()
+						text := progress(record.Position, record.Duration)
+						if record.Completed {
+							text += " · 已看完"
+						}
+						return text
+					}).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+				})
+			})
+		})
+	})
+}
+
+func (v *View) recordActions(content float32, ref catalog.PartRef, current *gui.Memo[history.Record]) {
 	key := "-" + string(ref.Video) + "-" + string(ref.Part)
 	status := v.status
 	disabled := func() bool { return !status.Get().mutable }
-	button := style.Of(style.Width(content), style.Height(30))
-	muted := style.Of(style.Width(content), style.FontSize(12), style.TextColor(style.Palette.TextMuted))
-	gui.Column().Style(style.Width(content), style.PaddingY(8), style.Gap(5)).Children(func() {
-		gui.Text(func() string { return current.Get().Title }).Style(style.Width(content), style.MaxLines(2), style.FontSize(13), style.TextColor(style.Palette.Text))
-		gui.Text(func() string { return current.Get().PartTitle }).Style(muted, style.SingleLine(true))
-		gui.Text(func() string {
-			record := current.Get()
-			text := progress(record.Position, record.Duration)
-			if record.Completed {
-				text += " · 已看完"
-			}
-			return text
-		}).Style(muted)
+	button := style.Of(style.Width(94), style.Height(30), style.Radius(9))
+	if content < recordActionsWidth {
+		button = style.Of(style.Width(content), style.Height(30))
+	}
+	gui.Row().Style(style.Width(content), style.Gap(8), style.Wrap(true), style.Justify(style.End)).Children(func() {
 		gui.Show(func() bool { return !current.Get().Completed }, func() {
-			resume := gui.Button("继续播放").Key("history-continue" + key).Style(button).Disabled(disabled)
+			resume := gui.PrimaryButton("继续播放").Key("history-continue" + key).Style(button).Disabled(disabled)
 			if ref == v.restore && !v.focusReplay {
 				v.restore = catalog.PartRef{}
 				resume.AutoFocus(gui.FocusOptions{PreventScroll: true})
@@ -393,6 +533,9 @@ func (v *View) renderRow(content float32, ref catalog.PartRef, current *gui.Memo
 			replay.AutoFocus(gui.FocusOptions{PreventScroll: true})
 		}
 		replay.OnClick(func() { v.open(current.Peek(), true) })
+		if content > recordActionsWidth+8 {
+			gui.Box().Style(style.Grow(1))
+		}
 		remove := gui.Button("删除记录…").Key("history-delete" + key).Style(button)
 		v.ask(remove, deleteRecord, ref, disabled, func() error { return v.controller.Delete(ref) })
 	})
@@ -407,6 +550,7 @@ func (v *View) Hide() {
 	v.list, v.rows, v.status = nil, nil, nil
 }
 func (v *View) Close() {
+	v.ResetMedia()
 	v.Hide()
 	v.closed = true
 	v.controller, v.actions, v.scroll = nil, Actions{}, nil

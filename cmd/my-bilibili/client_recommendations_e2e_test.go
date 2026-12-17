@@ -72,17 +72,13 @@ func checkRecommendationBatches(t *testing.T, scene string) {
 				t.Fatal(err)
 			}
 			waitCore(t, c, func() bool {
-				return c.group.video != nil && !c.group.video.retiring && c.group.video.session.State().DetailPhase == app.DetailReady && c.group.video.session.State().Playback.State == playback.Ready
+				return c.group.video != nil && !c.group.video.retiring && c.group.video.session.State().DetailPhase == app.DetailReady && c.group.video.session.State().Playback.State == playback.Playing
 			})
 			v := c.group.video
 			if v.session.State().Video.ID != card.ID || v.session.State().PlaybackPart != catalog.PartID(fmt.Sprint(n*100+1)) || len(opener.inputs) == 0 {
 				t.Fatal("wrong detail/local media")
 			}
 			a.syncViews()
-			if err := v.session.Play(); err != nil {
-				t.Fatal(err)
-			}
-			waitCore(t, c, func() bool { return v.session.State().Playback.State == playback.Playing })
 			a.leave(v.navigation)
 			a.syncViews()
 			if !a.shell.RecommendationsVisible() || c.group.scope.State() != scope || c.group.feed.Metrics().Calls != uint64(batch+1) || !slices.Equal(c.group.feed.State().Videos, state.Videos) {
@@ -255,17 +251,13 @@ func checkRecommendationNavigation(t *testing.T, scene string) {
 			}
 			waitCore(t, c, func() bool {
 				a.syncViews()
-				return a.mounted != nil && a.mounted.session.State().Playback.State == playback.Ready
+				return a.mounted != nil && a.mounted.session.State().Playback.State == playback.Playing
 			})
 			ui.Frame()
 			state := c.group.video.session.State()
-			if state.DesiredPlaying || state.Video.ID != catalog.VideoID(syntheticBV(selected)) || state.PlaybackPart != catalog.PartID(fmt.Sprint(selected*100+1)) {
-				t.Fatal("card activation autoplayed or opened another video or part")
+			if !state.DesiredPlaying || state.Video.ID != catalog.VideoID(syntheticBV(selected)) || state.PlaybackPart != catalog.PartID(fmt.Sprint(selected*100+1)) {
+				t.Fatal("card activation did not autoplay the selected video and part")
 			}
-			if err := ui.Click("播放"); err != nil {
-				t.Fatal(err)
-			}
-			waitCore(t, c, func() bool { return c.group.video.session.State().Playback.State == playback.Playing })
 			coverRequests := c.config.metrics.cover.snapshot().calls
 			if err := ui.Click("返回"); err != nil {
 				t.Fatal(err)

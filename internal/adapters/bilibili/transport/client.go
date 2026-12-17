@@ -1,4 +1,4 @@
-// Package transport owns fixed, scope-bound read-only Bilibili requests.
+// Package transport owns fixed, scope-bound Bilibili requests.
 package transport
 
 import (

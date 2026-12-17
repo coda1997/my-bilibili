@@ -19,6 +19,34 @@ func newDanmakuHarness(t *testing.T) *harness {
 	return newDanmakuTextHarness(t, "中文弹幕测试")
 }
 
+func TestPausedBottomCommentClearsPlayerControls(t *testing.T) {
+	h := newRealHarness(t)
+	if err := h.view.Danmaku.SetEntries(1, []danmaku.Entry{{Mode: danmaku.FixedBottom, Text: "底部弹幕", Color: 0xffffff}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, width := range []float32{800, 540} {
+		h.ui.Close()
+		h.ui = gui.NewTester(func() { h.view.RenderSized(gui.Current(), width, 500) }, 800, 600)
+		t.Cleanup(h.ui.Close)
+		for _, state := range []playback.State{playback.Ready, playback.Paused} {
+			h.player.state.Playback.State = state
+			h.refresh()
+			picture := rect(t, h, "Injected surface")
+			seek := rect(t, h, "播放进度")
+			items := h.view.Danmaku.State().Items
+			if len(items) != 1 || picture.Y+float32(items[0].Y+items[0].Height) > seek.Y-6 {
+				t.Fatalf("width %v %v: comment %+v behind controls at %v, picture %+v", width, state, items, seek.Y, picture)
+			}
+		}
+	}
+	h.player.state.Playback.State = playback.Playing
+	h.refresh()
+	frame := h.view.Danmaku.State()
+	if len(frame.Items) != 1 || frame.Items[0].Y+frame.Items[0].Height < frame.Height-5 {
+		t.Fatal("playing video did not regain its bottom lane", frame)
+	}
+}
+
 func newDanmakuTextHarness(t *testing.T, text string) *harness {
 	t.Helper()
 	h := newHarness()

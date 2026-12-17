@@ -21,6 +21,8 @@ const overlayDelay = 3 * time.Second
 // may be nil to use the window clock. Render pumps source and playback events
 // on the UI thread; RenderSized leaves that pump to the client.
 type View struct {
+	save                 func(catalog.VideoID, string, bool)
+	OpenCreator          func(int64) error
 	Player               app.Player
 	AfterTick            func()
 	Danmaku              *danmakuview.View
@@ -212,11 +214,29 @@ func (v *View) videoInput(video gui.Element) {
 	})
 }
 
+// A mouse click gives a button invisible focus. Reserve Space for playback
+// until keyboard navigation explicitly puts a focus ring on the button.
+func (v *View) playbackButton(button gui.Element) gui.Element {
+	mount := v.mount
+	return button.OnKey(func(k gui.KeyEvent) bool {
+		if k.Key != gui.KeySpace || k.Mods != 0 || button.FocusVisible() || v.menuOpen() {
+			return false
+		}
+		if v.mount == mount && (mount.shortcuts == nil || mount.shortcuts()) && !k.Repeat && usable(v.Player.State()) {
+			v.action(v.Player.Toggle)
+		}
+		return true
+	})
+}
+
 func (v *View) shortcuts(enabled func() bool) {
 	mount := v.mount
 	bind := func(key gui.Key, handle func(app.State)) {
 		gui.Shortcut(0, key, func() {
 			if v.mount != mount || enabled != nil && !enabled() {
+				return
+			}
+			if key != gui.KeyEscape && v.menuOpen() {
 				return
 			}
 			if state := v.Player.State(); !closed(state) {
@@ -240,12 +260,12 @@ func (v *View) shortcuts(enabled func() bool) {
 	})
 	if v.RealContent {
 		bind(gui.KeyT, func(app.State) {
-			if !mount.window.ShortcutRepeated() && !v.menuOpen() {
+			if !mount.window.ShortcutRepeated() {
 				v.toggleTheater()
 			}
 		})
 		bind(gui.KeyD, func(app.State) {
-			if !mount.window.ShortcutRepeated() && !v.menuOpen() {
+			if !mount.window.ShortcutRepeated() {
 				v.toggleDanmaku()
 			}
 		})
@@ -272,7 +292,7 @@ func (v *View) shortcuts(enabled func() bool) {
 		bind(step.key, func(state app.State) {
 			if seekable(state) {
 				position := max(time.Duration(0), min(state.Playback.Duration, state.Playback.Position+step.delta))
-				v.action(func() error { return v.Player.Seek(position) })
+				v.seekTo(position)
 			}
 		})
 	}
@@ -333,8 +353,4 @@ func partTitle(s app.State, id catalog.PartID) string {
 		}
 	}
 	return "No part loaded"
-}
-func clockText(d time.Duration) string {
-	seconds := int(max(time.Duration(0), d) / time.Second)
-	return fmt.Sprintf("%02d:%02d", seconds/60, seconds%60)
 }

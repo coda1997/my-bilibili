@@ -16,6 +16,7 @@ type TemporaryPane uint8
 const (
 	HistoryPane TemporaryPane = iota + 1
 	AccountPane
+	SaveAccountPane
 )
 
 type returnBookmark struct {
@@ -40,6 +41,11 @@ func (v *Client) SetScope(revision uint64) {
 	if v.scope == revision {
 		return
 	}
+	if v.History != nil {
+		v.History.ResetMedia()
+	}
+	v.dismissSave()
+	v.SetSaveBusy(false)
 	v.scope = revision
 	v.paneEpoch++
 	v.feed.hide()
@@ -65,6 +71,7 @@ func (v *Client) AcceptOpen(id NavigationID) bool {
 	if id.ScopeRevision == 0 || id.ScopeRevision != v.scope || id.Sequence <= v.sequence {
 		return false
 	}
+	v.dismissSave()
 	origin := v.tab
 	if origin == accountTab {
 		origin = v.accountOrigin
@@ -191,7 +198,7 @@ func (pane TemporaryPane) route() (clientRoute, bool) {
 	switch pane {
 	case HistoryPane:
 		return historyTab, true
-	case AccountPane:
+	case AccountPane, SaveAccountPane:
 		return accountTab, true
 	default:
 		return catalogTab, false

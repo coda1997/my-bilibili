@@ -2,12 +2,14 @@ package desktop
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/account"
 	"my-bilibili/internal/catalog"
 	catalogview "my-bilibili/internal/desktop/catalog"
+	"my-bilibili/internal/desktop/controls"
 )
 
 type LibraryState struct {
@@ -54,7 +56,11 @@ func (v *Client) SetLibrary(state LibraryState) {
 		return
 	}
 	if l.state.Page != state.Page || l.state.Section != state.Section {
-		l.localPage = 0
+		if state.Section != catalog.WatchLater || l.state.Section != state.Section {
+			l.localPage = 0
+		} else if state.Page != nil {
+			l.localPage = min(l.localPage, max(0, len(state.Page.Videos)-1)/libraryPageSize)
+		}
 		l.grid.hide()
 		l.grid = recommendationGrid{batch: l.grid.batch + 1}
 	}
@@ -110,13 +116,24 @@ func (v *Client) renderLibrary(c *gui.Context, width, height float32, closing bo
 		}
 	}
 	busy := closing || state.Loading
+	list := state.Section == catalog.CloudHistory || state.Section == catalog.WatchLater
 	gui.Column().Style(style.Width(width), style.Height(height)).Children(func() {
 		const header = 44
 		gui.Row().Style(style.Width(width), style.Height(header), style.PaddingX(feedPadding), style.Align(style.Center), style.Gap(8)).Children(func() {
+			if state.Section == catalog.CloudHistory {
+				gui.Text("B 站历史 · 只读").Style(style.FontSize(13), style.TextColor(secondaryInk))
+			}
 			if page != nil && len(page.Folders) > 0 {
 				v.folderMenu(state, width, busy)
 			}
 			gui.Box().Style(style.Grow(1))
+			if state.Loading {
+				if page == nil {
+					controls.LoadingLabel("正在加载" + libraryTitle(v.tab) + "…")
+				} else {
+					gui.Spinner().Label("正在加载" + libraryTitle(v.tab)).Style(style.Size(15))
+				}
+			}
 			if number > 1 || more {
 				iconButton("library-previous", "上一页", backIcon).Disabled(busy || number == 1).OnClick(func() { v.turnLibraryPage(state, -1) })
 				gui.Text(fmt.Sprintf("第 %d 页", number)).Style(style.FontSize(13), style.TextColor(secondaryInk))
@@ -125,38 +142,63 @@ func (v *Client) renderLibrary(c *gui.Context, width, height float32, closing bo
 			iconButton("library-refresh", "刷新", refreshIcon).Disabled(busy).OnClick(func() { v.doLibrary(state, LibraryAction{Refresh: true}) })
 		})
 		remaining := height - header
-		message := ""
-		switch {
-		case state.Loading:
-			message = "正在加载…"
-		case state.Error != catalog.None:
-			message = contentMessage(state.Error)
-		case len(videos) == 0:
-			message = "暂无视频"
-		}
-		if message != "" {
+		if state.Error != catalog.None && !state.Loading {
 			remaining -= 44
 			gui.Row().Style(style.Width(width), style.Height(44), style.PaddingX(feedPadding), style.Gap(12), style.Align(style.Center)).Children(func() {
-				gui.Text(message).Style(style.MaxWidth(width-150), style.FontSize(13), style.TextColor(secondaryInk))
-				if state.Error != catalog.None {
-					gui.Button("重试").Key("library-retry").Style(style.Height(30)).Disabled(busy).OnClick(func() { v.doLibrary(state, LibraryAction{Retry: true}) })
-				}
+				gui.Text(contentMessage(state.Error)).Style(style.MaxWidth(width-150), style.FontSize(13), style.TextColor(secondaryInk))
+				gui.Button("重试").Key("library-retry").Style(style.Height(30)).Disabled(busy).OnClick(func() { v.doLibrary(state, LibraryAction{Retry: true}) })
 			})
 		}
 		if len(videos) == 0 {
+			switch {
+			case state.Loading:
+				feedSkeleton(width, remaining, list)
+			case state.Error != catalog.None:
+				return
+			case state.Section == catalog.Favorites && number > 1:
+				browseMessage(width, remaining, favoriteIcon, "本页已空，请返回上一页")
+			case state.Section == catalog.Favorites && page != nil && page.Folder != 0:
+				browseMessage(width, remaining, favoriteIcon, "这个收藏夹里还没有视频")
+			case state.Section == catalog.Favorites:
+				browseMessage(width, remaining, favoriteIcon, "暂无收藏视频")
+			case state.Section == catalog.CloudHistory:
+				browseMessage(width, remaining, cloudIcon, "暂无云端播放记录")
+			default:
+				browseMessage(width, remaining, tvMark, "暂无视频")
+			}
 			return
 		}
 		g := &l.grid
-		g.list = state.Section == catalog.CloudHistory || state.Section == catalog.WatchLater
+		g.list = list
 		g.cards = nil
+		g.openCreator = v.OpenCreator
 		g.progress = make(map[catalog.VideoID]string)
+		if !list {
+			g.progress = v.localProgress()
+		}
 		for _, item := range videos {
 			g.cards = append(g.cards, item.Summary)
+			if state.Section == catalog.Following && g.progress[item.ID] == "" && item.Published > 0 {
+				if age := time.Since(time.Unix(item.Published, 0)); age >= 0 && age <= 24*time.Hour {
+					g.progress[item.ID] = "24 小时内发布"
+				}
+			}
+			if !list {
+				continue
+			}
 			if item.Completed {
 				g.progress[item.ID] = "已看完 · 重新播放"
 			} else if item.Position > 0 {
-				g.progress[item.ID] = "继续播放 · " + clockText(item.Position) + " / " + clockText(item.Duration)
+				g.progress[item.ID] = "继续播放 · " + controls.Clock(item.Position) + " / " + controls.Clock(item.Duration)
 			}
+			details := g.progress[item.ID]
+			if item.PartTitle != "" && item.PartTitle != item.Title {
+				details += " · " + item.PartTitle
+			}
+			if item.WatchedAt > 0 {
+				details = time.Unix(item.WatchedAt, 0).Format("2006-01-02 15:04") + "  " + details
+			}
+			g.progress[item.ID] = details
 		}
 		g.covers = state.Covers
 		g.open = func(entry catalog.Entry) error {
@@ -199,15 +241,23 @@ func (v *Client) folderMenu(state LibraryState, width float32, busy bool) {
 	})
 	button.OnClick(func() { open.Set(!open.Peek()) })
 	gui.Popover(button, open, func(panel gui.Element) {
+		panel.FocusGroup(gui.Vertical)
 		gui.ScrollView().Style(style.Width(240), style.Height(float32(min(308, len(page.Folders)*38))), style.Gap(4)).Children(func() {
 			for index, folder := range page.Folders {
-				gui.Button(folder.Title).Key(fmt.Sprintf("library-folder-%d", index)).Style(style.Width(234), style.Height(34), style.Shrink(0)).
+				label := folder.Title
+				if folder.ID == page.Folder {
+					label = "✓  " + label
+				}
+				option := gui.Button(label).Label(folder.Title).Key(fmt.Sprintf("library-folder-%d", index)).Style(style.Width(234), style.Height(34), style.Shrink(0)).
 					AccessSelected(folder.ID == page.Folder).OnClick(func() {
 					open.Set(false)
 					if folder.ID != page.Folder {
 						v.doLibrary(state, LibraryAction{Folder: folder.ID})
 					}
 				})
+				if folder.ID == page.Folder {
+					option.AutoFocus()
+				}
 			}
 		})
 	})

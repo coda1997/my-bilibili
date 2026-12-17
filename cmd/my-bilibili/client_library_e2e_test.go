@@ -3,11 +3,16 @@
 package main
 
 import (
+	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	gui "github.com/egoist/mygo/ui"
+	"my-bilibili/cmd/my-bilibili/internal/liveverify"
 	"my-bilibili/internal/catalog"
+	accountview "my-bilibili/internal/desktop/account"
+	"my-bilibili/internal/playback"
 )
 
 func TestLibrarySignedInBrowseResumeAndBack(t *testing.T) {
@@ -62,7 +67,8 @@ func TestLibrarySignedInBrowseResumeAndBack(t *testing.T) {
 		t.Fatal("local pagination")
 	}
 	click("上一页")
-	click("云历史")
+	click("历史")
+	click("B 站")
 	loaded(catalog.CloudHistory, "BV0000000001")
 	click("下一页")
 	loaded(catalog.CloudHistory, "BV0000000009")
@@ -94,5 +100,166 @@ func TestLibrarySignedInBrowseResumeAndBack(t *testing.T) {
 	click("下一页")
 	if ui.HasText("原创测试视频") || len(a.shell.VisibleCoverIDs()) > 0 || len(c.coverDemand) > 0 {
 		t.Fatal("logout exposed another cached page")
+	}
+}
+
+func TestSaveFromRecommendationsAndPlayer(t *testing.T) {
+	c, backend, _ := syntheticCore(t, signedInRecommendations, "")
+	a := &clientApplication{core: c, backend: backend}
+	a.wireShell()
+	a.syncViews()
+	ui := gui.NewTester(a.testView, 1120, 760)
+	defer ui.Close()
+	visible := func(text string) {
+		t.Helper()
+		waitCore(t, c, func() bool { a.syncViews(); ui.Frame(); return ui.HasText(text) })
+	}
+	click := func(label string) {
+		t.Helper()
+		if err := ui.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		ui.Frame()
+	}
+	closeMenu := func() { ui.Key(0, gui.KeyEscape); ui.Frame() }
+	visible("原创推荐视频 01")
+	click("收藏 · 原创推荐视频 01")
+	visible("周末片单")
+	click("收藏到周末片单")
+	visible("已收藏到「周末片单」")
+	if first, ok := c.group.saved.Item.Destination(11); !ok || !first.Saved {
+		t.Fatal("editing another folder removed the original favorite")
+	}
+	closeMenu()
+	if c.lastRequest != nil {
+		t.Fatal("saving opened the card")
+	}
+	click("我的收藏")
+	visible("默认收藏夹")
+	click("切换收藏夹")
+	click("周末片单")
+	visible("原创测试视频 01")
+	click("原创测试视频 01 · 测试 UP 主 · 00:30")
+	visible("原创测试视频1")
+	id := c.lastRequest.id
+	click("收藏 · 原创测试视频1")
+	visible("周末片单")
+	click("从周末片单移除")
+	visible("已从「周末片单」移除")
+	closeMenu()
+	click("稍后再看 · 原创测试视频 02")
+	visible("已在稍后再看")
+	click("移出稍后再看")
+	visible("已移出稍后再看")
+	click("加入稍后再看")
+	visible("已加入稍后再看")
+	closeMenu()
+	if !c.accepts(id) || !a.mounted.session.State().DesiredPlaying {
+		t.Fatal("save interrupted playback")
+	}
+	click("返回")
+	visible("原创测试视频 05")
+	if ui.HasText("原创测试视频 01") {
+		t.Fatal("returned to stale favorite folder")
+	}
+}
+
+func TestGuestSaveDismissAndCancelLoginKeepPlayer(t *testing.T) {
+	c, backend, _ := syntheticCore(t, "recommendations", "")
+	c.config.pauseSettled = func(engine playback.Engine) bool { return engine.Snapshot().State == playback.Paused }
+	a := &clientApplication{core: c, backend: backend}
+	a.wireShell()
+	a.shell.Account = accountview.NewPane(clientAccountController{c}, a.shell.DismissAccount)
+	a.syncViews()
+	ui := gui.NewTester(a.testView, 800, 600)
+	defer ui.Close()
+	click := func(label string) {
+		t.Helper()
+		if err := ui.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		ui.Frame()
+	}
+	waitCore(t, c, func() bool { a.syncViews(); ui.Frame(); return ui.HasText("原创推荐视频 01") })
+	click("原创推荐视频 01 · 测试 UP 主 · 00:30")
+	waitCore(t, c, func() bool {
+		a.syncViews()
+		ui.Frame()
+		return a.mounted != nil && a.mounted.session.State().Playback.State == playback.Playing
+	})
+	owner := a.mounted
+	click("收藏 · 原创测试视频1")
+	ui.Key(0, gui.KeyEscape)
+	ui.Frame()
+	if c.group.saving != nil || !owner.session.State().DesiredPlaying || !a.shell.PlayerVisible() {
+		t.Fatal("guest prompt changed playback or tried to save")
+	}
+	click("稍后再看 · 原创测试视频1")
+	click("前往登录")
+	click("关闭面板")
+	if !a.shell.PlayerVisible() || owner != c.group.video || !c.accepts(owner.navigation) {
+		t.Fatal("canceling login lost playback")
+	}
+}
+
+func TestSaveRecheckAfterLostReceiptAndRejectRepeatedAction(t *testing.T) {
+	routes, err := newSyntheticClientRoutes(signedInRecommendations, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var posts atomic.Int32
+	h := newCoreHarnessWithTransport(t, true, metricsRoundTripper(func(req *http.Request) (*http.Response, error) {
+		resp, err := routes.RoundTrip(req)
+		if req.Method == http.MethodPost && err == nil {
+			posts.Add(1)
+			resp.Body.Close()
+			return nil, catalog.Network
+		}
+		return resp, err
+	}))
+	h.accountStore.material, err = syntheticClientMaterial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.core.config.feed = browseFeed()
+	startCore(t, h)
+	a := shellForCore(h)
+	ui := gui.NewTester(a.testView, 1120, 760)
+	defer ui.Close()
+	wait := func(text string) {
+		t.Helper()
+		waitCore(t, h.core, func() bool { a.syncViews(); ui.Frame(); return ui.HasText(text) })
+	}
+	if err := ui.Click("稍后再看 · " + h.core.config.feed[0].Title); err != nil {
+		t.Fatal(err)
+	}
+	wait("已在稍后再看")
+	g := h.core.group
+	target, previous := g.savedTarget, g.saved
+	if err := ui.Click("移出稍后再看"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.saveAction(target, previous, 0); err == nil {
+		t.Fatal("accepted repeated action while pending")
+	}
+	wait("暂时无法确认更改")
+	if err := ui.Click("重新核对"); err != nil {
+		t.Fatal(err)
+	}
+	waitCore(t, h.core, func() bool { a.syncViews(); ui.Frame(); return g.saved != nil })
+	if g.saved.Item.Destinations[0].Saved || posts.Load() != 1 || a.saveAction(target, previous, 0) != catalog.Canceled {
+		t.Fatal("recheck repeated the change or allowed stale state")
+	}
+	if err := (clientAccountController{h.core}).Logout(); err != nil {
+		t.Fatal(err)
+	}
+	waitCore(t, h.core, func() bool { a.syncViews(); ui.Frame(); return h.core.group != nil && h.core.group != g })
+	if ui.HasText(target.Title) && ui.HasText("加入") || a.saveAction(target, previous, 0) != catalog.Canceled {
+		t.Fatal("account change retained the previous menu")
+	}
+	verifier := &clientApplication{core: h.core, backend: clientBackend{verify: &liveverify.Run{}}}
+	verifier.wireShell()
+	if verifier.shell.SaveAction != nil {
+		t.Fatal("read-only verifier exposed save actions")
 	}
 }

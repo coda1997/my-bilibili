@@ -71,11 +71,15 @@ func NewWithOptions(source Source, controller *playback.Controller, options Opti
 		options.InitialPart != "" && options.InitialPage != 0 || options.StartAt < 0 || options.StartAt > 7*24*time.Hour {
 		return nil, playback.Invalid
 	}
+	audio := options.Audio
+	if audio.unmuted == 0 {
+		audio = AudioSettings{level: 1, unmuted: 1}
+	}
 	return &Session{
 		source: source, controller: controller, options: options, detailPhase: DetailInitial,
 		requests: make(chan sourceRequest, 1), results: make(chan sourceResult, 1), done: make(chan struct{}),
 		requestContext: context.WithTimeout, now: time.Now,
-		volume: 1, rate: 1, unmutedVolume: 1,
+		volume: audio.level, rate: 1, unmutedVolume: audio.unmuted,
 	}, nil
 }
 
@@ -484,6 +488,10 @@ func (s *Session) Seek(position time.Duration) error {
 		return playback.Invalid
 	}
 	return s.command(playback.Command{Kind: playback.Seek, Position: position})
+}
+
+func (s *Session) AudioSettings() AudioSettings {
+	return AudioSettings{level: s.volume, unmuted: s.unmutedVolume}
 }
 
 func (s *Session) SetVolume(volume float64) error {

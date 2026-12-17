@@ -136,6 +136,9 @@ func TestDeleteConfirmCancelStableIdentityAndOnce(t *testing.T) {
 	if len(h.controller.calls) != 0 || !h.ui.HasText("确认删除这条本地播放记录？") {
 		t.Fatal("delete skipped confirmation or disabled during save")
 	}
+	if !h.ui.Focused("取消") || !h.ui.HasText("《"+a.Title+"》") || !h.ui.HasText("分集 · "+a.PartTitle) {
+		t.Fatal("missing target or unsafe default")
+	}
 	click(t, h, "取消")
 	if len(h.controller.calls) != 0 || h.view.confirm != noConfirmation {
 		t.Fatal("cancel mutated history")
@@ -150,7 +153,7 @@ func TestDeleteConfirmCancelStableIdentityAndOnce(t *testing.T) {
 	h.controller.state.Records = append([]history.Record{record("456")}, h.controller.state.Records...)
 	h.controller.state.Revision++
 	h.refresh()
-	click(t, h, "确认")
+	click(t, h, "删除这条记录")
 	h.ui.Frame()
 	if !slices.Equal(h.controller.calls, []string{"delete:123"}) || len(h.controller.state.Records) != 1 || h.controller.state.Records[0].Ref.Part != "456" {
 		t.Fatalf("confirmation redirected or repeated: %+v", h.controller.calls)
@@ -175,7 +178,7 @@ func TestClearResetConfirmationsAndRetirement(t *testing.T) {
 		t.Fatal("reopened pane revived confirmation")
 	}
 	click(t, h, "清空历史记录…")
-	click(t, h, "确认")
+	click(t, h, "清空本机历史")
 	h.ui.Frame()
 	if !slices.Equal(h.controller.calls, []string{"clear"}) || !h.ui.HasText("还没有播放记录。") {
 		t.Fatal("clear not exactly once")
@@ -191,7 +194,7 @@ func TestClearResetConfirmationsAndRetirement(t *testing.T) {
 			t.Fatal("reset cancel called store")
 		}
 		click(t, reset, "重置历史记录…")
-		click(t, reset, "确认")
+		click(t, reset, "重置本机历史")
 		reset.ui.Frame()
 		if !slices.Equal(reset.controller.calls, []string{"reset"}) {
 			t.Fatal("reset not explicit once")
@@ -406,5 +409,14 @@ func TestConfirmationRetiresOnEscapeRemovalAndClose(test *testing.T) {
 	screen.ui.Frame()
 	if screen.view.confirm != noConfirmation || screen.ui.HasText("确认清空这台设备上的全部历史记录？") || len(screen.controller.calls) != 0 {
 		test.Fatal("closing retained or executed confirmation")
+	}
+}
+
+func TestHistoryBodyResumesExactPart(t *testing.T) {
+	r := record("123")
+	h := newHarness(t, history.State{Phase: history.Ready, Records: []history.Record{r}})
+	click(t, h, "播放 · "+r.Title+" · "+r.PartTitle)
+	if !slices.Equal(h.continued, []history.Record{r}) || len(h.replayed) > 0 {
+		t.Fatal("history body lost progress")
 	}
 }
