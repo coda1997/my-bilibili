@@ -46,11 +46,16 @@ const (
 // their controllers, performs I/O, or owns the native window. Show methods are
 // explicit transitions.
 type Client struct {
+	SaveAction                 SaveAction
+	save                       saveDialog
+	OpenCreator                func(int64) error
+	LocalHistory               func() []history.Record
 	Catalog                    *catalogview.View
 	History                    *historyview.View
 	Account                    *accountview.View
 	KeepAccountAndClose        func()
 	Leave                      func(NavigationID)
+	PreviousVideo              func(NavigationID) bool
 	RetryOpen                  func(NavigationID) error
 	Suspend                    func(NavigationID, TemporaryPane)
 	RecommendationRouteChanged func(bool)
@@ -81,6 +86,7 @@ type Client struct {
 }
 
 type clientPane struct {
+	historyReady                         bool
 	tab                                  clientRoute
 	navigation                           NavigationID
 	player                               *View
@@ -116,6 +122,7 @@ func (v *Client) show(tab clientRoute) {
 	if v.tab == tab {
 		return
 	}
+	v.dismissSave()
 	previousSection := v.LibrarySection()
 	if v.tab == playerTab {
 		v.detachPlayer()
@@ -195,12 +202,16 @@ func (v *Client) snapshot() clientPresentation {
 		pane.history = v.History
 	case playerTab:
 		pane.full = v.player != nil && v.player.Fullscreen()
-		if v.player != nil && v.player.mount != nil {
+		if v.player != nil && v.player.mount != nil && v.player.Theater() {
 			watchTitle = v.player.mount.current.Peek().Video.Title
 		}
 	case catalogTab:
 		pane.catalog = v.Catalog
+		pane.historyReady = status.HistoryPhase == history.Ready
+	case favoritesTab, followingTab:
+		pane.historyReady = status.HistoryPhase == history.Ready
 	case feedTab:
+		pane.historyReady = status.HistoryPhase == history.Ready
 		// The feed already explains how to sign in again in place of the cards.
 		if v.feed.live && !v.feed.eligible && v.feed.notice != "" && status.AccountError == account.ExpiredSession {
 			status.AccountError = account.None
@@ -255,6 +266,7 @@ func (v *Client) Render(status func() ClientStatus) {
 	v.status = status
 	v.query = gui.NewSignal("")
 	v.presentation = gui.NewSignal(v.snapshot())
+	v.setupSave()
 	v.nextFrame = gui.OnFrame(func(gui.Frame) bool {
 		v.Refresh()
 		return false
@@ -281,7 +293,7 @@ func (v *Client) Render(status func() ClientStatus) {
 			gui.DynamicOn(v.presentation.Get, v.banner)
 			gui.DynamicOn(func() layout {
 				frame, size := v.presentation.Get(), context.Size().Get()
-				return layout{frame.pane, size.Width, max(size.Height-toolbarHeight-frame.bannerHeight(), 1)}
+				return layout{frame.pane, size.Width, max(size.Height-ToolbarHeight-frame.bannerHeight(), 1)}
 			}, func(body layout) {
 				gui.Row().Key("client-body").Style(style.Width(body.width), style.Height(body.height)).Children(func() {
 					sidebar, sidebarWidth := v.sidebar(body.clientPane, body.height)
@@ -305,23 +317,26 @@ func (v *Client) renderPane(context *gui.Context, pane clientPane, width, height
 		} else {
 			clientPlaceholder(width, height, "账号面板暂不可用。")
 		}
-	case historyTab:
-		if pane.history != nil {
-			v.renderHistory(context, width, height, pane.closing)
-		} else {
-			clientPlaceholder(width, height, "历史记录面板暂不可用。")
-		}
+	case historyTab, cloudTab:
+		v.renderHistory(context, pane, width, height)
 	case playerTab:
 		v.renderDetail(context, pane, width, height, shortcuts)
 	case feedTab:
+		v.feed.progress = v.localProgress()
+		v.feed.openCreator = v.OpenCreator
+		if v.SaveAction != nil {
+			v.feed.save = v.saveButtons
+		}
 		v.feed.render(context, width, height, pane.closing)
-	case followingTab, cloudTab, laterTab, favoritesTab:
+	case followingTab, laterTab, favoritesTab:
 		v.renderLibrary(context, width, height, pane.closing)
 	default:
 		if pane.catalog != nil {
+			pane.catalog.Progress = v.localProgress()
+			pane.catalog.SetQuery = func(query string) { v.query.Set(query) }
 			pane.catalog.Render(context, width, height)
 		} else {
-			clientPlaceholder(width, height, "发现页面正在准备…")
+			clientPlaceholder(width, height, "搜索页面正在准备…")
 		}
 	}
 }
@@ -336,6 +351,9 @@ func (v *Client) paintPlayer(c *gui.Context, player *View, width, height float32
 	gui.Box().Key(fmt.Sprintf("client-player-mount-%d", v.paneEpoch)).Style(style.Width(width), style.Height(height)).Children(func() {
 		id := v.navigation
 		player.back = func() { v.leavePlayer(id) }
+		if v.SaveAction != nil {
+			player.save = v.saveButtons
+		}
 		player.render(c, max(width, 1), max(height, 1), shortcuts)
 	})
 	if player == v.player && tab == v.tab && player.Fullscreen() == full {

@@ -88,8 +88,12 @@ func routeRequest(route Route, input url.Values, json bool) (requestSpec, error)
 		r.path, r.limit = "/x/v2/history/toview", 8<<20
 	case FavoriteFolders:
 		r.path = "/x/v3/fav/folder/created/list-all"
-		allowed = []string{"up_mid"}
+		allowed = []string{"up_mid", "rid", "type"}
 		valid = decimal(r.params.Get("up_mid"), false, 63)
+		if r.params.Has("rid") || r.params.Has("type") {
+			valid = valid && decimal(r.params.Get("rid"), false, 63)
+			constants["type"] = "2"
+		}
 	case FavoriteVideos:
 		r.path = "/x/v3/fav/resource/list"
 		allowed = []string{"media_id", "pn", "ps", "order", "platform"}

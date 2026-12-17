@@ -98,7 +98,7 @@ func TestSyntheticClientUsesActualSearchDetailMediaAndSegmentAdapters(t *testing
 		t.Fatal(err)
 	}
 	waitCore(t, c, func() bool {
-		return c.group.video != nil && c.group.video.session.State().PlaybackPart == "102" && c.group.video.session.State().Playback.State == playback.Ready
+		return c.group.video != nil && c.group.video.session.State().PlaybackPart == "102" && c.group.video.session.State().Playback.State == playback.Playing
 	})
 	v := c.group.video
 	if s := v.session.State(); s.PlaybackQuality != "80" || len(s.Qualities) != 2 || s.Video.ID != "BV0000000001" {
@@ -110,6 +110,10 @@ func TestSyntheticClientUsesActualSearchDetailMediaAndSegmentAdapters(t *testing
 	if v.loader.State().Entries != 5 || !v.hasComment {
 		t.Fatal("original protobuf did not reach actual loader window")
 	}
+	if err = v.session.Pause(); err != nil {
+		t.Fatal(err)
+	}
+	waitCore(t, c, func() bool { return v.session.State().Playback.State == playback.Paused })
 	if err = v.session.Seek(5 * time.Second); err != nil {
 		t.Fatal(err)
 	}
@@ -138,12 +142,9 @@ func TestSyntheticClientRestartLoadsSameCanonicalHistoryAndFreshInput(t *testing
 		t.Fatal(err)
 	}
 	waitCore(t, c, func() bool {
-		return c.group.video != nil && c.group.video.session.State().PlaybackPart != "" && c.group.video.session.State().Playback.State == playback.Ready
+		return c.group.video != nil && c.group.video.session.State().PlaybackPart != "" && c.group.video.session.State().Playback.State == playback.Playing
 	})
 	v := c.group.video
-	if err := v.session.Play(); err != nil {
-		t.Fatal(err)
-	}
 	engines.engines[0].state.Position = 7 * time.Second
 	waitCore(t, c, func() bool {
 		return v.session.State().Playback.State == playback.Playing && v.session.State().Playback.Position == 7*time.Second

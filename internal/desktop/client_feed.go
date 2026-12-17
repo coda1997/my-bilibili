@@ -9,6 +9,7 @@ import (
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/catalog"
 	catalogview "my-bilibili/internal/desktop/catalog"
+	"my-bilibili/internal/desktop/controls"
 )
 
 const (
@@ -24,6 +25,8 @@ type gridBookmark struct {
 }
 
 type recommendationGrid struct {
+	save                      func(catalog.VideoID, string, bool)
+	openCreator               func(int64) error
 	available, live, eligible bool
 	list                      bool
 	filter                    int
@@ -60,6 +63,10 @@ type feedPresentation struct {
 	live, eligible, pending, hasVideos bool
 	canRefresh, canRetry               bool
 	openError                          catalog.Code
+}
+
+func (f feedPresentation) loading() bool {
+	return f.live && f.eligible && !f.hasVideos && (f.phase == catalog.RecommendationInitial || f.phase == catalog.RecommendationLoading || f.pending)
 }
 
 func (v *Client) SetRecommendations(cards []catalog.Summary, covers catalogview.CoverRenderer, open func(catalog.Entry) error) {
@@ -121,8 +128,10 @@ func (v *Client) SetRecommendationFeed(scope uint64, state catalog.Recommendatio
 	if scope != g.scope || !g.live || committed || g.eligible != eligible || changed {
 		g.batch++
 		g.all = slices.Clone(cards)
-		g.filter = 0
-		g.cards = g.all
+		if scope != g.scope || !g.live {
+			g.filter = 0
+		}
+		g.cards = controls.FilterDuration(g.all, g.filter)
 	}
 	g.available, g.live, g.eligible, g.scope = true, true, eligible, scope
 	g.state, g.notice, g.covers, g.open, g.refresh, g.retry = state, notice, covers, open, refresh, retry
@@ -145,6 +154,10 @@ func (v *Client) ShowRecommendations() {
 
 func (v *Client) VisibleCoverIDs() []string {
 	switch v.tab {
+	case historyTab:
+		if v.History != nil {
+			return v.History.VisibleCoverIDs()
+		}
 	case feedTab:
 		return v.feed.visibleCoverIDs()
 	case followingTab, cloudTab, laterTab, favoritesTab:
@@ -213,14 +226,12 @@ func (g *recommendationGrid) snapshot() feedPresentation {
 		canRetry:   g.state.Retryable && !g.state.Blocked && g.retry != nil,
 	}
 	switch {
-	case g.filter != 0 && len(g.cards) == 0 && g.state.Error == catalog.None && !g.state.Refreshing:
-		frame.status = "本批暂无符合条件的视频"
+	case frame.loading():
+		frame.status = "正在加载推荐视频…"
+	case g.filter != 0 && (!g.live || g.eligible) && !frame.hasVideos && g.state.Error == catalog.None:
+		frame.status = "本批暂无「" + controls.DurationLabel(g.filter) + "」的视频"
 	case !g.eligible:
 		frame.status = g.notice
-	case g.state.Phase == catalog.RecommendationInitial || g.state.Phase == catalog.RecommendationLoading:
-		frame.status = "正在加载推荐视频…"
-	case g.state.Refreshing:
-		frame.status = "正在更换推荐视频…"
 	case g.state.Phase == catalog.RecommendationEmpty:
 		frame.status = "暂无推荐视频"
 	case g.state.Error != catalog.None:
@@ -247,7 +258,10 @@ func (g *recommendationGrid) render(context *gui.Context, width, height float32,
 		const headingHeight = 44
 		gui.Row().Style(style.Width(width), style.Height(headingHeight), style.PaddingX(feedPadding), style.Align(style.Center), style.Gap(6)).Children(func() {
 			gui.DynamicOn(frame.Get, func(current feedPresentation) {
-				if current.hasVideos || current.filter != 0 {
+				if current.loading() {
+					controls.LoadingLabel(current.status)
+					gui.Box().Style(style.Grow(1))
+				} else if current.hasVideos || current.filter != 0 {
 					g.filters(current, closing)
 				} else {
 					gui.Box().Style(style.Grow(1))
@@ -257,15 +271,30 @@ func (g *recommendationGrid) render(context *gui.Context, width, height float32,
 				}
 			})
 		})
+		available := max(float32(1), height-headingHeight)
 		gui.DynamicOn(frame.Get, func(current feedPresentation) {
 			message := current.status
 			if current.openError != catalog.None {
 				message = contentMessage(current.openError)
 			}
-			if message != "" {
-				gui.Text(message).Key("client-feed-status").Style(style.Width(width), style.PaddingX(feedPadding),
-					style.Height(40), style.MaxLines(2), style.FontSize(13), style.TextColor(secondaryInk))
+			if message == "" {
+				return
 			}
+			if !current.hasVideos {
+				if current.loading() {
+					feedSkeleton(width, available, current.list)
+				} else if current.filter != 0 && (!current.live || current.eligible) && g.state.Error == catalog.None {
+					gui.Column().Style(style.Width(width), style.Height(available), style.Align(style.Center), style.Justify(style.Center), style.Gap(14)).Children(func() {
+						gui.Text(message).Style(style.FontSize(15), style.TextColor(style.Palette.Text))
+						gui.Button("查看全部").Style(style.Width(112), style.Height(32)).Disabled(closing).OnClick(func() { g.selectDuration(current, 0) })
+					})
+				} else {
+					browseMessage(width, available, homeIcon, message)
+				}
+				return
+			}
+			gui.Text(message).Key("client-feed-status").Style(style.Width(width), style.PaddingX(feedPadding),
+				style.Height(40), style.MaxLines(2), style.FontSize(13), style.TextColor(secondaryInk))
 		})
 		type viewport struct {
 			batch  uint64
@@ -280,11 +309,11 @@ func (g *recommendationGrid) render(context *gui.Context, width, height float32,
 				g.visible = false
 				return
 			}
-			available := height - headingHeight
+			gridHeight := available
 			if view.notice {
-				available -= 40
+				gridHeight -= 40
 			}
-			g.grid(context, width, max(1, available), closing)
+			g.grid(context, width, max(1, gridHeight), closing)
 		})
 	})
 }
@@ -295,12 +324,20 @@ func (g *recommendationGrid) controls(frame feedPresentation, closing bool) {
 	}
 	switch frame.phase {
 	case catalog.RecommendationReady, catalog.RecommendationEmpty:
-		button := gui.ButtonBase().Label("换一换").Key(fmt.Sprintf("client-feed-refresh-%d-%d", frame.scope, frame.revision)).
+		caption := "换一换"
+		if frame.filter != 0 && !frame.hasVideos {
+			caption = "换一批看看"
+		}
+		button := gui.ButtonBase().Label(caption).Key(fmt.Sprintf("client-feed-refresh-%d-%d", frame.scope, frame.revision)).
 			Style(style.Height(30), style.PaddingX(12), style.Gap(6), style.Align(style.Center), style.Background(style.Palette.Surface),
-				style.Radius(15), style.Hover(style.Background(style.Palette.SurfaceHover))).Disabled(closing || frame.pending || !frame.canRefresh)
+				style.Radius(15), controls.BrowseInteraction).Disabled(closing || frame.pending || !frame.canRefresh)
 		button.Children(func() {
-			gui.Icon(refreshIcon).Style(style.Size(14), style.TextColor(style.Palette.Text))
-			gui.Text("换一换").Style(style.FontSize(13), style.TextColor(style.Palette.Text))
+			if frame.pending && frame.hasVideos {
+				gui.Spinner().Label("正在更换推荐视频").Style(style.Size(14))
+			} else {
+				gui.Icon(refreshIcon).Style(style.Size(14), style.TextColor(style.Palette.Text))
+			}
+			gui.Text(caption).Style(style.FontSize(13), style.TextColor(style.Palette.Text))
 		})
 		if g.restoreRefresh && !frame.pending {
 			button.AutoFocus()
@@ -325,28 +362,35 @@ func (g *recommendationGrid) controls(frame feedPresentation, closing bool) {
 	}
 }
 
-func (g *recommendationGrid) grid(c *gui.Context, width, height float32, closing bool) {
-	columns := 2
+func feedDimensions(width float32, list bool) (columns int, cardWidth, cardHeight, coverHeight float32) {
+	columns = 2
 	if width >= 1020 {
 		columns = 4
 	} else if width >= 800 {
 		columns = 3
 	}
-	if g.list {
+	if list {
 		columns = 1
 	}
-	cardWidth := max(1, (width-2*feedPadding-feedGap*float32(columns-1))/float32(columns))
-	coverHeight := cardWidth * 9 / 16
-	cardHeight := coverHeight + 72
-	if g.list {
-		coverHeight = 108
-		cardHeight = 108
+	cardWidth = max(1, (width-2*feedPadding-feedGap*float32(columns-1))/float32(columns))
+	if list {
+		return columns, cardWidth, 108, 108
 	}
+	coverHeight = cardWidth * 9 / 16
+	return columns, cardWidth, coverHeight + 72, coverHeight
+}
+
+func (g *recommendationGrid) grid(c *gui.Context, width, height float32, closing bool) {
+	columns, cardWidth, cardHeight, coverHeight := feedDimensions(width, g.list)
 	pitch := cardHeight + feedGap
 	if g.scroll == nil {
 		g.scroll = gui.NewScrollState()
 	}
 	mark := g.restore
+	if mark == nil && g.columns != 0 && (columns != g.columns || pitch != g.pitch) {
+		previous := g.bookmark()
+		mark = &previous
+	}
 	g.visible, g.height, g.pitch, g.columns = true, height, pitch, columns
 	g.restore = nil
 	focus := -1
@@ -354,8 +398,12 @@ func (g *recommendationGrid) grid(c *gui.Context, width, height float32, closing
 		focus = g.index(mark.focus)
 		g.focusFallback = mark.focus != "" && focus == -1
 		if anchor := g.index(mark.anchor); anchor >= 0 {
-			if mark.columns == columns && mark.pitch == pitch {
-				g.scroll.ScrollTo(0, feedPadding+float32(anchor/columns)*pitch+mark.offset)
+			if mark.columns == columns && (mark.pitch == pitch || focus < 0) {
+				offset := mark.offset
+				if offset > 0 && pitch != mark.pitch {
+					offset *= (pitch - feedGap) / (mark.pitch - feedGap)
+				}
+				g.scroll.ScrollTo(0, feedPadding+float32(anchor/columns)*pitch+offset)
 			} else {
 				target := anchor
 				if focus >= 0 {
@@ -375,7 +423,14 @@ func (g *recommendationGrid) grid(c *gui.Context, width, height float32, closing
 		for start := 0; start < len(g.cards); start += columns {
 			gui.Row().Style(style.Gap(feedGap), style.Height(cardHeight), style.Shrink(0)).Children(func() {
 				for index := start; index < min(start+columns, len(g.cards)); index++ {
-					g.card(c, g.cards[index], cardWidth, cardHeight, coverHeight, closing, index == focus)
+					card := g.cards[index]
+					thumb := cardWidth
+					if g.list {
+						thumb = 192
+					}
+					cardWithSave(g.save, card, cardWidth, cardHeight, thumb, func() {
+						g.card(c, card, cardWidth, cardHeight, coverHeight, closing, index == focus)
+					})
 				}
 			})
 		}
@@ -385,9 +440,9 @@ func (g *recommendationGrid) grid(c *gui.Context, width, height float32, closing
 func (g *recommendationGrid) card(c *gui.Context, card catalog.Summary, width, height, coverHeight float32, closing, focus bool) {
 	palette := style.Palette
 	batch := g.batch
-	label := fmt.Sprintf("%s · %s · %s", card.Title, card.Creator, clockText(card.Duration))
+	label := fmt.Sprintf("%s · %s · %s", card.Title, card.Creator, controls.Clock(card.Duration))
 	item := gui.ButtonBase().Key("recommendation-"+string(card.ID)).Style(style.Width(width), style.Height(height), style.Radius(7),
-		style.Background(palette.Background), style.Hover(style.Background(palette.SurfaceHover))).
+		style.Background(palette.Background), controls.BrowseInteraction).
 		Role(gui.RoleButton).Label(label).Disabled(closing || g.open == nil).FocusRing(true).FocusRingOffset(-1)
 	if focus {
 		item.AutoFocus(gui.FocusOptions{PreventScroll: true})
@@ -397,9 +452,9 @@ func (g *recommendationGrid) card(c *gui.Context, card catalog.Summary, width, h
 			gui.Row().Style(style.Width(width), style.Gap(16), style.Align(style.Center)).Children(func() {
 				videoThumbnail(c, g.covers, card, 192, coverHeight)
 				gui.Column().Style(style.Gap(8)).Children(func() {
-					cardCaption(card, width-208)
+					g.cardCaption(card, width-208)
 					if progress := g.progress[card.ID]; progress != "" {
-						gui.Text(progress).Style(style.PaddingX(37), style.FontSize(12), style.TextColor(selectedInk))
+						gui.Text(progress).Style(style.MaxWidth(width-208), style.SingleLine(true), style.PaddingLeft(37), style.FontSize(12), style.TextColor(selectedInk)).TooltipTruncated()
 					}
 				})
 			})
@@ -407,7 +462,14 @@ func (g *recommendationGrid) card(c *gui.Context, card catalog.Summary, width, h
 		}
 		gui.Column().Style(style.Width(width), style.Height(height), style.Gap(9)).Children(func() {
 			videoThumbnail(c, g.covers, card, width, coverHeight)
-			cardCaption(card, width)
+			labelWidth := width - 12
+			if g.save != nil {
+				labelWidth -= 68
+			}
+			if progress := g.progress[card.ID]; progress != "" {
+				gui.Text(progress).Style(style.Position(style.Absolute), style.Top(6), style.Left(6), style.MaxWidth(labelWidth), style.SingleLine(true), style.Padding(3, 6), style.FontSize(12), style.TextColor(style.Hex("#ffffff")), style.Background(style.RGBA(10, 10, 14, .78)), style.Radius(5)).TooltipTruncated()
+			}
+			g.cardCaption(card, width)
 		})
 	})
 	item.OnClick(func() {
@@ -425,40 +487,17 @@ func (g *recommendationGrid) card(c *gui.Context, card catalog.Summary, width, h
 	})
 }
 
-func (g *recommendationGrid) filters(frame feedPresentation, closing bool) {
-	for index, filter := range []struct {
-		label      string
-		start, end time.Duration
-	}{
-		{"全部", 0, 0},
-		{"10 分钟内", 0, 10 * time.Minute},
-		{"10–30 分钟", 10 * time.Minute, 30 * time.Minute},
-		{"30 分钟以上", 30 * time.Minute, 0},
-	} {
-		active := index == frame.filter
-		button := gui.ButtonBase().Label(filter.label).AccessSelected(active).Disabled(closing).Style(style.Height(29),
-			style.PaddingX(10), style.Radius(15), style.Align(style.Center), style.Hover(style.Background(style.Palette.SurfaceHover)))
-		color := style.Palette.Text
-		if active {
-			button.Style(style.Background(style.Palette.Text))
-			color = style.Palette.Background
-		}
-		button.Children(func() { gui.Text(filter.label).Style(style.FontSize(13), style.TextColor(color)) })
-		button.OnClick(func() {
-			if frame.batch != g.batch || active {
-				return
-			}
-			g.filter = index
-			g.cards = nil
-			for _, card := range g.all {
-				d := card.Duration
-				if d >= filter.start && (filter.end == 0 || d < filter.end) {
-					g.cards = append(g.cards, card)
-				}
-			}
-			g.changeLayout()
-		})
+func (g *recommendationGrid) selectDuration(frame feedPresentation, index int) {
+	if frame.batch != g.batch || index == g.filter {
+		return
 	}
+	g.filter = index
+	g.cards = controls.FilterDuration(g.all, index)
+	g.changeLayout()
+}
+
+func (g *recommendationGrid) filters(frame feedPresentation, closing bool) {
+	controls.DurationFilters(frame.filter, closing, func(index int) { g.selectDuration(frame, index) })
 	gui.Box().Style(style.Grow(1))
 	gui.Row().Style(style.Padding(3), style.Background(style.Palette.Surface), style.Radius(17)).Children(func() {
 		for i, option := range []struct {
@@ -473,7 +512,9 @@ func (g *recommendationGrid) filters(frame feedPresentation, closing bool) {
 			b.OnClick(func() {
 				if frame.batch == g.batch && g.list != list {
 					g.list = list
-					g.changeLayout()
+					g.batch++
+					g.error = catalog.None
+					g.publish()
 				}
 			})
 		}
@@ -495,34 +536,60 @@ func videoThumbnail(c *gui.Context, covers catalogview.CoverRenderer, card catal
 		}
 		label := style.Of(style.Position(style.Absolute), style.Bottom(6), style.Padding(2, 5), style.Radius(4),
 			style.FontSize(11), style.Background(style.RGBA(0, 0, 0, .65)), style.TextColor(style.Hex("#ffffff")))
-		gui.Text(clockText(card.Duration)).Style(label, style.Right(6))
-		if card.Views > 0 && width >= 180 {
-			gui.Text(viewCount(card.Views)).Style(label, style.Left(6))
+		gui.Text(controls.Clock(card.Duration)).Style(label, style.Right(6))
+		if width >= 180 && (card.Views > 0 || card.Danmaku > 0) {
+			stats := ""
+			if card.Views > 0 {
+				stats = controls.ViewCount(card.Views)
+			}
+			if card.Danmaku > 0 {
+				if stats != "" {
+					stats += " · "
+				}
+				stats += fmt.Sprintf("%d 弹幕", card.Danmaku)
+			}
+			gui.Text(stats).Style(label, style.Left(6), style.MaxWidth(width-82), style.SingleLine(true)).TooltipTruncated()
 		}
 	})
 }
 
-func viewCount(n int64) string {
-	if n >= 100000000 {
-		return fmt.Sprintf("%.1f 亿播放", float64(n)/1e8)
-	}
-	if n >= 10000 {
-		return fmt.Sprintf("%.1f 万播放", float64(n)/1e4)
-	}
-	return fmt.Sprintf("%d 播放", n)
-}
-
-func cardCaption(card catalog.Summary, width float32) {
+func (g *recommendationGrid) cardCaption(card catalog.Summary, width float32) {
 	gui.Row().Style(style.Width(width), style.Gap(9), style.Align(style.Start)).Children(func() {
-		creatorMark(card.Creator, 28)
+		creatorAction(card.Creator, card.CreatorID, g.openCreator, true, func() { creatorMark(card.Creator, 28) })
 		textWidth := max(width-38, 1)
 		gui.Column().Style(style.Width(textWidth), style.Gap(4)).Children(func() {
-			gui.Text(card.Title).Style(style.Width(textWidth), style.MaxLines(2), style.FontSize(14), style.FontWeight(style.Semibold), style.TextColor(style.Palette.Text))
+			gui.Text(card.Title).TooltipTruncated().Style(style.Width(textWidth), style.MaxLines(2), style.FontSize(14), style.FontWeight(style.Semibold), style.TextColor(style.Palette.Text))
 			by := card.Creator
 			if card.Published > 0 {
 				by += " · " + time.Unix(card.Published, 0).Format("2006-01-02")
 			}
-			gui.Text(by).Style(style.Width(textWidth), style.SingleLine(true), style.FontSize(12), style.TextColor(secondaryInk))
+			creatorAction(card.Creator, card.CreatorID, g.openCreator, false, func() {
+				gui.Text(by).Style(style.Width(textWidth), style.SingleLine(true), style.FontSize(12), style.TextColor(secondaryInk)).TooltipTruncated()
+			})
 		})
 	})
+}
+
+func (v *Client) localProgress() map[catalog.VideoID]string {
+	progress := make(map[catalog.VideoID]string)
+	if v.LocalHistory == nil {
+		return progress
+	}
+	for _, record := range v.LocalHistory() {
+		id := record.Ref.Video
+		if _, found := progress[id]; found {
+			continue
+		}
+		label := "看到 " + controls.Clock(record.Position)
+		if record.Completed {
+			label = "已看完"
+		} else if record.Position < time.Second {
+			label = "刚开始看"
+		}
+		if record.PartTitle != "" && record.PartTitle != record.Title {
+			label += " · " + record.PartTitle
+		}
+		progress[id] = label
+	}
+	return progress
 }

@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-16.
+Updated 2026-12-17.
 
 - [PR #28](https://github.com/coda1997/my-bilibili/pull/28) merged the MyGo
   upgrade, desktop verification workflow, shared catalog failure codes and
@@ -13,7 +13,9 @@ Updated 2026-12-16.
   mode. The player can request up to 12 related videos and the first 20
   top-level comments. Both public reads worked during live macOS checks.
 - Signed-in users can browse followed videos, cloud history, watch later and
-  their own favorite folders in the local build. These pages are read-only.
+  their own favorite folders in the local build. Home recommendations, related
+  videos and the player offer adding or removing a video in a chosen favorite
+  folder or watch later.
   History and watch later can resume a video from a recorded part and time.
   Scrolling danmaku shares one presentation clock. Same-direction comments
   can reuse a lane with eight logical pixels of clearance and a global limit
@@ -40,6 +42,37 @@ each need separate approval. P0, Phase 3, `0028` and `0029` are complete.
 
 ## Verification and availability
 
+**December 17, signed-in macOS checks.** From the home feed, adding a video
+to the default favorite folder and removing it both worked. Watch later
+initially needed a manual recheck after each change. The client now reads
+the list again if it still shows the previous state after a successful
+change. A second live check confirmed both adding and removing a video
+without manual intervention. Reopening each menu confirmed the original
+membership after the tests.
+
+**December 17, local interaction updates.** Reopening a video from the feed,
+search or favorites resumes the latest unfinished local part. Back retraces
+related videos before returning to the list. Audio level and mute carry over
+between videos. The compact player stays visible while reading comments.
+Duration filters survive feed refreshes. Search filters and sorts the loaded
+pages and shows the submitted query. Creator links open the public submissions
+page in the default browser. Local history uses available artwork and creator
+names from the current catalog session.
+
+**December 16, local UI polish.** Recommendations, favorites and cloud history
+show card placeholders on first load. Refresh and search pagination keep the
+current viewport in place. Changing the recommendation layout retains the
+visible video. The sidebar keeps the same width across tabs. A single history
+page opens on this device's progress and can switch to Bilibili's read-only
+history. The client saves playback progress on this device only.
+Opening a video starts playback automatically. The search field accepts
+keywords, BV/av identifiers and canonical video links. The seek bar and clock
+hold the requested position while the player catches up.
+In the main client, bottom comments clear the measured controls both before
+first play and after pausing. A native macOS run with a synthetic fixed comment
+verified both states at the same two-second position. The standalone fixture
+player still dims bottom comments under its own controls.
+
 **December 16, live macOS checks.** A temporary native harness isolated guest
 and signed-in sessions and used disposable local history. Both feeds loaded,
 refreshed and restored the scroll position after playback. Favorite folders,
@@ -58,7 +91,7 @@ navigation, resume, stale requests and sign-out. Tagged race tests, MyGo UI
 vet and four cross-build targets passed. After timeouts entering fullscreen
 while locked, all seven macOS `preview-smoke` stages passed 169 automated
 checks on the unlocked Mac. Independent review confirmed Chinese glyphs for
-both parts. The paused controls still dim bottom-fixed comments.
+both parts.
 
 With the shared clock and lane reuse, the danmaku, fullscreen, full playback
 and client stages passed 128 checks. In a local MyGo benchmark with 16 warm

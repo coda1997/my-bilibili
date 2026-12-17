@@ -95,10 +95,13 @@ func text(raw json.RawMessage) (string, bool) {
 }
 
 func decodeEnvelope(body []byte) (envelope, error) {
-	return decodeResponse(body, false)
+	return decodeResponse(body, Nav)
 }
 
-func decodeResponse(body []byte, related bool) (envelope, error) {
+// A write receipt may carry only a status code. Reads require their payload.
+const saveReceipt Route = 0
+
+func decodeResponse(body []byte, route Route) (envelope, error) {
 	var result envelope
 	if !validJSON(body) {
 		return result, catalog.InvalidResponse
@@ -112,7 +115,7 @@ func decodeResponse(body []byte, related bool) (envelope, error) {
 		return result, catalog.InvalidResponse
 	}
 	data := bytes.TrimSpace(fields["data"])
-	if related && result.code == 0 {
+	if route == Related && result.code == 0 {
 		// Only this route returns a top-level array, decoded by the catalog.
 		if !bytes.HasPrefix(data, []byte("[")) {
 			return result, catalog.InvalidResponse
@@ -121,7 +124,7 @@ func decodeResponse(body []byte, related bool) (envelope, error) {
 		if result.data, ok = object(data); !ok {
 			return result, catalog.InvalidResponse
 		}
-	} else if result.code == 0 {
+	} else if result.code == 0 && route != saveReceipt {
 		return result, catalog.InvalidResponse
 	}
 	for _, fields := range []map[string]json.RawMessage{fields, result.data} {
@@ -158,7 +161,7 @@ func (s *Scope) acceptJSON(ctx context.Context, route Route, body []byte) (envel
 
 // Feed preparation shares envelope validation but not P0 error classification.
 func (s *Scope) acceptJSONResponse(ctx context.Context, route Route, body []byte, recommendations bool) (envelope, error) {
-	value, err := decodeResponse(body, route == Related)
+	value, err := decodeResponse(body, route)
 	if err != nil {
 		return value, err
 	}
@@ -174,7 +177,7 @@ func (s *Scope) acceptJSONResponse(ctx context.Context, route Route, body []byte
 	}
 	if route != Nav && route != LibraryAccount {
 		if code := classify(value.code); code != catalog.None {
-			if (route == Recommendations || route.library()) && code == catalog.LoginRequired {
+			if (route == Recommendations || route.library() || route == saveReceipt) && code == catalog.LoginRequired {
 				return value, s.expireSession(ctx)
 			}
 			return value, code

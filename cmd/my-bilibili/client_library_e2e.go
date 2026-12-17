@@ -5,37 +5,123 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 
 	"my-bilibili/internal/catalog"
 )
 
-func syntheticLibrary(req *http.Request) (*http.Response, error) {
+func (s *syntheticClientRoutes) syntheticSave(req *http.Request) (*http.Response, error) {
+	if s.scene != signedInRecommendations || req.URL.Host != "api.bilibili.com" || req.URL.RawQuery != "" ||
+		req.Header.Get("Cookie") != syntheticClientCookie || req.Header.Get("Content-Type") != "application/x-www-form-urlencoded" ||
+		req.ParseForm() != nil || req.PostForm.Get("csrf") != syntheticToken {
+		return nil, catalog.Invalid
+	}
+	form := req.PostForm
+	var aid, folder int
+	var save bool
+	switch req.URL.Path {
+	case "/x/v3/fav/resource/deal":
+		if len(form) != 4 || form.Get("type") != "2" {
+			return nil, catalog.Invalid
+		}
+		aid, _ = strconv.Atoi(form.Get("rid"))
+		save = form.Has("add_media_ids")
+		key := "del_media_ids"
+		if save {
+			key = "add_media_ids"
+		}
+		folder, _ = strconv.Atoi(form.Get(key))
+		if folder != 11 && folder != 12 {
+			return nil, catalog.Invalid
+		}
+	case "/x/v2/history/toview/add", "/x/v2/history/toview/del":
+		if len(form) != 2 {
+			return nil, catalog.Invalid
+		}
+		aid, _ = strconv.Atoi(form.Get("aid"))
+		save = req.URL.Path == "/x/v2/history/toview/add"
+	default:
+		return nil, catalog.Invalid
+	}
+	if aid <= 0 || aid > s.limit() {
+		return nil, catalog.Invalid
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.membership == nil {
+		s.membership = make(map[[2]int]bool)
+	}
+	s.membership[[2]int{folder, aid}] = save
+	return syntheticEnvelope(nil)
+}
+
+func (s *syntheticClientRoutes) containsVideo(folder, aid int) bool {
+	if saved, changed := s.membership[[2]int{folder, aid}]; changed {
+		return saved
+	}
+	switch folder {
+	case 11:
+		return aid <= 12
+	case 12:
+		return aid >= 5 && aid <= 10
+	default:
+		return aid <= 24
+	}
+}
+
+func (s *syntheticClientRoutes) syntheticLibrary(req *http.Request) (*http.Response, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	q := req.URL.Query()
 	path := req.URL.Path
 	if path == "/x/v3/fav/folder/created/list-all" {
 		if q.Get("up_mid") != "42" {
 			return nil, catalog.Invalid
 		}
-		return syntheticEnvelope(map[string]any{"count": 2, "list": []any{
-			map[string]any{"id": 11, "title": "默认收藏夹"}, map[string]any{"id": 12, "title": "周末片单"},
-		}})
+		folders := []map[string]any{{"id": 11, "title": "默认收藏夹"}, {"id": 12, "title": "周末片单"}}
+		if q.Has("rid") {
+			aid, err := strconv.Atoi(q.Get("rid"))
+			if err != nil || aid <= 0 || q.Get("type") != "2" {
+				return nil, catalog.Invalid
+			}
+			for i, folder := range folders {
+				folder["fav_state"] = 0
+				if s.containsVideo(11+i, aid) {
+					folder["fav_state"] = 1
+				}
+			}
+		}
+		return syntheticEnvelope(map[string]any{"count": 2, "list": folders})
 	}
 	first, count := 1, 8
-	if q.Has("offset") || q.Has("max") || q.Get("pn") == "2" {
-		first = 9
-		count = 4
+	if q.Has("offset") || q.Has("max") {
+		first, count = 9, 4
 	}
-	if path == "/x/v2/history/toview" {
-		count = 24
-	}
-	if q.Get("media_id") == "12" {
-		first = 5
-		count = 6
+	var videos []int
+	more := false
+	if path == "/x/v2/history/toview" || path == "/x/v3/fav/resource/list" {
+		folder, _ := strconv.Atoi(q.Get("media_id"))
+		for n := 1; n <= s.limit(); n++ {
+			if s.containsVideo(folder, n) {
+				videos = append(videos, n)
+			}
+		}
+		if folder != 0 {
+			if q.Get("pn") == "2" {
+				videos = videos[min(8, len(videos)):]
+			}
+			more = len(videos) > 8
+			videos = videos[:min(8, len(videos))]
+		}
+	} else {
+		for n := first; n < first+count; n++ {
+			videos = append(videos, n)
+		}
 	}
 	data := map[string]any{}
 	key := "list"
 	rows := []any{}
-	for n := first; n < first+count; n++ {
+	for _, n := range videos {
 		title := fmt.Sprintf("原创测试视频 %02d", n)
 		owner := map[string]any{"name": "测试 UP 主"}
 		pic := fmt.Sprintf("https://i0.hdslb.com/bfs/archive/synthetic_%d.png", n)
@@ -60,7 +146,7 @@ func syntheticLibrary(req *http.Request) (*http.Response, error) {
 			rows = append(rows, map[string]any{"bvid": syntheticBV(n), "title": title, "owner": owner, "duration": 30, "pic": pic, "progress": progress, "cid": n*100 + 1})
 		case "/x/v3/fav/resource/list":
 			key = "medias"
-			data["has_more"] = first == 1
+			data["has_more"] = more
 			rows = append(rows, map[string]any{"type": 2, "bvid": syntheticBV(n), "title": title, "upper": owner, "duration": 30, "cover": pic})
 		}
 	}

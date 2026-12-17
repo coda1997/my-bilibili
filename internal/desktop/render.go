@@ -20,17 +20,21 @@ var (
 )
 
 type playerMount struct {
+	shortcuts     func() bool
 	window        *gui.Context
 	current       *gui.Signal[playerPresentation]
 	visible       *gui.Signal[bool]
+	controls      gui.Element
+	letterbox     float32
 	position      *gui.Signal[time.Duration]
+	seekDeadline  time.Time
 	width, height float32
 }
 
 type playerPresentation struct {
 	app.State
 	full, real, theater, retryDanmaku bool
-	comments                          bool
+	comments, danmakuVisible          bool
 	result                            *WatchResult
 	danmaku                           *danmakuview.View
 	seekEpoch                         uint64
@@ -51,7 +55,7 @@ func (v *View) presentation(state app.State) playerPresentation {
 	}
 	return playerPresentation{
 		State: state, theater: v.theater, comments: comments, result: result, full: v.Fullscreen(), real: v.RealContent, retryDanmaku: v.RetryDanmaku != nil,
-		danmaku: v.Danmaku, seekEpoch: v.seekEpoch, actionError: v.lastError, contentError: v.lastContentError,
+		danmaku: v.Danmaku, danmakuVisible: v.Danmaku != nil && v.Danmaku.Settings().Visible, seekEpoch: v.seekEpoch, actionError: v.lastError, contentError: v.lastContentError,
 		danmakuError: v.DanmakuError, prefetchError: v.DanmakuPrefetchError, danmakuActionError: v.lastDanmakuError,
 	}
 }
@@ -95,7 +99,7 @@ func (v *View) render(window *gui.Context, width, height float32, shortcuts func
 		v.mount.current.Peek().Video.ID != state.Video.ID || !v.now().Before(v.pendingClick)) {
 		v.clearClick()
 	}
-	mount := &playerMount{window: window, position: gui.NewSignal(state.Playback.Position)}
+	mount := &playerMount{shortcuts: shortcuts, window: window, position: gui.NewSignal(state.Playback.Position)}
 	v.mount = mount
 	v.controlsHeld = false
 	v.partsOpen, v.speedOpen = gui.NewSignal(false), gui.NewSignal(false)
@@ -157,6 +161,10 @@ func (v *View) Refresh() {
 		return
 	}
 	state := v.Player.State()
+	previous := mount.current.Peek()
+	if previous.danmakuError != v.DanmakuError || previous.prefetchError != v.DanmakuPrefetchError {
+		v.lastDanmakuError = catalog.None
+	}
 	if !partsReady(state) || v.RealContent && len(state.Video.Parts) < 2 {
 		v.partsOpen.Set(false)
 	}
@@ -169,17 +177,27 @@ func (v *View) Refresh() {
 	if !v.RealContent || !qualityReady(state) || state.PlaybackPart != v.qualityPart || state.Playback.Generation != v.generation {
 		v.qualityOpen.Set(false)
 	}
-	if state.Playback.Duration != mount.current.Peek().Playback.Duration {
+	if state.Playback.Duration != previous.Playback.Duration || state.Playback.Generation != v.generation ||
+		state.PlaybackPart != v.qualityPart || !seekable(state) {
 		v.seek.pressed = false
+		mount.seekDeadline = time.Time{}
 	}
 	v.sample(state)
+	v.sampleSeek(state)
 	mount.position.Set(state.Playback.Position)
-	v.seek.sample(seekSample(state))
 	v.volume.sample(state.Volume)
 	mount.current.Set(v.presentation(state))
 	mount.visible.Set(v.overlayVisible(state))
 	if v.Danmaku != nil && !state.Resuming {
-		v.Danmaku.Refresh(state.Playback, mount.width, mount.height)
+		var inset float32
+		if v.RealContent && (state.Playback.State == playback.Paused || state.Playback.State == playback.Ready) {
+			// The controls can wrap in a narrow window. Only reserve the part
+			// that overlaps the picture, leaving the black bars available.
+			if overlap := mount.controls.LayoutBounds().H - mount.letterbox; overlap > 0 {
+				inset = overlap + 6
+			}
+		}
+		v.Danmaku.RefreshWithInset(state.Playback, mount.width, mount.height, inset)
 	}
 }
 
@@ -264,6 +282,7 @@ func (v *View) player(width, height float32, fullscreen, partsMenu bool) {
 		}, func(key surfaceKey) {
 			w, h := key.size.Width, key.size.Height
 			mount.width, mount.height = w, h
+			mount.letterbox = (height - h) / 2
 			gui.Box().Style(style.Position(style.Absolute), style.Left((width-w)/2), style.Top((height-h)/2),
 				style.Width(w), style.Height(h)).Children(func() {
 				if v.Surface != nil {
@@ -292,6 +311,7 @@ func (v *View) player(width, height float32, fullscreen, partsMenu bool) {
 					controls.Style(style.Padding(6, 12, 9, 12), style.Gap(2), style.Background(style.RGBA(10, 10, 14, .76)))
 				}
 				controls.Children(func() { v.transport(max(float32(1), width-24), partsMenu) })
+				mount.controls = controls
 				var hovered, focused bool
 				controls.OnHover(func(inside bool) {
 					hovered = inside

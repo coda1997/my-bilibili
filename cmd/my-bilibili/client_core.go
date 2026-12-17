@@ -57,6 +57,7 @@ type clientCore struct {
 	navigationError catalog.Code
 	openError       catalog.Code
 	settings        danmaku.Settings
+	audio           app.AudioSettings
 	lastPlayback    playback.Snapshot
 
 	visit             uint64
@@ -195,6 +196,9 @@ func (c *clientCore) Tick() {
 func (c *clientCore) ownerChannels() []<-chan struct{} {
 	owners := []<-chan struct{}{c.account.Done(), c.history.Done(), c.config.service.Done()}
 	if g := c.group; g != nil {
+		if g.saving != nil {
+			owners = append(owners, g.saving.done)
+		}
 		if r := g.library.pending; r != nil {
 			owners = append(owners, r.done)
 		}

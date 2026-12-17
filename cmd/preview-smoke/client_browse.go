@@ -152,15 +152,15 @@ func browseResumedNearBack(before, resumed clientObserved) bool {
 		absDuration(resumed.Playback.Position-before.Playback.Position) <= 750*time.Millisecond
 }
 
-func (c *client) browseReady(ctx context.Context, prior clientObserved, card, parts int) (clientObserved, error) {
+func (c *client) browseReady(ctx context.Context, prior clientObserved, card, part, parts int) (clientObserved, error) {
 	current, err := c.clientUntil(ctx, 10*time.Second, func(o clientObserved) bool {
-		return clientReady(o) && o.Navigation > prior.Navigation && o.PlaybackPart == 1 && o.Parts == parts && !o.DesiredPlaying
+		return clientPlaying(o) && o.Navigation > prior.Navigation && o.PlaybackPart == part && o.Parts == parts
 	})
 	if err != nil {
 		return current, err
 	}
 	_, err = c.browseTreeUntil(ctx, func(tree treeResult) bool {
-		return matchesBrowseMedia(tree, card, 1, current)
+		return matchesBrowseMedia(tree, card, part, current)
 	})
 	return current, err
 }
@@ -258,7 +258,7 @@ func (c *client) clientBrowseScene(ctx context.Context, dir string, r *report) e
 	if err = c.browseClick(ctx, tree, mark.anchor, mark.viewport); err != nil {
 		return err
 	}
-	current, err := c.browseReady(ctx, initial, selected, 2)
+	current, err := c.browseReady(ctx, initial, selected, 1, 2)
 	if err != nil {
 		return fmt.Errorf("wheel card open: %w", err)
 	}
@@ -267,9 +267,6 @@ func (c *client) clientBrowseScene(ctx context.Context, dir string, r *report) e
 	}
 	if err = c.key(ctx, "Escape"); err != nil {
 		return err
-	}
-	if _, err = c.clientPlay(ctx); err != nil {
-		return fmt.Errorf("browse first part Play: %w", err)
 	}
 	current, err = c.browseMotion(ctx, dir, "browse-part1", w, selected, 1)
 	if err != nil {
@@ -341,18 +338,25 @@ func (c *client) clientBrowseScene(ctx context.Context, dir string, r *report) e
 	if err = c.key(ctx, "Enter"); err != nil {
 		return err
 	}
-	reopened, err := c.browseReady(ctx, drained, selected, 2)
+	reopened, err := c.browseReady(ctx, drained, selected, 2, 2)
 	if err != nil {
 		return fmt.Errorf("browse keyboard reopened focused card: %w", err)
+	}
+	if !browseResumedNearBack(beforeBack, reopened) {
+		return fmt.Errorf("card reopened at %s, expected near %s", reopened.Playback.Position, beforeBack.Playback.Position)
 	}
 	if err = c.act(ctx, "e2e-narrow"); err != nil {
 		return err
 	}
 	if _, err = c.browseTreeUntil(ctx, func(tree treeResult) bool {
 		bar, err := uniqueNode(tree.Nodes, "client-toolbar")
-		return err == nil && math.Abs(bar.Bounds.Width-800) <= 1 && matchesBrowseMedia(tree, selected, 1, reopened)
+		return err == nil && math.Abs(bar.Bounds.Width-800) <= 1 && matchesBrowseMedia(tree, selected, 2, reopened)
 	}); err != nil {
 		return fmt.Errorf("browse compact player: %w", err)
+	}
+	beforeBack, err = c.clientUntil(ctx, 3*time.Second, func(o clientObserved) bool { return clientProgressed(reopened, o) && o.PlaybackPart == 2 })
+	if err != nil {
+		return fmt.Errorf("reopened part did not advance: %w", err)
 	}
 	if err = c.clientAction(ctx, "client-back"); err != nil {
 		return err
@@ -381,7 +385,7 @@ func (c *client) clientBrowseScene(ctx context.Context, dir string, r *report) e
 	if err = c.browseClick(ctx, tree, browseCardKey(18), compact.viewport); err != nil {
 		return err
 	}
-	single, err := c.browseReady(ctx, reopened, 18, 1)
+	single, err := c.browseReady(ctx, reopened, 18, 1, 1)
 	if err != nil {
 		return fmt.Errorf("browse single-part open: %w", err)
 	}
@@ -394,7 +398,7 @@ func (c *client) clientBrowseScene(ctx context.Context, dir string, r *report) e
 			return errors.New("single part exposed a multiple-part control")
 		}
 	}
-	r.passClient("browse-reflow-single-part", "Enter activates restored card; resize to 800pt restores focus by identity, and card 18 has no second part controls", single)
+	r.passClient("browse-reflow-single-part", "Enter resumes the second part near the saved position; resize to 800pt restores focus by identity, and card 18 has no second part controls", single)
 	if err = c.clientAction(ctx, "client-back"); err != nil {
 		return err
 	}
@@ -425,7 +429,7 @@ func (c *client) clientBrowseScene(ctx context.Context, dir string, r *report) e
 	if err = c.clientText(ctx, "client-search-text", "www.bilibili.com/video/BV0000000001"); err != nil {
 		return err
 	}
-	if err = c.clientAction(ctx, "client-open-submit"); err != nil {
+	if err = c.clientAction(ctx, "client-search-submit"); err != nil {
 		return err
 	}
 	if _, err = c.browseTreeUntil(ctx, func(tree treeResult) bool {
@@ -436,7 +440,7 @@ func (c *client) clientBrowseScene(ctx context.Context, dir string, r *report) e
 	}); err != nil {
 		return errors.New("invalid toolbar open changed the accepted visit")
 	}
-	if err = c.clientText(ctx, "client-search-text", "BV0000000001"); err != nil {
+	if err = c.clientText(ctx, "client-search-text", "测试视频"); err != nil {
 		return err
 	}
 	if err = c.key(ctx, "CmdOrCtrl+F"); err != nil {
@@ -460,9 +464,9 @@ func (c *client) clientBrowseScene(ctx context.Context, dir string, r *report) e
 		return o.SearchPhase == catalog.SearchReady && o.SearchCalls == resumed.SearchCalls+1 && o.Results > 0 && browseDrained(o, resumed.Navigation)
 	})
 	if err != nil {
-		return fmt.Errorf("browse BV keyword Search (navigation=%d phase=%s calls=%d playback=%s resources=%v): %w",
+		return fmt.Errorf("browse keyword Search (navigation=%d phase=%s calls=%d playback=%s resources=%v): %w",
 			last.Navigation, last.SearchPhase, last.SearchCalls, last.Playback.State, last.Resources, err)
 	}
-	r.passClient("browse-toolbar-explicit-verb", "invalid Open leaves playback and request counts unchanged; Enter searches BV keyword and retires the visit", search)
+	r.passClient("browse-toolbar-unified-search", "invalid link preserves playback and request counts. Enter searches a keyword and retires the visit", search)
 	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"runtime"
+	"strconv"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -49,6 +50,17 @@ type clientApplication struct {
 	reported                       bool
 }
 
+func (a *clientApplication) windowOptions() mygo.WindowOptions {
+	window := mygo.WindowOptions{Title: "My Bilibili", Width: 1120, Height: 760, MinWidth: 800, MinHeight: 600, Content: gui.View(a.render)}
+	if runtime.GOOS == "darwin" {
+		window.TitleBarStyle = mygo.TitleBarHiddenInset
+		// MyGo positions the top-left corner of the 14 pt close button.
+		window.TrafficLightPosition = &mygo.Point{X: 19, Y: (desktop.ToolbarHeight - 14) / 2}
+		window.Vibrancy = mygo.VibrancySidebar
+	}
+	return window
+}
+
 func runClient(resources string, options clientOptions) error {
 	backend, err := composeClient(resources, options)
 	if err != nil {
@@ -71,6 +83,14 @@ func runClient(resources string, options clientOptions) error {
 			return
 		}
 		a.wireShell()
+		if backend.verify == nil {
+			a.shell.OpenCreator = func(id int64) error {
+				if id <= 0 || core.closing {
+					return catalog.Invalid
+				}
+				return mygo.Shell.OpenExternal("https://space.bilibili.com/" + strconv.FormatInt(id, 10) + "/upload/video")
+			}
+		}
 		var accountController accountview.PaneController = clientAccountController{core}
 		if backend.verify != nil {
 			accountController = backend.verify.AccountController(accountController)
@@ -85,12 +105,7 @@ func runClient(resources string, options clientOptions) error {
 			mygo.App.Quit()
 			return
 		}
-		window := mygo.WindowOptions{Title: "My Bilibili", Width: 1120, Height: 760, MinWidth: 800, MinHeight: 600, Content: gui.View(a.render)}
-		if runtime.GOOS == "darwin" {
-			window.TitleBarStyle = mygo.TitleBarHiddenInset
-			window.Vibrancy = mygo.VibrancySidebar
-		}
-		a.window = mygo.NewWindow(window)
+		a.window = mygo.NewWindow(a.windowOptions())
 		a.window.OnEnterFullScreen(a.refresh)
 		a.window.OnLeaveFullScreen(a.refresh)
 		a.window.OnClose(func(e *mygo.CloseEvent) {
@@ -274,6 +289,7 @@ func (a *clientApplication) syncViews() {
 	if g.feed != nil {
 		a.syncFeed()
 	}
+	a.syncSaved(g)
 	a.syncLibrary(g)
 	if request := a.core.lastRequest; request != nil && a.core.openError != catalog.None {
 		a.shell.OpenFailed(request.id, a.core.openError, true)
@@ -291,6 +307,10 @@ func (a *clientApplication) syncViews() {
 		a.shell.OpenFailed(v.navigation, state.DetailError, true)
 		a.mounted = nil
 		return
+	}
+	if a.shell.History != nil && !v.historyMedia && state.PlaybackPart != "" {
+		a.shell.History.RememberVideo(state.Video, scopeCoverView{g})
+		v.historyMedia = true
 	}
 	if a.mounted != v {
 		a.mounted = v
@@ -312,6 +332,7 @@ func (a *clientApplication) syncViews() {
 			}
 		}
 		v.player.RetryDanmaku = a.core.RetryDanmaku
+		v.player.OpenCreator = a.shell.OpenCreator
 		v.player.Panel = a.watchPanel(g, v)
 	}
 	v.player.DanmakuError = v.loaderError

@@ -60,14 +60,15 @@ type preparedFrame struct {
 }
 
 type overlayMount struct {
-	window  *gui.Context
-	surface gui.Element
-	sample  playback.Snapshot
-	frame   preparedFrame
-	size    *gui.Signal[gui.Size]
-	failed  *gui.Signal[bool]
-	motion  *gui.FrameLoop
-	clock   danmakuClock
+	window      *gui.Context
+	bottomInset float32
+	surface     gui.Element
+	sample      playback.Snapshot
+	frame       preparedFrame
+	size        *gui.Signal[gui.Size]
+	failed      *gui.Signal[bool]
+	motion      *gui.FrameLoop
+	clock       danmakuClock
 }
 
 type View struct {
@@ -216,9 +217,16 @@ func (v *View) prepare(snapshot playback.Snapshot, width, height float32) prepar
 	if snapshot.State == playback.Closed {
 		v.Close()
 	}
-	frame, err := v.timeline.Frame(snapshot, float64(width), float64(height))
+	usableHeight := height
+	if v.mount != nil && v.mount.bottomInset > 0 {
+		usableHeight = max(0, height-v.mount.bottomInset)
+	}
+	frame, err := v.timeline.Frame(snapshot, float64(width), float64(usableHeight))
 	items := v.state.Items[:0]
 	v.state = frameState(frame)
+	if !frame.Closed && err == nil {
+		v.state.Height = float64(height)
+	}
 	v.frameError = danmaku.NoError
 	if err != nil {
 		v.layouts = nil
@@ -343,15 +351,22 @@ func (v *View) Render(c *gui.Context, snapshot playback.Snapshot, width, height 
 }
 
 func (v *View) Refresh(snapshot playback.Snapshot, width, height float32) {
+	v.RefreshWithInset(snapshot, width, height, 0)
+}
+
+// RefreshWithInset fits lanes above the controls while keeping the overlay
+// aligned with the full picture for clipping and input.
+func (v *View) RefreshWithInset(snapshot playback.Snapshot, width, height, bottomInset float32) {
 	mount := v.mount
 	if mount == nil {
 		return
 	}
-	if mount.sample == snapshot && float32(v.state.Width) == width && float32(v.state.Height) == height &&
+	if mount.sample == snapshot && mount.bottomInset == bottomInset && float32(v.state.Width) == width && float32(v.state.Height) == height &&
 		v.state.Error == danmaku.NoError && !mount.failed.Peek() {
 		return
 	}
 	previous := v.state
+	mount.bottomInset = bottomInset
 	frame := v.prepare(snapshot, width, height)
 	mount.update(snapshot, frame, previous, v.state)
 	mount.size.Set(gui.Size{Width: float32(v.state.Width), Height: float32(v.state.Height)})

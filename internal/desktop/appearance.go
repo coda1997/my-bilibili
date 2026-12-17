@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
+	"my-bilibili/internal/desktop/controls"
 )
 
 var (
@@ -36,7 +37,6 @@ var (
 	laterIcon     = glyph("M12 2A10 10 0 1 1 12 22A10 10 0 1 1 12 2Z M12 6V12L16 14")
 	favoriteIcon  = glyph("M12 2 15 8.5 22 9.5 17 14.5 18 21.5 12 18 6 21.5 7 14.5 2 9.5 9 8.5Z")
 	searchIcon    = glyph("M10 3A7 7 0 1 1 10 17A7 7 0 1 1 10 3 M15 15 21 21")
-	linkIcon      = glyph("M9 15 15 9 M12 6 14 4A4.25 4.25 0 0 1 20 10L16 14 M8 10 4 14A4.25 4.25 0 0 0 10 20L12 18")
 	gridIcon      = glyph("M3 3H10V10H3Z M14 3H21V10H14Z M3 14H10V21H3Z M14 14H21V21H14Z")
 	listIcon      = glyph("M3 4H21V10H3Z M3 14H21V20H3Z")
 	refreshIcon   = glyph("M21 4V10H15 M3 20V14H9 M4 8A9 9 0 0 1 21 10 M20 16A9 9 0 0 1 3 14")
@@ -51,7 +51,7 @@ var (
 )
 
 func iconButton(key, label string, icon *gui.SVG) gui.Element {
-	b := gui.ButtonBase().Key(key).Label(label).Tooltip(label).Style(style.Size(32), style.Radius(16), style.Align(style.Center), style.Justify(style.Center), style.Hover(style.Background(style.Palette.SurfaceHover)))
+	b := gui.ButtonBase().Key(key).Label(label).Tooltip(label).Style(style.Size(32), style.Radius(16), style.Align(style.Center), style.Justify(style.Center), controls.BrowseInteraction)
 	b.Children(func() { gui.Icon(icon).Style(style.Size(18), style.TextColor(style.Palette.Text)) })
 	return b
 }
@@ -65,4 +65,21 @@ func creatorMark(name string, size float32) {
 	gui.Box().Style(style.Size(size), style.Radius(size/2), style.Align(style.Center), style.Justify(style.Center), style.Background(colors[int(first)%len(colors)])).Children(func() {
 		gui.Text(string(first)).Style(style.FontSize(size*.47), style.FontWeight(style.Semibold), style.TextColor(style.Hex("#ffffff")))
 	})
+}
+
+func creatorAction(name string, id int64, open func(int64) error, avatar bool, content func()) {
+	if id <= 0 || open == nil {
+		content()
+		return
+	}
+	failed := gui.NewSignal(false)
+	label := "查看" + name + "的投稿"
+	b := gui.ButtonBase().Label(label).TabStop(!avatar).Tooltip(func() string {
+		if failed.Get() {
+			return "打开失败，点击重试"
+		}
+		return "在浏览器中" + label
+	}).Style(style.Cursor(style.CursorPointer), style.Radius(6), style.Hover(style.Background(style.Palette.SurfaceHover)))
+	b.Children(content)
+	b.OnClick(func() { failed.Set(open(id) != nil) })
 }

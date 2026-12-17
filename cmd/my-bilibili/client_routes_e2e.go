@@ -26,6 +26,7 @@ type syntheticClientRoutes struct {
 	cover      []byte
 	mu         sync.Mutex
 	failedPage bool
+	membership map[[2]int]bool
 }
 
 func (s *syntheticClientRoutes) limit() int {
@@ -77,11 +78,17 @@ func (s *syntheticClientRoutes) matchesRecommendationAccount(req *http.Request) 
 }
 
 func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req == nil || req.URL == nil || req.Method != http.MethodGet || req.URL.Scheme != "https" {
+	if req == nil || req.URL == nil || req.URL.Scheme != "https" {
 		return nil, catalog.Invalid
 	}
 	if err := req.Context().Err(); err != nil {
 		return nil, err
+	}
+	if req.Method == http.MethodPost {
+		return s.syntheticSave(req)
+	}
+	if req.Method != http.MethodGet {
+		return nil, catalog.Invalid
 	}
 	if req.URL.Host == "cover.example.test" {
 		if req.Header.Get("Cookie") != "" || req.Header.Get("Authorization") != "" {
@@ -122,7 +129,7 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		if s.scene != signedInRecommendations || req.Header.Get("Cookie") != syntheticClientCookie {
 			return nil, catalog.Invalid
 		}
-		return syntheticLibrary(req)
+		return s.syntheticLibrary(req)
 	case "/x/frontend/finger/spi":
 		if s.scene != "recommendations" || req.Header.Get("Cookie") != "" {
 			return nil, catalog.Invalid
@@ -166,7 +173,7 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		if query == "空结果" && page == "1" {
 			return syntheticEnvelope(map[string]any{"page": 1, "numPages": 0, "numResults": 0, "result": []any{}})
 		}
-		if query != "测试视频" && (s.scene != "browse" || query != syntheticBV(1)) || page != "1" && page != "2" {
+		if query != "测试视频" || page != "1" && page != "2" {
 			return nil, catalog.Invalid
 		}
 		if s.scene == "search" && page == "2" {

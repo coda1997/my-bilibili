@@ -5,11 +5,15 @@ import (
 	catalogapi "my-bilibili/internal/adapters/bilibili/catalog"
 	"my-bilibili/internal/adapters/bilibili/transport"
 	"my-bilibili/internal/catalog"
+	"my-bilibili/internal/desktop"
 	catalogview "my-bilibili/internal/desktop/catalog"
 	"my-bilibili/internal/desktop/covers"
 )
 
 type clientScope struct {
+	saving                  *saveOperation
+	savedTarget             *desktop.SaveTarget
+	saved                   *desktop.SaveStatus
 	scope                   *transport.Scope
 	catalog                 *catalogapi.Client
 	browser                 *catalog.Browser
@@ -95,6 +99,10 @@ func (c *clientCore) retireScope() {
 	}
 	g.retiring = true
 	g.library.clear()
+	if g.saving != nil {
+		g.saving.cancel()
+	}
+	g.savedTarget, g.saved = nil, nil
 	if g.video != nil {
 		c.observeHistory(g.video)
 		c.retireVideo(g.video)
@@ -113,7 +121,7 @@ func (c *clientCore) retireScope() {
 }
 
 func scopeDone(g *clientScope) bool {
-	return g == nil || g.library.joined() && (g.feed == nil || channelDone(g.feed.Done())) &&
+	return g == nil || (g.saving == nil || channelDone(g.saving.done)) && g.library.joined() && (g.feed == nil || channelDone(g.feed.Done())) &&
 		(g.browser == nil || channelDone(g.browser.Done())) &&
 		(g.covers == nil || channelDone(g.covers.Done())) && videoDone(g.video)
 }

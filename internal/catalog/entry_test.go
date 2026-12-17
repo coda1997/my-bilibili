@@ -65,3 +65,16 @@ func TestQueryScalarByteAndControlBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchInputKeepsKeywordsAndRejectedLinksSeparate(t *testing.T) {
+	for _, text := range []string{"avatar", "BV教程", "foo:bar", "100%"} {
+		if entry, query, err := ParseSearchInput(text); err != nil || entry != (Entry{}) || query != text {
+			t.Fatalf("lost keyword %q: %v %q %v", text, entry, query, err)
+		}
+	}
+	for _, text := range []string{"https://www.bilibili.com/video/av42?p=0", "https://other.test/video", "//www.bilibili.com/video/av42", "b23.tv/abc", "http:/bad"} {
+		if entry, query, err := ParseSearchInput(text); err == nil || entry != (Entry{}) || query != "" {
+			t.Fatalf("rejected link dispatched as %v %q", entry, query)
+		}
+	}
+}

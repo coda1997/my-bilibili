@@ -25,6 +25,7 @@ type Comment struct {
 
 // Video contains display data, with an opaque cover identity for presentation.
 type Video struct {
+	CreatorID                   int64
 	ArchiveID                   int64
 	ID                          VideoID
 	Title, Creator, Description string

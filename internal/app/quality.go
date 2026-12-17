@@ -9,6 +9,9 @@ func (s *Session) initialSelection() {
 	index := max(0, s.options.InitialPage-1)
 	if s.options.InitialPart != "" {
 		index = s.partIndex(s.options.InitialPart)
+		if index < 0 && s.options.AutoResume {
+			index, s.options.StartAt = 0, 0
+		}
 	}
 	if index < 0 || index >= len(s.video.Parts) {
 		s.selected = s.options.InitialPart

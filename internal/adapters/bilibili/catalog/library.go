@@ -43,11 +43,13 @@ func (c *Client) Library(parent context.Context, req domain.LibraryRequest) (dom
 	case domain.Favorites:
 		route = transport.FavoriteVideos
 		if req.Folder == 0 || req.ReloadFolders {
-			folders, err := c.favoriteFolders(ctx)
+			folders, err := c.favoriteFolders(ctx, 0)
 			if err != nil || len(folders) == 0 {
 				return page, err
 			}
-			page.Folders = folders
+			for _, target := range folders {
+				page.Folders = append(page.Folders, target.Folder)
+			}
 			selected := folders[0].ID
 			for _, folder := range folders {
 				if folder.ID == req.Folder {
@@ -108,7 +110,7 @@ func (c *Client) Library(parent context.Context, req domain.LibraryRequest) (dom
 	return page, nil
 }
 
-func (c *Client) favoriteFolders(ctx context.Context) ([]domain.Folder, error) {
+func (c *Client) favoriteFolders(ctx context.Context, aid int64) ([]domain.Destination, error) {
 	body, err := c.scope.JSON(ctx, transport.LibraryAccount, nil)
 	if err != nil {
 		return nil, err
@@ -118,7 +120,11 @@ func (c *Client) favoriteFolders(ctx context.Context) ([]domain.Folder, error) {
 	if !ok || mid <= 0 {
 		return nil, domain.InvalidResponse
 	}
-	body, err = c.scope.JSON(ctx, transport.FavoriteFolders, url.Values{"up_mid": {strconv.FormatInt(mid, 10)}})
+	params := url.Values{"up_mid": {strconv.FormatInt(mid, 10)}}
+	if aid > 0 {
+		params.Set("rid", strconv.FormatInt(aid, 10))
+	}
+	body, err = c.scope.JSON(ctx, transport.FavoriteFolders, params)
 	if err != nil {
 		return nil, err
 	}
@@ -131,15 +137,25 @@ func (c *Client) favoriteFolders(ctx context.Context) ([]domain.Folder, error) {
 	if !ok || len(rows) > 1000 {
 		return nil, domain.InvalidResponse
 	}
-	var folders []domain.Folder
+	var folders []domain.Destination
+	seen := make(map[int64]bool)
 	for _, raw := range rows {
 		row, _ := object(raw)
 		id, _ := number(row["id"])
 		title, ok := plain(row["title"], 1, 256, false, false)
-		if id <= 0 || !ok {
+		if id <= 0 || !ok || seen[id] {
 			return nil, domain.InvalidResponse
 		}
-		folders = append(folders, domain.Folder{ID: id, Title: title})
+		seen[id] = true
+		target := domain.Destination{Folder: domain.Folder{ID: id, Title: title}}
+		if aid > 0 {
+			flag, valid := number(row["fav_state"])
+			if !valid || flag < 0 || flag > 1 {
+				return nil, domain.InvalidResponse
+			}
+			target.Saved = flag == 1
+		}
+		folders = append(folders, target)
 	}
 	return folders, c.check(ctx)
 }
@@ -235,6 +251,7 @@ func libraryVideo(section domain.LibrarySection, row map[string]json.RawMessage)
 		major, _ := object(dynamic["major"])
 		archive, _ := object(major["archive"])
 		name = author["name"]
+		video.CreatorID, _ = number(author["mid"])
 		video.Published, _ = number(author["pub_ts"])
 		bv, title, cover = archive["bvid"], archive["title"], archive["cover"]
 		duration, _ := durationText(archive["duration_text"])
@@ -242,9 +259,13 @@ func libraryVideo(section domain.LibrarySection, row map[string]json.RawMessage)
 	case domain.CloudHistory:
 		history, _ := object(row["history"])
 		bv, name = history["bvid"], row["author_name"]
+		video.CreatorID, _ = number(row["author_mid"])
+		video.PartTitle, _ = plain(history["part"], 1, 512, false, false)
+		video.WatchedAt, _ = number(row["view_at"])
 	case domain.Favorites:
 		upper, _ := object(row["upper"])
 		name = upper["name"]
+		video.CreatorID, _ = number(upper["mid"])
 		if len(bv) == 0 {
 			bv = row["bv_id"]
 		}

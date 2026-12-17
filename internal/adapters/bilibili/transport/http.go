@@ -9,10 +9,12 @@ import (
 	"my-bilibili/internal/account"
 	"my-bilibili/internal/catalog"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
 type requestOptions struct {
+	form                 url.Values
 	browser, credentials bool
 	// Feed requests and inline preparation share challenge and expiry handling.
 	feed, anonymousFeed bool
@@ -74,6 +76,19 @@ func (s *Scope) request(parent context.Context, endpoint, query string, limit in
 			}
 			return nil, nil, catalog.Invalid
 		}
+	}
+	if options.form != nil {
+		token, err := req.Cookie("bili_jct")
+		if session == nil || err != nil || token.Value == "" {
+			return nil, nil, catalog.LoginRequired
+		}
+		options.form.Set("csrf", token.Value)
+		body := strings.NewReader(options.form.Encode())
+		req.Method = http.MethodPost
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", "https://www.bilibili.com")
+		req.Body = io.NopCloser(body)
+		req.ContentLength = int64(body.Len())
 	}
 	if options.browser {
 		if !cookies.usable(now) {

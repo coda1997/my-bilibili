@@ -63,7 +63,16 @@ func (a *clientApplication) watchPanel(g *clientScope, v *clientVideo) *desktop.
 			if a.mounted != v || !a.shell.PlayerVisible() || !a.core.accepts(v.navigation) {
 				return catalog.Canceled
 			}
-			return a.core.OpenEntry(entry)
+			previous := *a.core.lastRequest
+			s := v.session.State()
+			if s.PlaybackPart != "" && !s.Resuming && s.ResumeError == catalog.None {
+				previous.options = app.Options{InitialPart: s.PlaybackPart, StartAt: s.Playback.Position, Autoplay: s.DesiredPlaying}
+			}
+			if err := a.core.OpenEntry(entry); err != nil {
+				return err
+			}
+			a.core.lastRequest.previous = &previous
+			return nil
 		},
 		Retry: func(comments bool) {
 			if a.mounted != v || !a.shell.PlayerVisible() || !a.core.accepts(v.navigation) {

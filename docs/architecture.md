@@ -39,7 +39,7 @@ from depending on `experiments/`.
 | Owner | Responsibility |
 | --- | --- |
 | `internal/account`; `internal/adapters/credentials` | Login, restore and revocation; the platform adapter stores and verifies session material in Keychain. |
-| `internal/adapters/bilibili` | Private session encoding and scoped read-only web transport. Catalog, playback and danmaku adapters turn service responses into plain feature types. |
+| `internal/adapters/bilibili` | Private session encoding, scoped web reads and signed-in favorite and watch later changes. Catalog, playback and danmaku adapters turn service responses into plain feature types. |
 | `internal/catalog` | Parse direct entries, search and paginate, and replace recommendation batches. Own video and part identities, results and the cover boundary. |
 | `internal/app` | Own one video's details, selected versus playing part/quality, source requests and confirmed resume seek. |
 | `internal/playback`; `internal/adapters/mpv` | Validate input under the chosen policy and own the native playback engine. The mpv adapter reports when the current engine has actually painted a picture. |
@@ -108,8 +108,14 @@ Session expiry retires the matching scope and clears its cards and covers.
 The library reads followed videos, cloud history, watch later and created
 favorite folders for the current signed-in account. Changing sections cancels
 the outstanding read. The UI waits for that worker to finish before starting
-another and discards canceled results. The read-only verifier omits both the
-feed and library.
+another and discards canceled results.
+
+The [save dialog](../internal/desktop/saved.go) reads membership on open.
+The [account scope](../cmd/my-bilibili/client_saved.go) accepts one explicit
+change at a time for the displayed video and destination. The adapter sends
+one request and confirms the result with a fresh read. After an uncertain
+outcome, the user can check membership again. The read-only verifier omits
+the feed, library and save actions.
 
 The [cover adapter](../internal/adapters/bilibili/catalog/cover.go) upgrades
 public Bilibili archive URLs to HTTPS and requests 320 × 180 thumbnails for

@@ -119,6 +119,7 @@ func (p *Presenter) SetVisible(ids []string) error {
 		}
 	}
 	p.episodes, p.attempted, p.failures = episodes, attempted, failures
+	p.notifyViews()
 	if p.active != nil && p.episodes[p.active.id] != p.active.episode {
 		p.active.cancel()
 	}
@@ -148,6 +149,7 @@ func (p *Presenter) RetryVisible() error {
 		delete(p.attempted, id)
 		delete(p.failures, id)
 	}
+	p.notifyViews()
 	p.queue()
 	return nil
 }
@@ -175,6 +177,7 @@ func (p *Presenter) accept(value result) {
 		p.queue()
 		return
 	}
+	defer p.notifyViews()
 	if value.err != nil {
 		p.failures[id] = safeCode(value.err)
 		return
@@ -199,8 +202,11 @@ func (p *Presenter) accept(value result) {
 	bitmap := p.makeBitmap(&image.RGBA{Pix: cover.RGBA, Stride: cover.Width * 4, Rect: image.Rect(0, 0, cover.Width, cover.Height)})
 	p.cache[id] = bitmapEntry{bitmap: bitmap, order: p.age}
 	delete(p.failures, id)
+}
+
+func (p *Presenter) notifyViews() {
 	if p.cacheVersion != nil {
-		p.cacheVersion.Set(p.age)
+		p.cacheVersion.Set(p.cacheVersion.Peek() + 1)
 	}
 }
 
@@ -258,17 +264,28 @@ func (p *Presenter) Render(_ *gui.Context, id string, width, height float32) {
 		p.cacheVersion = gui.NewSignal(p.age)
 	}
 	version := p.cacheVersion
-	gui.DynamicOn(func() *gui.Bitmap {
+	type coverState struct {
+		bitmap  *gui.Bitmap
+		missing bool
+	}
+	gui.DynamicOn(func() coverState {
 		version.Get()
-		return p.cache[id].bitmap
-	}, func(bitmap *gui.Bitmap) {
-		if bitmap != nil {
-			gui.Image(bitmap).Fit(gui.Contain).Style(style.Width(width), style.Height(height)).Label("视频封面")
+		return coverState{p.cache[id].bitmap, id == "" || p.closed || p.failures[id] != catalog.None}
+	}, func(state coverState) {
+		slot := style.Of(style.Width(width), style.Height(height))
+		if state.bitmap != nil {
+			gui.Image(state.bitmap).Fit(gui.Contain).Style(slot).Label("视频封面")
 			return
 		}
-		gui.Box().Style(style.Width(width), style.Height(height), style.Background(style.Palette.Surface),
+		if !state.missing {
+			gui.Box().Style(slot, style.Background(style.Palette.Surface))
+			return
+		}
+		gui.Box().Style(slot, style.Background(style.Palette.Surface),
 			style.Align(style.Center), style.Justify(style.Center)).Role(gui.RoleImage).Label("暂无封面").Children(func() {
-			gui.Text("暂无封面").Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			if !p.closed {
+				gui.Text("暂无封面").Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			}
 		})
 	})
 }
@@ -286,10 +303,8 @@ func (p *Presenter) Close() {
 	p.active, p.source = nil, nil
 	p.visible, p.wanted, p.pending = nil, nil, nil
 	p.cache, p.episodes, p.attempted, p.failures = nil, nil, nil, nil
-	if p.cacheVersion != nil {
-		p.cacheVersion.Set(p.age + 1)
-		p.cacheVersion = nil
-	}
+	p.notifyViews()
+	p.cacheVersion = nil
 	if p.cancel != nil {
 		p.cancel()
 	} else {

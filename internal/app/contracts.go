@@ -49,9 +49,17 @@ type Resolution struct {
 	RefreshOnRetry bool
 }
 
+// AudioSettings preserves both silence and the level to restore on unmute.
+// Its zero value uses the player defaults.
+type AudioSettings struct {
+	level, unmuted float64
+}
+
 type Options struct {
+	Audio       AudioSettings
 	InputPolicy playback.InputPolicy
 	InitialPart catalog.PartID
+	AutoResume  bool // Fall back to the first part if saved progress refers to a removed part.
 	InitialPage int
 	StartAt     time.Duration
 	Autoplay    bool

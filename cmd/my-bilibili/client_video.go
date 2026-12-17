@@ -13,12 +13,14 @@ import (
 )
 
 type navigationRequest struct {
-	entry   catalog.Entry
-	options app.Options
-	id      desktop.NavigationID
+	previous *navigationRequest
+	entry    catalog.Entry
+	options  app.Options
+	id       desktop.NavigationID
 }
 
 type clientVideo struct {
+	historyMedia      bool
 	related, comments watchRead
 	session           *app.Session
 	player            *desktop.View
@@ -41,7 +43,19 @@ type clientVideo struct {
 }
 
 func (c *clientCore) OpenEntry(entry catalog.Entry) error {
-	return c.Open(entry, app.Options{InitialPage: entry.Page})
+	options := app.Options{InitialPage: entry.Page, Autoplay: true}
+	if entry.Kind == catalog.BVEntry && entry.Page == 0 {
+		for _, record := range c.history.State().Records {
+			if string(record.Ref.Video) != entry.ID {
+				continue
+			}
+			if !record.Completed {
+				options.InitialPart, options.StartAt, options.AutoResume = record.Ref.Part, record.Position, true
+			}
+			break
+		}
+	}
+	return c.Open(entry, options)
 }
 
 func (c *clientCore) Open(entry catalog.Entry, options app.Options) error {
@@ -60,6 +74,10 @@ func (c *clientCore) Open(entry catalog.Entry, options app.Options) error {
 	v := &clientVideo{deadline: deadline, overlay: danmakuview.New()}
 	v.ctx, v.cancel = context.WithCancel(g.scope.Context())
 	options.InputPolicy = c.config.policy
+	options.Audio = c.audio
+	if g.video != nil && !g.video.retiring {
+		options.Audio = g.video.session.AudioSettings()
+	}
 	opener := observedOpener{delegate: c.config.opener, metrics: c.config.metrics, accepted: func(input playback.Input) {
 		v.expectedAudio = c.config.fixtureAudio || input.AudioURL != ""
 	}}
@@ -124,7 +142,15 @@ func (c *clientCore) retryOpen(id desktop.NavigationID) error {
 		return catalog.Invalid
 	}
 	request := *c.lastRequest
-	return c.Open(request.entry, request.options)
+	return c.restoreRequest(&request)
+}
+
+func (c *clientCore) restoreRequest(request *navigationRequest) error {
+	if err := c.Open(request.entry, request.options); err != nil {
+		return err
+	}
+	c.lastRequest.previous = request.previous
+	return nil
 }
 
 func (c *clientCore) accepts(id desktop.NavigationID) bool {
@@ -154,6 +180,7 @@ func (c *clientCore) retireVideo(v *clientVideo) {
 	}
 	v.retiring = true
 	c.settings = v.overlay.Settings()
+	c.audio = v.session.AudioSettings()
 	v.overlay.Close()
 	if v.loader != nil {
 		v.loader.Close()
