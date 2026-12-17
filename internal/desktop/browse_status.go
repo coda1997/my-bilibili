@@ -18,8 +18,8 @@ func feedSkeleton(width, height float32, list bool) {
 	placeholder := func(w, h, radius float32) {
 		gui.Box().Style(style.Width(max(1, w)), style.Height(h), style.Radius(radius), style.Background(style.Palette.Surface))
 	}
-	gui.Column().Style(style.Width(width), style.Height(height), style.Padding(feedPadding), style.Gap(feedGap), style.Overflow(style.Clip)).Children(func() {
-		for top := feedPadding; top < height; top += cardHeight + feedGap {
+	gui.Column().Style(style.Width(width), style.Height(height), style.Padding(gridTop, feedPadding, feedPadding, feedPadding), style.Gap(feedGap), style.Overflow(style.Clip)).Children(func() {
+		for top := gridTop; top < height; top += cardHeight + feedGap {
 			gui.Row().Style(style.Height(cardHeight), style.Shrink(0), style.Gap(feedGap)).Children(func() {
 				for range columns {
 					if list {

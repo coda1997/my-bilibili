@@ -8,7 +8,6 @@ import (
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/account"
 	"my-bilibili/internal/catalog"
-	catalogview "my-bilibili/internal/desktop/catalog"
 	"my-bilibili/internal/desktop/controls"
 )
 
@@ -18,7 +17,7 @@ type LibraryState struct {
 	Number  int
 	Loading bool
 	Error   catalog.Code
-	Covers  catalogview.CoverRenderer
+	Covers  cardRenderer
 }
 
 type LibraryAction struct {
@@ -61,8 +60,13 @@ func (v *Client) SetLibrary(state LibraryState) {
 		} else if state.Page != nil {
 			l.localPage = min(l.localPage, max(0, len(state.Page.Videos)-1)/libraryPageSize)
 		}
+		previous := l.state
+		scroll := gui.NewScrollState()
+		if previous.Page != nil && state.Page != nil && previous.Section == state.Section && previous.Number == state.Number && previous.Page.Folder == state.Page.Folder {
+			scroll = l.grid.scroll
+		}
 		l.grid.hide()
-		l.grid = recommendationGrid{batch: l.grid.batch + 1}
+		l.grid = recommendationGrid{batch: l.grid.batch + 1, scroll: scroll}
 	}
 	l.state = state
 	if v.LibrarySection() != 0 {
@@ -77,7 +81,7 @@ func (v *Client) doLibrary(state LibraryState, action LibraryAction) error {
 	}
 	err := v.LibraryAction(state, action)
 	if err != nil && state == v.library.state {
-		v.navigationError = contentCode(err)
+		navigationToast(err)
 		v.invalidate()
 	}
 	return err
@@ -161,6 +165,10 @@ func (v *Client) renderLibrary(c *gui.Context, width, height float32, closing bo
 				browseMessage(width, remaining, favoriteIcon, "这个收藏夹里还没有视频")
 			case state.Section == catalog.Favorites:
 				browseMessage(width, remaining, favoriteIcon, "暂无收藏视频")
+			case state.Section == catalog.Following:
+				browseMessage(width, remaining, followingIcon, "关注的 UP 主还没有新投稿")
+			case state.Section == catalog.WatchLater:
+				browseMessage(width, remaining, laterIcon, "稍后再看里还没有视频")
 			case state.Section == catalog.CloudHistory:
 				browseMessage(width, remaining, cloudIcon, "暂无云端播放记录")
 			default:
@@ -172,33 +180,39 @@ func (v *Client) renderLibrary(c *gui.Context, width, height float32, closing bo
 		g.list = list
 		g.cards = nil
 		g.openCreator = v.OpenCreator
-		g.progress = make(map[catalog.VideoID]string)
+		if v.SaveAction != nil && !busy && state.Section != catalog.CloudHistory {
+			g.actions = v
+		} else {
+			g.actions = nil
+		}
+		g.progress = make(map[catalog.VideoID]controls.Progress)
 		if !list {
 			g.progress = v.localProgress()
 		}
 		for _, item := range videos {
 			g.cards = append(g.cards, item.Summary)
-			if state.Section == catalog.Following && g.progress[item.ID] == "" && item.Published > 0 {
+			if state.Section == catalog.Following && g.progress[item.ID].Label == "" && item.Published > 0 {
 				if age := time.Since(time.Unix(item.Published, 0)); age >= 0 && age <= 24*time.Hour {
-					g.progress[item.ID] = "24 小时内发布"
+					g.progress[item.ID] = controls.Progress{Label: "24 小时内发布"}
 				}
 			}
 			if !list {
 				continue
 			}
+			details := ""
 			if item.Completed {
-				g.progress[item.ID] = "已看完 · 重新播放"
+				details = "已看完 · 重新播放"
 			} else if item.Position > 0 {
-				g.progress[item.ID] = "继续播放 · " + controls.Clock(item.Position) + " / " + controls.Clock(item.Duration)
+				details = "继续播放 · " + controls.Clock(item.Position) + " / " + controls.Clock(item.Duration)
 			}
-			details := g.progress[item.ID]
+
 			if item.PartTitle != "" && item.PartTitle != item.Title {
 				details += " · " + item.PartTitle
 			}
 			if item.WatchedAt > 0 {
 				details = time.Unix(item.WatchedAt, 0).Format("2006-01-02 15:04") + "  " + details
 			}
-			g.progress[item.ID] = details
+			g.progress[item.ID] = controls.Progress{Label: details, Position: item.Position, Duration: item.Duration, Completed: item.Completed}
 		}
 		g.covers = state.Covers
 		g.open = func(entry catalog.Entry) error {
@@ -233,7 +247,8 @@ func (v *Client) folderMenu(state LibraryState, width float32, busy bool) {
 		}
 	}
 	open := gui.NewSignal(false)
-	button := gui.ButtonBase().Key("library-folders").Label("切换收藏夹").HasPopup(gui.PopupMenu).Disabled(busy).
+	v.trackPopup(open)
+	button := gui.ButtonBase().Key("library-folders").Label("切换收藏夹").Description(title).Tooltip(title).HasPopup(gui.PopupMenu).Disabled(busy).
 		Style(style.Height(32), style.Radius(16), style.Background(style.Palette.Surface), style.PaddingX(12), style.Gap(8), style.Align(style.Center))
 	button.Children(func() {
 		gui.Text(title).Style(style.SingleLine(true), style.MaxWidth(width-300), style.FontSize(14), style.FontWeight(style.Semibold), style.TextColor(style.Palette.Text))
@@ -241,14 +256,14 @@ func (v *Client) folderMenu(state LibraryState, width float32, busy bool) {
 	})
 	button.OnClick(func() { open.Set(!open.Peek()) })
 	gui.Popover(button, open, func(panel gui.Element) {
-		panel.FocusGroup(gui.Vertical)
+		panel.Style(controls.Panel).FocusGroup(gui.Vertical)
 		gui.ScrollView().Style(style.Width(240), style.Height(float32(min(308, len(page.Folders)*38))), style.Gap(4)).Children(func() {
 			for index, folder := range page.Folders {
 				label := folder.Title
 				if folder.ID == page.Folder {
 					label = "✓  " + label
 				}
-				option := gui.Button(label).Label(folder.Title).Key(fmt.Sprintf("library-folder-%d", index)).Style(style.Width(234), style.Height(34), style.Shrink(0)).
+				option := gui.Button(label).Label(folder.Title).Tooltip(folder.Title).Key(fmt.Sprintf("library-folder-%d", index)).Style(style.Width(234), style.Height(34), style.Shrink(0)).
 					AccessSelected(folder.ID == page.Folder).OnClick(func() {
 					open.Set(false)
 					if folder.ID != page.Folder {

@@ -39,9 +39,16 @@ installer. To build a fresh bundle on that Mac from the repository root:
 
 ```sh
 export GOTOOLCHAIN=local GOWORK=off
-go run ./cmd/package-preview -output "$PWD/my-bilibili.app"
-open ./my-bilibili.app
+go run ./cmd/package-preview -output "$PWD/my-bilibili.app" && open ./my-bilibili.app
 ```
+
+The packager signs and verifies the app with the Mac's Apple Development
+identity. The first switch from a temporary build may prompt for Keychain
+access. Choose **Always Allow** for this app to reuse the grant on updates.
+If several certificates match, use `security find-identity -v -p codesigning`
+and pass the same `-sign <SHA-1 fingerprint>` on each build. For a temporary
+build without a developer certificate, pass `-sign -`. The `-e2e` automation
+bundle always skips developer signing.
 
 The output path must not already exist. For the offline preview, quit the app
 and run `./my-bilibili.app/Contents/MacOS/my-bilibili --fixture`.

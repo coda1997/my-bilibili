@@ -345,6 +345,7 @@ func TestDurationFilterSurvivesEmptyRefresh(t *testing.T) {
 		h.ui.Frame()
 	}
 	set()
+	click(t, h.harness, "全部时长")
 	click(t, h.harness, "30 分钟以上")
 	state.LifecycleRevision++
 	state.Videos = liveGridCards(15)
@@ -406,7 +407,7 @@ func TestFeedProgressAndAuthorAction(t *testing.T) {
 }
 
 func TestSelectedDurationRetainsBackgroundOnHover(t *testing.T) {
-	h := newClientHarness(t, 800, 600)
+	h := newClientHarness(t, 1120, 760)
 	h.client.SetRecommendations(liveGridCards(1), shellCovers{}, nil)
 	for _, dark := range []bool{false, true} {
 		h.ui.SetDark(dark)

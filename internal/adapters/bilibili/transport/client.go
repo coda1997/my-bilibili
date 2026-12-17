@@ -5,14 +5,15 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"my-bilibili/internal/account"
-	"my-bilibili/internal/adapters/bilibili/sessiondata"
-	"my-bilibili/internal/catalog"
 	"net"
 	"net/http"
 	"net/url"
 	"sync"
 	"time"
+
+	"my-bilibili/internal/account"
+	"my-bilibili/internal/adapters/bilibili/sessiondata"
+	"my-bilibili/internal/catalog"
 )
 
 const requestLimit = 10 * time.Second
@@ -69,6 +70,7 @@ type Scope struct {
 	cancel                        context.CancelFunc
 	revision, epoch, expiredEpoch uint64
 	retired                       bool
+	displayName, displayFace      string
 	session                       *sessiondata.Session
 	keys                          keyset
 	browser                       browserState
@@ -108,6 +110,7 @@ func (c *Client) Activate(epoch uint64, material account.Material) error {
 		return account.Closed
 	}
 	c.replace(epoch, session, 0)
+	c.current.setDisplayProfile(material.DisplayProfile())
 	return nil
 }
 func (c *Client) Revoke(epoch uint64) {
@@ -130,6 +133,7 @@ func (c *Client) replace(epoch uint64, session *sessiondata.Session, expired uin
 }
 func (s *Scope) retire() {
 	s.retired = true
+	s.displayName, s.displayFace = "", ""
 	s.session = nil
 	s.keys = keyset{}
 	s.browser = browserState{}

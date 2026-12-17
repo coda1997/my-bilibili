@@ -88,7 +88,7 @@ func (v *Client) setupSave() {
 		if target.Section == catalog.WatchLater {
 			heading = "稍后再看"
 		}
-		panel.Key("save-dialog").Label(heading).Style(style.Gap(12), style.Padding(18))
+		panel.Key("save-dialog").Label(heading).Style(controls.Panel, style.Gap(12), style.Padding(18))
 		gui.Text(heading).Style(style.FontSize(17), style.FontWeight(style.Semibold), style.TextColor(style.Palette.Text))
 		gui.Text(target.Title).Style(style.Width(300), style.MaxLines(2), style.FontSize(13), style.TextColor(secondaryInk)).TooltipTruncated()
 		gui.DynamicOn(d.status.Get, func(status *SaveStatus) {
@@ -165,21 +165,29 @@ func (v *Client) saveChoices(target *SaveTarget, status *SaveStatus, scroll *gui
 
 // Keep the card and its actions as siblings so each can be reached by
 // keyboard and exposed as a distinct button to assistive technology.
-func cardWithSave(save func(catalog.VideoID, string, bool), video catalog.Summary, width, height, thumb float32, render func()) {
-	if save == nil {
+func cardWithSave(v *Client, video catalog.Summary, width, height, thumb float32, render func()) {
+	if v == nil {
 		render()
 		return
 	}
 	hovered := gui.NewSignal(false)
-	card := gui.Box().Style(style.Width(width), style.Height(height), style.Shrink(0)).OnHover(hovered.Set)
+	open := gui.NewSignal(false)
+	v.trackPopup(open)
+	menu := v.videoMenu(video)
+	card := gui.Box().Style(style.Width(width), style.Height(height), style.Shrink(0)).OnHover(hovered.Set).ContextMenu(menu)
 	card.Children(func() {
 		render()
-		gui.Box().Style(style.Position(style.Absolute), style.Width(64), style.Height(30), style.Top(6), style.Left(thumb-70), style.Dynamic(func() style.Attr {
-			if hovered.Get() || card.FocusWithin() {
+		gui.Box().Style(style.Position(style.Absolute), style.Width(98), style.Height(30), style.Top(6), style.Left(thumb-104), style.Dynamic(func() style.Attr {
+			if hovered.Get() || card.FocusWithin() || open.Get() {
 				return style.Opacity(1)
 			}
 			return style.Opacity(0)
-		})).Children(func() { save(video.ID, video.Title, true) })
+		}), style.Direction(style.Horizontal), style.Gap(4)).Children(func() {
+			v.saveButtons(video.ID, video.Title, true)
+			more := gui.ButtonBase().Key("more-"+string(video.ID)).Label("更多 · "+video.Title).Tooltip("更多").Disabled(func() bool { return v.presentation.Get().Closing }).Style(style.Size(30), style.Radius(15), style.Background(style.RGBA(10, 10, 14, .72)), style.Align(style.Center), style.Justify(style.Center), style.Hover(style.Background(style.Hex("#ac2554"))))
+			more.Children(func() { gui.Icon(moreIcon).Style(style.Size(17), style.TextColor(style.Hex("#ffffff"))) })
+			more.PopoverMenuButton(menu, gui.PopoverMenuButtonOptions{Open: open, Panel: controls.Panel})
+		})
 	})
 }
 
@@ -218,19 +226,46 @@ func (v *Client) saveButtons(video catalog.VideoID, title string, overlay bool) 
 					gui.Text(option.name).Style(style.FontSize(13), style.TextColor(ink))
 				}
 			})
-			button.OnClick(func() {
-				if scope != v.scope || v.save.busy.Peek() {
-					return
-				}
-				target := &SaveTarget{Scope: scope, Section: option.section, Video: video, Title: title}
-				v.save.status.Set(nil)
-				v.save.target.Set(target)
-				if v.presentation.Peek().AccountPhase != account.SignedIn {
-					v.SetSaveStatus(target, &SaveStatus{Error: catalog.LoginRequired})
-				} else {
-					v.submitSave(target, nil, 0)
-				}
-			})
+			button.OnClick(func() { v.beginSave(scope, option.section, video, title) })
 		}
 	})
+}
+
+func (v *Client) beginSave(scope uint64, section catalog.LibrarySection, video catalog.VideoID, title string) {
+	if scope != v.scope || v.presentation == nil || v.presentation.Peek().Closing || v.save.busy == nil || v.save.busy.Peek() {
+		return
+	}
+	target := &SaveTarget{Scope: scope, Section: section, Video: video, Title: title}
+	v.save.status.Set(nil)
+	v.save.target.Set(target)
+	if v.presentation.Peek().AccountPhase != account.SignedIn {
+		v.SetSaveStatus(target, &SaveStatus{Error: catalog.LoginRequired})
+	} else {
+		v.submitSave(target, nil, 0)
+	}
+}
+
+func (v *Client) videoMenu(video catalog.Summary) func(*gui.Menu) {
+	scope := v.scope
+	return func(m *gui.Menu) {
+		busy := scope != v.scope || v.presentation == nil || v.presentation.Peek().Closing || v.save.busy == nil || v.save.busy.Peek()
+		m.Item("收藏或取消收藏…").Disabled(busy).OnClick(func() { v.beginSave(scope, catalog.Favorites, video.ID, video.Title) })
+		m.Item("加入或移出稍后再看…").Disabled(busy).OnClick(func() { v.beginSave(scope, catalog.WatchLater, video.ID, video.Title) })
+		m.Separator()
+		for i, label := range []string{"复制视频链接", "在浏览器中打开"} {
+			m.Item(label).Disabled(v.VideoLink == nil).OnClick(func() {
+				if scope != v.scope || v.presentation == nil || v.presentation.Peek().Closing || v.VideoLink == nil {
+					return
+				}
+				open := i == 1
+				message := "已复制视频链接"
+				if err := v.VideoLink(video.ID, open); err != nil {
+					message = label + "失败，请重试"
+				} else if open {
+					return
+				}
+				gui.Current().AddToast(gui.Toast{ID: "toast-video-link", Title: message})
+			})
+		}
+	}
 }

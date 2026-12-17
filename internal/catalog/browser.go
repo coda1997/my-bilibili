@@ -211,7 +211,7 @@ func validPage(page Page, request searchRequest) bool {
 	}
 	for _, video := range page.Videos {
 		if !nonemptyIdentity(string(video.ID)) || !boundedText(video.Title, 1, 512) || !boundedText(video.Creator, 1, 256) ||
-			!plainText(video.CoverID) || video.Duration <= 0 || video.Duration > 7*24*time.Hour {
+			!plainText(video.CoverID) || !plainText(video.AvatarID) || video.Duration <= 0 || video.Duration > 7*24*time.Hour {
 			return false
 		}
 	}

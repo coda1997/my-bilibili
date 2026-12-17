@@ -37,6 +37,8 @@ func (s *shellSearch) Retry() error    { s.calls = append(s.calls, "retry"); ret
 
 type shellCovers struct{}
 
+func (shellCovers) Avatar(_, _ string, _ float32, fallback func()) { fallback() }
+
 func (shellCovers) Render(c *gui.Context, _ string, w, h float32) {
 	gui.Box().Style(style.Width(w), style.Height(h)).Label("Synthetic cover")
 }
@@ -422,6 +424,21 @@ func TestToolbarEnterOpensExactVideoIDs(t *testing.T) {
 	}
 }
 
+func TestInvalidSearchShowsFeedbackForEachSubmission(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	h.client.query.Set("www.bilibili.com/video/BV0123456789")
+	for range 2 {
+		click(t, h.harness, "搜索")
+		if !h.ui.HasText(contentMessage(catalog.Invalid)) {
+			t.Fatal("missing invalid search toast")
+		}
+		h.ui.Advance(5 * time.Second)
+		if h.ui.HasText(contentMessage(catalog.Invalid)) {
+			t.Fatal("invalid search toast did not time out")
+		}
+	}
+}
+
 func TestClientFeatureInputsOwnKeysBeforePlayerShortcuts(t *testing.T) {
 	h := newClientHarness(t, 1320, 800)
 	h.ui.Key(gui.Super, gui.KeyF)
@@ -748,6 +765,69 @@ func TestClientPartSelectorAdaptsToWidthAndPartCount(t *testing.T) {
 	}
 }
 
+func TestHistoryToastDoesNotMoveContentOrRepeatOnRefresh(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	h.client.SetRecommendations(liveGridCards(6), shellCovers{}, nil)
+	h.ui.Frame()
+	grid := rect(t, h.harness, "推荐视频列表")
+	sidebar := rect(t, h.harness, "视频搜索")
+	h.recent.state = history.State{Phase: history.Failed, Error: history.InUse}
+	h.status.HistoryPhase, h.status.HistoryError = history.Failed, history.InUse
+	h.ui.Frame()
+	if grid != rect(t, h.harness, "推荐视频列表") || sidebar != rect(t, h.harness, "视频搜索") || h.ui.HasText("立即重试") {
+		t.Fatal("brief contention interrupted browsing")
+	}
+	h.ui.Advance(2 * time.Second)
+	if !h.ui.HasText("本机历史记录被占用") || grid != rect(t, h.harness, "推荐视频列表") || rect(t, h.harness, "立即重试").Y < 500 {
+		t.Fatal("expected an actionable toast over the bottom of the unchanged page")
+	}
+	h.status.HistoryBusy, h.recent.state.Busy = true, true
+	h.ui.Frame()
+	if !access(t, h.harness, "立即重试").Disabled {
+		t.Fatal("manual retry available during an automatic retry")
+	}
+	h.status.HistoryBusy, h.recent.state.Busy = false, false
+	h.ui.Frame()
+	if access(t, h.harness, "立即重试").Disabled {
+		t.Fatal("manual retry unavailable after automatic retry")
+	}
+	click(t, h.harness, "关闭提示")
+	h.client.ShowHistory()
+	h.ui.Frame()
+	h.client.ShowCatalog()
+	h.ui.Frame()
+	h.ui.Advance(2 * time.Second)
+	if h.ui.HasText("立即重试") {
+		t.Fatal("leaving local history revived a dismissed toast")
+	}
+	h.ui.Advance(10 * time.Second)
+	if h.ui.HasText("立即重试") || len(h.recent.calls) != 0 {
+		t.Fatal("dismissed toast returned or triggered storage work")
+	}
+	h.status.HistoryPhase, h.status.HistoryError = history.Ready, history.None
+	h.ui.Frame()
+	h.status.HistoryPhase, h.status.HistoryError = history.Failed, history.InUse
+	h.ui.Frame()
+	h.ui.Advance(2 * time.Second)
+	click(t, h.harness, "立即重试")
+	if !slices.Equal(h.recent.calls, []string{"retry"}) || h.ui.HasText("立即重试") {
+		t.Fatal("toast did not send a single explicit retry")
+	}
+	h.status.HistoryPhase = history.Loading
+	h.ui.Frame()
+	h.status.HistoryPhase = history.Failed
+	h.ui.Frame()
+	h.ui.Advance(2 * time.Second)
+	if !h.ui.HasText("立即重试") {
+		t.Fatal("failed manual retry did not show feedback")
+	}
+	h.status.HistoryPhase, h.status.HistoryError = history.Ready, history.None
+	h.ui.Frame()
+	if h.ui.HasText("立即重试") {
+		t.Fatal("recovery left stale toast")
+	}
+}
+
 func TestClientKeepAccountCloseOnlyForIdleDeleteFailure(t *testing.T) {
 	for _, test := range []struct {
 		name                    string
@@ -840,5 +920,23 @@ func TestClientStatusCopyIsSafeAndNilViewsRemainUsable(t *testing.T) {
 		if empty.PlayerVisible() {
 			t.Fatal("nil pane produced player visibility")
 		}
+	}
+}
+
+func TestSearchEditorAndRecentsAreScoped(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	h.ui.Frame()
+	before := h.client.query
+	h.ui.Key(gui.Super, gui.KeyF)
+	h.ui.Type("第一组")
+	h.ui.Frame()
+	h.client.rememberSearch("第一组")
+	h.client.SetScope(2)
+	h.ui.Frame()
+	h.ui.Key(gui.Super, gui.KeyF)
+	h.ui.Key(gui.Super, gui.KeyZ)
+	h.ui.Frame()
+	if before == h.client.query || h.client.query.Peek() != "" || len(h.client.recent.Peek()) > 0 {
+		t.Fatal("search history crossed accounts")
 	}
 }

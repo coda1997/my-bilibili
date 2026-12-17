@@ -40,7 +40,7 @@ func TestLibrarySignedInBrowseResumeAndBack(t *testing.T) {
 			}
 			return l.section == section && l.page != nil && l.pending == nil
 		})
-		if rows := c.group.library.page.Videos; len(rows) == 0 || rows[0].ID != first || len(a.shell.VisibleCoverIDs()) == 0 {
+		if rows := c.group.library.page.Videos; len(rows) == 0 || rows[0].ID != first || rows[0].AvatarID == "" || len(a.shell.VisibleCoverIDs()) == 0 {
 			t.Fatal("unexpected videos", section, rows)
 		}
 	}

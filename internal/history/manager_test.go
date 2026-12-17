@@ -224,6 +224,69 @@ func TestConstructionAcquisitionAndFreshRetry(t *testing.T) {
 	pump(t, manager, func(state State) bool { return state.Phase == Done })
 }
 
+func TestHistoryRetriesOnlyContendedAcquisition(t *testing.T) {
+	store := newFakeStore()
+	store.errors["acquire"] = []error{InUse, InUse}
+	m, _ := New(store)
+	now := time.Unix(100, 0)
+	m.now = func() time.Time { return now }
+	if err := m.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, m, func(s State) bool { return s.Error == InUse })
+	for i, delay := range []time.Duration{time.Second, 2 * time.Second} {
+		now = now.Add(delay - time.Millisecond)
+		m.Tick()
+		if m.State().Busy || store.count("acquire") != i+1 || store.count("load") != 0 {
+			t.Fatal("retried too early or read history without ownership")
+		}
+		now = now.Add(time.Millisecond)
+		m.Tick()
+		if state := m.State(); !state.Busy || state.Phase != Failed || state.Error != InUse || m.Retry() != Invalid {
+			t.Fatalf("background retry lost the failure or allowed overlapping work: %+v", state)
+		}
+		pump(t, m, func(s State) bool { return !s.Busy })
+	}
+	if m.State().Phase != Ready || m.State().Error != None || store.count("load") != 1 || store.count("save") != 0 {
+		t.Fatal("released history was not loaded cleanly")
+	}
+	if m.Retry() != Invalid {
+		t.Fatal("successful recovery left a failed operation")
+	}
+	observe(t, m, sample(1, 12*time.Second, playback.Paused))
+	idle(t, m)
+	if m.State().Dirty || m.State().SavedRevision != 1 || store.count("save") != 1 || store.snapshot()[0].Position != 12*time.Second {
+		t.Fatal("recovered history did not save new progress")
+	}
+	m.RequestClose(false)
+	pump(t, m, func(s State) bool { return s.Phase == Done })
+}
+
+func TestCloseDuringAutomaticHistoryRetry(t *testing.T) {
+	store := newFakeStore()
+	gate := newGate()
+	store.gates["acquire"] = []*callGate{nil, gate}
+	store.errors["acquire"] = []error{InUse, InUse}
+	m, _ := New(store)
+	now := time.Unix(100, 0)
+	m.now = func() time.Time { return now }
+	m.Start()
+	pump(t, m, func(s State) bool { return s.Error == InUse })
+	now = now.Add(time.Second)
+	m.Tick()
+	waitGate(t, gate)
+	m.RequestClose(false)
+	close(gate.release)
+	if s := m.State(); s.Phase == Failed || !s.Busy {
+		t.Fatalf("pending acquisition reported a cleanup failure: %+v", s)
+	}
+	now = now.Add(time.Minute)
+	pump(t, m, func(s State) bool { return s.Phase == Done })
+	if store.count("acquire") != 2 || store.count("close") != 1 {
+		t.Fatal("shutdown retried acquisition or skipped cleanup")
+	}
+}
+
 func TestLoadFailureRequiresExplicitReset(t *testing.T) {
 	for _, code := range []Code{Corrupt, UnsupportedVersion, Storage} {
 		t.Run(string(code), func(t *testing.T) {
@@ -231,8 +294,15 @@ func TestLoadFailureRequiresExplicitReset(t *testing.T) {
 			store.data = []Record{sample(1, time.Second, playback.Playing).Record}
 			store.errors["load"] = []error{code, code}
 			manager, _ := New(store)
+			now := time.Unix(100, 0)
+			manager.now = func() time.Time { return now }
 			manager.Start()
 			pump(t, manager, func(state State) bool { return state.Phase == Failed })
+			now = now.Add(time.Minute)
+			manager.Tick()
+			if manager.State().Busy || store.count("load") != 1 {
+				t.Fatal("read failure retried without explicit action")
+			}
 			if !manager.acquired || manager.loaded || len(manager.State().Records) != 0 {
 				t.Fatal("partial load published")
 			}

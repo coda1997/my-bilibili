@@ -25,6 +25,54 @@ func TestRecommendationSceneRealCompositionColdDemandRefreshAndEveryCardPlayBack
 	}
 }
 
+func TestRecommendationCreatorPicturesInBothLayouts(t *testing.T) {
+	c, backend, _ := syntheticCore(t, signedInRecommendations, "")
+	a := &clientApplication{core: c, backend: backend}
+	a.wireShell()
+	a.syncViews()
+	ui := gui.NewTester(a.testView, 1120, 760)
+	defer ui.Close()
+	for _, layout := range []string{"网格视图", "列表视图"} {
+		waitCore(t, c, func() bool {
+			a.syncViews()
+			ui.Frame()
+			return ui.HasText("原创推荐视频 01")
+		})
+		if err := ui.Click(layout); err != nil {
+			t.Fatal(err)
+		}
+		waitCore(t, c, func() bool {
+			a.syncViews()
+			ui.Frame()
+			state := c.group.covers.State()
+			return state.Cached > 0 && state.Pending == 0 && state.Active == 0
+		})
+		avatar, found := ui.Find("测试 UP 主的头像")
+		if !found || avatar.W != 28 || avatar.H != 28 || !ui.HasText("视频封面") {
+			t.Fatalf("%s missing creator picture or thumbnail: %v", layout, avatar)
+		}
+		pixel := ui.Image().RGBAAt(int(avatar.X+14), int(avatar.Y+14))
+		if pixel.R != 255 || pixel.G != 187 || pixel.B != 72 {
+			t.Fatalf("%s showed a different image in the first avatar: %v", layout, pixel)
+		}
+	}
+	for _, step := range []struct {
+		action, image string
+	}{
+		{"原创推荐视频 01 · 测试 UP 主 · 00:30", "测试作者的头像"},
+		{"评论", "风铃的头像"},
+	} {
+		if err := ui.Click(step.action); err != nil {
+			t.Fatal(err)
+		}
+		waitCore(t, c, func() bool {
+			a.syncViews()
+			ui.Frame()
+			return ui.HasText(step.image)
+		})
+	}
+}
+
 func checkRecommendationBatches(t *testing.T, scene string) {
 	c, backend, opener := syntheticCore(t, scene, "")
 	a := &clientApplication{core: c, backend: backend}

@@ -234,6 +234,48 @@ func TestRecommendationsCoverAllowlistNormalizesAndFetchesOnlyOnDemand(t *testin
 	}
 }
 
+func TestRecommendationAvatarsAreOptionalPublicAndLoadedOnDemand(t *testing.T) {
+	var items []any
+	for i, face := range []any{
+		"http://I2.HDSLB.COM/bfs/face/creator.png", "//i2.hdslb.com/bfs/face/creator.png",
+		nil, 3, "", "https://i2.hdslb.com/bfs/archive/a.png", "https://example.test/bfs/face/a.jpg",
+		"https://user@i2.hdslb.com/bfs/face/a.jpg", "https://i2.hdslb.com/bfs/face/a.jpg?x=1",
+		"https://i2.hdslb.com/bfs/face/%61.jpg", "https://i2.hdslb.com/bfs/face/../a.jpg",
+	} {
+		row := recommendationRow(fmt.Sprintf("BV%010d", i+1))
+		row["owner"] = map[string]any{"name": "Creator", "face": face}
+		items = append(items, row)
+	}
+	image := syntheticImage(t, "jpeg", 96, 96)
+	var calls atomic.Int32
+	c, _ := recommendationClient(t, func(*http.Request) (*http.Response, error) {
+		return response(envelope(map[string]any{"item": items})), nil
+	}, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		if req.Method != http.MethodGet || req.URL.String() != "https://i2.hdslb.com/bfs/face/creator.png@96w_96h_1c.jpg" || req.Header.Get("Cookie") != "" || req.Header.Get("Authorization") != "" {
+			t.Error("unexpected public avatar request")
+		}
+		return response(image), nil
+	}))
+	rows, err := c.Recommendations(t.Context(), 1)
+	if err != nil || len(rows) != len(items) || len(c.urls) != 2 || calls.Load() != 0 {
+		t.Fatal("avatar registration damaged rows or fetched images eagerly", err)
+	}
+	id := rows[0].AvatarID
+	if id == "" || id != rows[1].AvatarID || id == rows[0].CoverID || strings.Contains(id, "hdslb") {
+		t.Fatal("expected an opaque, shared avatar identity distinct from the cover")
+	}
+	for _, row := range rows[2:] {
+		if row.AvatarID != "" || row.CoverID == "" {
+			t.Fatal("invalid optional avatar registered or displaced the video cover")
+		}
+	}
+	face, err := c.Cover(t.Context(), id)
+	if err != nil || face.Width != 96 || face.Height != 96 || calls.Load() != 1 {
+		t.Fatal("visible creator image failed to load", err)
+	}
+}
+
 func TestRecommendationsRejectedCoversRegisterNothingAndMakeZeroHTTPCalls(t *testing.T) {
 	for i, input := range []any{
 		nil, 1, "", "//i0.hdslb.com/bfs/archive/a.jpg", "ftp://i0.hdslb.com/bfs/archive/a.jpg",
@@ -530,5 +572,19 @@ func TestRecommendationFeedOwnsCanceledColdPreparationUntilItReturns(t *testing.
 				}
 			})
 		}
+	}
+}
+
+func TestAccountAvatarSurvivesCreatorEvictionUntilReplaced(t *testing.T) {
+	c, _ := recommendationClient(t, nil, nil)
+	id := c.SetAccountAvatar("//i2.hdslb.com/bfs/face/me.jpg")
+	for i := range 1002 {
+		c.rememberAvatar(fmt.Sprintf("//i2.hdslb.com/bfs/face/%d.jpg", i))
+	}
+	if id == "" || c.urls[id] == "" {
+		t.Fatal("lost active account avatar")
+	}
+	if c.SetAccountAvatar("invalid") != "" || c.urls[id] != "" {
+		t.Fatal("retained old avatar")
 	}
 }

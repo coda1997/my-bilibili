@@ -448,6 +448,21 @@ func (c *client) clientHistoryRecoveryScene(ctx context.Context, _ *ownedProcess
 	if _, err := c.clientStart(ctx, false); err != nil {
 		return err
 	}
+	if inUse {
+		if err := c.clientAction(ctx, "toast-history-action"); err != nil {
+			return fmt.Errorf("history toast retry: %w", err)
+		}
+		// The holder is still active. A failed manual attempt must give feedback.
+		if _, err := c.clientTreeUntil(ctx, 4*time.Second, func(tree treeResult) bool {
+			_, err := uniqueNode(tree.Nodes, "toast-history-action")
+			return err != nil
+		}); err != nil {
+			return fmt.Errorf("history toast did not dismiss: %w", err)
+		}
+		if err := c.clientTextState(ctx, "toast-history-action"); err != nil {
+			return fmt.Errorf("history still occupied after retry: %w", err)
+		}
+	}
 	if err := c.clientAction(ctx, "client-history"); err != nil {
 		return err
 	}
@@ -466,6 +481,14 @@ func (c *client) clientHistoryRecoveryScene(ctx context.Context, _ *ownedProcess
 	}
 	r.passClient("client-history-recovery-visible", "isolated synthetic history failure is visible and not reported as an empty successful load", o)
 	if inUse {
+		if err = c.clientAction(ctx, "history-retry"); err != nil {
+			return err
+		}
+		if _, err = c.clientUntil(ctx, 3*time.Second, func(o clientObserved) bool {
+			return o.HistoryPhase == history.Failed && o.HistoryError == history.InUse && !o.HistoryBusy
+		}); err != nil {
+			return err
+		}
 		if err = c.act(ctx, "e2e-release-history"); err != nil {
 			return err
 		}
@@ -474,9 +497,6 @@ func (c *client) clientHistoryRecoveryScene(ctx context.Context, _ *ownedProcess
 			return err == nil && released.Label == "released"
 		}); err != nil {
 			return fmt.Errorf("history holder release: %w", err)
-		}
-		if err = c.clientAction(ctx, "history-retry"); err != nil {
-			return err
 		}
 	} else {
 		if err = c.clientConfirm(ctx, "history-reset", "history-reset-confirmation", true); err != nil {
@@ -487,7 +507,7 @@ func (c *client) clientHistoryRecoveryScene(ctx context.Context, _ *ownedProcess
 	if err != nil {
 		return err
 	}
-	r.passClient("client-history-explicit-recovery", "explicit fresh acquisition Retry or scoped Reset confirmation restores usable isolated history", o)
+	r.passClient("client-history-recovery", "automatic acquisition after release or confirmed reset restores usable isolated history", o)
 	return nil
 }
 

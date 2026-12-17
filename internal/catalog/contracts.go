@@ -68,11 +68,11 @@ func FailureCode(err error) Code {
 }
 
 type Summary struct {
-	CreatorID                 int64
-	Views, Published, Danmaku int64
-	ID                        VideoID
-	Title, Creator, CoverID   string
-	Duration                  time.Duration
+	CreatorID                         int64
+	Views, Published, Danmaku         int64
+	ID                                VideoID
+	Title, Creator, CoverID, AvatarID string
+	Duration                          time.Duration
 }
 
 type Page struct {

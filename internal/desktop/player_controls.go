@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/style"
@@ -27,7 +28,7 @@ func (v *View) popup(anchor gui.Element, open *gui.Signal[bool], key string, con
 		v.active()
 	})
 	gui.Popover(anchor, open, func(panel gui.Element) {
-		panel.Key(key)
+		panel.Key(key).Style(controls.Panel)
 		if open != v.danmakuOpen {
 			panel.FocusGroup(gui.Vertical)
 		}
@@ -39,7 +40,7 @@ func (v *View) transportIcon(key string, label func() string, icon func() *gui.S
 	if !v.RealContent {
 		return gui.Button(label).Key(key).Style(style.Height(32), style.MinWidth(48))
 	}
-	button := gui.ButtonBase().Key(key).Label(label).Style(style.Size(32), style.Radius(8), style.Hover(style.Background(style.RGBA(255, 255, 255, .16))))
+	button := gui.ButtonBase().Key(key).Label(label).Style(style.Size(32), style.Radius(14), style.Hover(style.Background(style.RGBA(255, 255, 255, .16))), style.Pressed(style.Background(style.RGBA(255, 255, 255, .25))))
 	button.Children(func() { gui.Icon(icon).Style(style.Size(18), style.TextColor(style.Hex("#ffffff"))) })
 	return v.playbackButton(button)
 }
@@ -48,7 +49,7 @@ func (v *View) menuButton(key string, label func() string) gui.Element {
 	if !v.RealContent {
 		return gui.Button(label).Key(key).Style(style.Height(32))
 	}
-	button := gui.ButtonBase().Key(key).Label(label).Style(style.Height(32), style.PaddingX(7), style.Radius(8), style.Hover(style.Background(style.RGBA(255, 255, 255, .16))))
+	button := gui.ButtonBase().Key(key).Label(label).Style(style.Height(32), style.PaddingX(4), style.MinWidth(28), style.Radius(14), style.Hover(style.Background(style.RGBA(255, 255, 255, .16))), style.Pressed(style.Background(style.RGBA(255, 255, 255, .25))))
 	button.Children(func() {
 		gui.Text(label).Style(style.FontSize(13), style.FontWeight(550), style.TextColor(style.Hex("#ffffff")))
 	})
@@ -66,6 +67,9 @@ func (v *View) transport(width float32, partsMenu bool) {
 	row := gui.Row().Style(style.Gap(6), style.Align(style.Center))
 	if v.RealContent {
 		row.Style(style.Width(width), style.Wrap(true))
+		if width < 690 {
+			row.Style(style.Gap(2))
+		}
 	}
 	row.Children(func() {
 		toggle := func() string {
@@ -108,7 +112,7 @@ func (v *View) transport(width float32, partsMenu bool) {
 		}
 		speedLabel := v.words("Playback speed", "播放速度")
 		speed := v.menuButton("speed-menu", func() string { return strconv.FormatFloat(current.Get().Rate, 'f', -1, 64) + "×" }).
-			Style(style.Height(32), style.MinWidth(48)).Label(speedLabel).Tooltip(speedLabel).Disabled(disabled)
+			Style(style.Height(32), style.MinWidth(36)).Label(speedLabel).Tooltip(speedLabel).Disabled(disabled)
 		v.popup(speed, v.speedOpen, "speed-popup", func() {
 			gui.Column().Style(style.Gap(4)).Children(func() {
 				for _, rate := range []float64{.5, .75, 1, 1.25, 1.5, 2} {
@@ -132,7 +136,7 @@ func (v *View) transport(width float32, partsMenu bool) {
 		})
 		if v.RealContent {
 			v.danmakuMenu(current, closing)
-			v.quality()
+			v.quality(width < 690)
 		}
 		mute := func() string {
 			if current.Get().Volume == 0 {
@@ -140,18 +144,20 @@ func (v *View) transport(width float32, partsMenu bool) {
 			}
 			return v.words("Mute", "静音")
 		}
-		v.transportIcon("mute-toggle", mute, func() *gui.SVG {
-			if current.Get().Volume == 0 {
-				return muteIcon
-			}
-			return volumeIcon
-		}).Tooltip(v.words("Mute or restore volume (M)", "静音或恢复音量（M）")).
-			Disabled(disabled).OnClick(func() { v.action(v.Player.ToggleMute) })
-		controls.StepSlider(v.volume.value, 0, 1, .05).Key("volume-slider").Style(style.Width(80), style.Height(28)).Label(v.words("Volume", "音量")).
-			Disabled(disabled).OnPointer(v.volume.capture).OnChange(func() {
-			if usable(current.Peek().State) {
-				v.action(func() error { return v.Player.SetVolume(v.volume.value.Peek()) })
-			}
+		gui.Row().Style(style.Align(style.Center), style.Gap(3), style.Shrink(0)).Children(func() {
+			v.transportIcon("mute-toggle", mute, func() *gui.SVG {
+				if current.Get().Volume == 0 {
+					return muteIcon
+				}
+				return volumeIcon
+			}).Tooltip(v.words("Mute or restore volume (M)", "静音或恢复音量（M）")).
+				Disabled(disabled).OnClick(func() { v.action(v.Player.ToggleMute) })
+			controls.StepSlider(v.volume.value, 0, 1, .05).Key("volume-slider").Style(style.Width(min(80, max(48, width-540))), style.MinWidth(48), style.Height(28)).Label(v.words("Volume", "音量")).
+				Disabled(disabled).OnPointer(v.volume.capture).OnChange(func() {
+				if usable(current.Peek().State) {
+					v.action(func() error { return v.Player.SetVolume(v.volume.value.Peek()) })
+				}
+			})
 		})
 		full := v.words("Fullscreen", "全屏")
 		if current.Peek().full {
@@ -332,7 +338,7 @@ func qualityName(state app.State, id app.QualityID) string {
 	return "暂不可用"
 }
 
-func (v *View) quality() {
+func (v *View) quality(compact bool) {
 	current := v.mount.current
 	disabled := func() bool { return !qualityReady(current.Get().State) }
 	menu := v.menuButton("quality-menu", func() string {
@@ -340,7 +346,12 @@ func (v *View) quality() {
 		if frame.PlaybackQuality == "" {
 			return "画质"
 		}
-		return qualityName(frame.State, frame.PlaybackQuality)
+		label := qualityName(frame.State, frame.PlaybackQuality)
+		if compact {
+			label, _, _ = strings.Cut(label, "（")
+			label, _, _ = strings.Cut(label, "(")
+		}
+		return strings.TrimSpace(label)
 	}).Label("画质").Tooltip("选择画质").Disabled(disabled)
 	v.popup(menu, v.qualityOpen, "quality-popup", func() {
 		gui.Column().Style(style.Gap(4)).Children(func() {
@@ -423,7 +434,7 @@ func (v *View) partButtons(popup bool, width float32, focus bool) {
 				if v.RealContent {
 					button.Style(style.Width(width), style.Radius(9), style.Dynamic(func() style.Attr {
 						if part.ID == selected.Get() {
-							return style.Of(style.Background(brand.Alpha(.13)), style.TextColor(selectedInk))
+							return style.Of(style.Background(controls.Selection), style.TextColor(style.Palette.Text), style.FontWeight(style.Semibold))
 						}
 						return style.TextColor(style.Palette.Text)
 					}))

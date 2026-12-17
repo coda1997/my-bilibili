@@ -47,6 +47,11 @@ func (v *Client) SetScope(revision uint64) {
 	v.dismissSave()
 	v.SetSaveBusy(false)
 	v.scope = revision
+	if v.recent != nil {
+		v.recent.Set(nil)
+		// Text editing history belongs to the signal, including undo after a remount.
+		v.query = gui.NewSignal("")
+	}
 	v.paneEpoch++
 	v.feed.hide()
 	v.feed.scroll = gui.NewScrollState()
@@ -63,7 +68,6 @@ func (v *Client) SetScope(revision uint64) {
 		v.accountOrigin = landing
 	}
 	v.clearNavigation()
-	v.navigationError = catalog.None
 	v.invalidate()
 }
 
@@ -99,7 +103,6 @@ func (v *Client) AcceptOpen(id NavigationID) bool {
 	v.show(playerTab)
 	v.clearNavigation()
 	v.sequence, v.navigation, v.bookmark = id.Sequence, id, mark
-	v.navigationError = catalog.None
 	v.invalidate()
 	return true
 }
@@ -150,7 +153,6 @@ func (v *Client) Back(id NavigationID) bool {
 	}
 	mark := v.bookmark
 	v.clearNavigation()
-	v.navigationError = catalog.None
 	v.show(mark.route)
 	v.focusField = mark.field
 	switch mark.route {
@@ -249,7 +251,7 @@ func (v *Client) renderDetail(context *gui.Context, pane clientPane, width, heig
 				}
 				err := v.RetryOpen(pane.navigation)
 				if v.matches(pane.navigation) {
-					v.navigationError = contentCode(err)
+					navigationToast(err)
 				}
 				v.invalidate()
 			})

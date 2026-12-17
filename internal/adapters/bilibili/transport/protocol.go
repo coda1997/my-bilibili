@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"my-bilibili/internal/catalog"
+	"strings"
+	"unicode"
 	"unicode/utf8"
+
+	"my-bilibili/internal/catalog"
 )
 
 const jsonDepthLimit = 32
@@ -201,7 +204,38 @@ func (s *Scope) acceptJSONResponse(ctx context.Context, route Route, body []byte
 	if !isLogin && s.epoch > 0 {
 		return value, s.expireSession(ctx)
 	}
+	if isLogin && s.epoch != 0 {
+		name, _ := text(value.data["uname"])
+		face, _ := text(value.data["face"])
+
+		s.client.mu.Lock()
+		defer s.client.mu.Unlock()
+		if err := s.checkLocked(ctx); err != nil {
+			return value, err
+		}
+		s.setDisplayProfile(name, face)
+		return value, nil
+	}
 	return value, s.check(ctx)
+}
+
+func (s *Scope) setDisplayProfile(name, face string) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 256 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return
+	}
+	if len(face) > 1024 {
+		face = ""
+	}
+	s.displayName, s.displayFace = name, face
+}
+
+// DisplayProfile is populated by the existing navigation response for this
+// signed-in scope. The catalog validates the public image before use.
+func (s *Scope) DisplayProfile() (name, face string) {
+	s.client.mu.Lock()
+	defer s.client.mu.Unlock()
+	return s.displayName, s.displayFace
 }
 
 func (s *Scope) acceptProtobuf(ctx context.Context, body []byte) error {

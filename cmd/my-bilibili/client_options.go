@@ -13,6 +13,11 @@ type clientOptions struct {
 	verifyPath, scenario string
 }
 
+// Only an ordinary launch owns the user's desktop window and history.
+func (o clientOptions) singleInstance() bool {
+	return !o.fixture && o.verifyPath == "" && o.scenario == ""
+}
+
 func parseClientOptions(args []string, e2e bool, scenario string) (clientOptions, error) {
 	f := flag.NewFlagSet("my-bilibili", flag.ContinueOnError)
 	f.SetOutput(io.Discard)

@@ -73,9 +73,9 @@ func renderedRecommendations(tree treeResult, first int) (recommendationsViewpor
 		}
 		ids[card.ID] = true
 		if count == 0 {
-			// desktop/client_feed.go places row one 18pt inside the scroll
+			// desktop/client_feed.go places row one 8pt inside the scroll
 			// viewport. Its rendered displacement exposes actual scroll Y.
-			v.scroll = 18 - (card.Bounds.Y - grid.Bounds.Y)
+			v.scroll = 8 - (card.Bounds.Y - grid.Bounds.Y)
 		}
 		if browseVisible(card, grid.Bounds) {
 			v.cards = append(v.cards, card.Bounds)

@@ -2,10 +2,11 @@ package transport
 
 import (
 	"context"
-	"my-bilibili/internal/account"
-	"my-bilibili/internal/catalog"
 	"net/http"
 	"testing"
+
+	"my-bilibili/internal/account"
+	"my-bilibili/internal/catalog"
 )
 
 type verifiedGateway struct{}
@@ -82,4 +83,42 @@ func TestNavExpiryFeedbackPreservesRetainedAccount(t *testing.T) {
 	}
 	manager.RequestClose(false)
 	await(t, manager.Done())
+}
+
+type profileGateway struct {
+	verifiedGateway
+	name string
+}
+
+func (g profileGateway) VerifyProfile(context.Context, account.Material) (string, string, error) {
+	return g.name, "//i0.hdslb.com/bfs/face/" + g.name + ".jpg", nil
+}
+
+func TestProfileFollowsActivationWithoutAnotherRequest(t *testing.T) {
+	c := testClient(t, func(*http.Request) (*http.Response, error) {
+		t.Error("unexpected profile request")
+		return nil, account.Network
+	})
+	for _, name := range []string{"风铃", "晴天"} {
+		m := account.NewWithPublisher(profileGateway{name: name}, retainedStore{deleted: func() error { return nil }}, c)
+		if err := m.Restore(); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, func() bool { return m.Snapshot().Phase == account.SignedIn && !m.Snapshot().Busy })
+		s := bind(t, c)
+		if got, face := s.DisplayProfile(); got != name || face == "" {
+			t.Fatal("verified profile missing")
+		}
+		if err := m.Logout(); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, func() bool { return m.Snapshot().Phase == account.SignedOut && !m.Snapshot().Busy })
+		for _, scope := range []*Scope{s, bind(t, c)} {
+			if got, face := scope.DisplayProfile(); got != "" || face != "" {
+				t.Fatal("retired profile retained")
+			}
+		}
+		m.RequestClose(false)
+		await(t, m.Done())
+	}
 }

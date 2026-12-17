@@ -24,6 +24,7 @@ type syntheticClientRoutes struct {
 	scene      string
 	gate       <-chan struct{}
 	cover      []byte
+	avatars    [][]byte
 	mu         sync.Mutex
 	failedPage bool
 	membership map[[2]int]bool
@@ -50,7 +51,27 @@ func newSyntheticClientRoutes(scene string, gate <-chan struct{}) (*syntheticCli
 	if png.Encode(&data, img) != nil {
 		return nil, catalog.Unavailable
 	}
-	return &syntheticClientRoutes{scene: scene, gate: gate, cover: data.Bytes()}, nil
+	routes := &syntheticClientRoutes{scene: scene, gate: gate, cover: data.Bytes()}
+	for _, background := range []color.RGBA{{255, 187, 72, 255}, {132, 215, 199, 255}, {239, 153, 188, 255}} {
+		face := image.NewRGBA(image.Rect(0, 0, 96, 96))
+		for y := -48; y < 48; y++ {
+			for x := -48; x < 48; x++ {
+				pixel := background
+				eye := (x-16)*(x-16)+(y+7)*(y+7) <= 25 || (x+16)*(x+16)+(y+7)*(y+7) <= 25
+				radius := x*x + y*y
+				if eye || y > 10 && radius >= 18*18 && radius <= 23*23 {
+					pixel = color.RGBA{44, 38, 62, 255}
+				}
+				face.SetRGBA(x+48, y+48, pixel)
+			}
+		}
+		var avatar bytes.Buffer
+		if png.Encode(&avatar, face) != nil {
+			return nil, catalog.Unavailable
+		}
+		routes.avatars = append(routes.avatars, avatar.Bytes())
+	}
+	return routes, nil
 }
 func syntheticResponse(data []byte) *http.Response {
 	return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(data))}
@@ -106,6 +127,9 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 			return nil, catalog.Invalid
 		}
 		for number := 1; number <= s.limit(); number++ {
+			if req.URL.Path == fmt.Sprintf("/bfs/face/creator_%d.png@96w_96h_1c.jpg", number) {
+				return syntheticResponse(s.avatars[(number-1)%len(s.avatars)]), nil
+			}
 			if req.URL.Path == fmt.Sprintf("/bfs/archive/synthetic_%d.png@320w_180h_1c.jpg", number) {
 				return syntheticResponse(s.cover), nil
 			}
@@ -153,7 +177,8 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		}
 		rows := []any{}
 		for n := first; n < first+recommendationBatchCards; n++ {
-			rows = append(rows, map[string]any{"goto": "av", "bvid": syntheticBV(n), "title": fmt.Sprintf("原创推荐视频 %02d", n), "owner": map[string]any{"name": "测试 UP 主"}, "duration": 30, "pic": fmt.Sprintf("http://i0.hdslb.com/bfs/archive/synthetic_%d.png", n)})
+			owner := map[string]any{"name": "测试 UP 主", "face": syntheticAvatar(n)}
+			rows = append(rows, map[string]any{"goto": "av", "bvid": syntheticBV(n), "title": fmt.Sprintf("原创推荐视频 %02d", n), "owner": owner, "duration": 30, "pic": fmt.Sprintf("http://i0.hdslb.com/bfs/archive/synthetic_%d.png", n)})
 		}
 		return syntheticEnvelope(map[string]any{"item": rows})
 	case "/x/web-interface/nav":
@@ -163,7 +188,7 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		if s.scene == "recommendations" {
 			return syntheticJSON(map[string]any{"code": -101, "data": map[string]any{"isLogin": false, "wbi_img": map[string]any{"img_url": "https://keys.example.test/0123456789abcdef0123456789abcdef.png", "sub_url": "https://keys.example.test/fedcba9876543210fedcba9876543210.png"}}})
 		}
-		return syntheticEnvelope(map[string]any{"isLogin": true, "mid": 42, "wbi_img": map[string]any{"img_url": "https://keys.example.test/0123456789abcdef0123456789abcdef.png", "sub_url": "https://keys.example.test/fedcba9876543210fedcba9876543210.png"}})
+		return syntheticEnvelope(map[string]any{"isLogin": true, "mid": 42, "uname": "风铃", "face": syntheticAvatar(2), "wbi_img": map[string]any{"img_url": "https://keys.example.test/0123456789abcdef0123456789abcdef.png", "sub_url": "https://keys.example.test/fedcba9876543210fedcba9876543210.png"}})
 	case "/x/web-interface/wbi/search/type":
 		query, page := q.Get("keyword"), q.Get("page")
 		if query == "hold" && s.scene == "close-held" {
@@ -193,7 +218,7 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		}
 		rows := []any{}
 		for n := first; n < first+2; n++ {
-			rows = append(rows, map[string]any{"type": "video", "bvid": syntheticBV(n), "title": "原创测试视频" + strconv.Itoa(n), "author": "测试作者", "duration": "00:30", "pic": "https://cover.example.test/" + strconv.Itoa(n) + ".png"})
+			rows = append(rows, map[string]any{"type": "video", "bvid": syntheticBV(n), "title": "原创测试视频" + strconv.Itoa(n), "author": "测试作者", "upic": syntheticAvatar(n), "duration": "00:30", "pic": "https://cover.example.test/" + strconv.Itoa(n) + ".png"})
 		}
 		return syntheticEnvelope(map[string]any{"page": first, "numPages": 2, "numResults": 3, "result": rows})
 	case "/x/web-interface/archive/related":
@@ -221,7 +246,7 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 			return nil, catalog.Invalid
 		}
 		reply := map[string]any{
-			"oid": oid, "member": map[string]any{"uname": "风铃"},
+			"oid": oid, "member": map[string]any{"uname": "风铃", "avatar": syntheticAvatar(2)},
 			"content": map[string]any{"message": "好喜欢这一段的配乐！"},
 		}
 		return syntheticEnvelope(map[string]any{"replies": []any{reply}})
@@ -246,7 +271,7 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		if n != browseCards {
 			pages = append(pages, map[string]any{"cid": n*100 + 2, "page": 2, "part": "第二部分", "duration": duration})
 		}
-		return syntheticEnvelope(map[string]any{"bvid": syntheticBV(n), "aid": n, "cid": n*100 + 1, "title": "原创测试视频" + strconv.Itoa(n), "owner": map[string]any{"name": "测试作者"}, "desc": "中文弹幕与续播验证", "pic": "https://cover.example.test/" + strconv.Itoa(n) + ".png",
+		return syntheticEnvelope(map[string]any{"bvid": syntheticBV(n), "aid": n, "cid": n*100 + 1, "title": "原创测试视频" + strconv.Itoa(n), "owner": map[string]any{"name": "测试作者", "face": syntheticAvatar(n)}, "desc": "中文弹幕与续播验证", "pic": "https://cover.example.test/" + strconv.Itoa(n) + ".png",
 			"rights": map[string]any{"movie": 0, "pay": 0, "ugc_pay": 0, "is_stein_gate": 0, "ugc_pay_preview": 0, "arc_pay": 0}, "is_chargeable_season": false, "is_upower_exclusive": false, "is_upower_preview": false,
 			"pages": pages})
 	case "/x/player/wbi/playurl":
@@ -278,6 +303,9 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		return syntheticResponse(syntheticSegment(index == "2")), nil
 	}
 	return nil, catalog.Unsupported
+}
+func syntheticAvatar(n int) string {
+	return fmt.Sprintf("http://i0.hdslb.com/bfs/face/creator_%d.png", n)
 }
 func syntheticBV(n int) string { return fmt.Sprintf("BV%010d", n) }
 func syntheticSegment(second bool) []byte {

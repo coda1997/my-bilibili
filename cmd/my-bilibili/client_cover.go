@@ -14,14 +14,28 @@ const maxVisibleCovers = 20
 type scopeCoverView struct{ owner *clientScope }
 
 func (v scopeCoverView) Render(c *gui.Context, id string, w, h float32) {
-	if v.owner.coverView == nil {
-		v.owner.coverView = gui.NewSignal(v.owner.covers)
-	}
-	gui.DynamicOn(v.owner.coverView.Get, func(presenter *covers.Presenter) {
+	v.withPresenter(func(presenter *covers.Presenter) {
 		if presenter != nil {
 			presenter.Render(c, id, w, h)
 		}
 	})
+}
+
+func (v scopeCoverView) Avatar(id, name string, size float32, fallback func()) {
+	v.withPresenter(func(presenter *covers.Presenter) {
+		if presenter == nil {
+			fallback()
+			return
+		}
+		presenter.Avatar(id, name, size, fallback)
+	})
+}
+
+func (v scopeCoverView) withPresenter(render func(*covers.Presenter)) {
+	if v.owner.coverView == nil {
+		v.owner.coverView = gui.NewSignal(v.owner.covers)
+	}
+	gui.DynamicOn(v.owner.coverView.Get, render)
 }
 
 func (a *clientApplication) coverDemand() {
@@ -55,6 +69,7 @@ func (a *clientApplication) coverDemand() {
 	if a.backend.verify != nil {
 		ids = a.backend.verify.FilterCovers(ids)
 	}
+	a.core.showAvatars = a.backend.verify == nil
 	if err := a.core.SetCoverDemand(ids); err != nil {
 		a.core.navigationError = catalog.FailureCode(err)
 	}
@@ -73,6 +88,7 @@ func (c *clientCore) SetCoverDemand(ids []string) error {
 
 func (c *clientCore) clearCoverDemand() {
 	c.coverDemand = nil
+	c.showAvatars = false
 	if g := c.group; g.covers != nil && !g.coverRetiring {
 		_ = g.covers.SetVisible(nil)
 	}
@@ -99,7 +115,7 @@ func (c *clientCore) tickCovers() bool {
 			g.coverView.Set(presenter)
 		}
 	}
-	if err := g.covers.SetVisible(c.coverDemand); err != nil {
+	if err := g.covers.SetViewport(c.coverDemand, c.showAvatars); err != nil {
 		c.navigationError = catalog.FailureCode(err)
 	}
 	g.covers.Tick()
@@ -108,6 +124,7 @@ func (c *clientCore) tickCovers() bool {
 
 func (c *clientCore) retireCovers() {
 	c.coverDemand = nil
+	c.showAvatars = false
 	if c.group != nil && c.group.covers != nil && !c.group.coverRetiring {
 		c.group.covers.Close()
 		c.group.coverRetiring = true

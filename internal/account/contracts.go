@@ -28,7 +28,18 @@ const (
 func (c Code) Error() string { return string(c) }
 
 // Material is opaque to views and state reports. Bytes is for adapters only.
-type Material struct{ data []byte }
+type Material struct {
+	data []byte
+	// Set only on the copy passed to Activate, never stored in the keychain.
+	name, face string
+}
+
+func (m Material) DisplayProfile() (name, face string) { return m.name, m.face }
+
+// ProfileGateway also provides the optional display fields from verification.
+type ProfileGateway interface {
+	VerifyProfile(context.Context, Material) (name, face string, err error)
+}
 
 func NewMaterial(v []byte) Material           { return Material{data: bytes.Clone(v)} }
 func (m Material) Bytes() []byte              { return bytes.Clone(m.data) }

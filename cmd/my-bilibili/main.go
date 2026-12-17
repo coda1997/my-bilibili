@@ -45,6 +45,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if options.singleInstance() && !mygo.App.RequestSingleInstanceLock() {
+		return nil
+	}
 	if err := previewbundle.VerifyRuntime(); err != nil {
 		return err
 	}

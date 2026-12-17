@@ -228,6 +228,64 @@ func TestBoundedAdmissionNoRepaintRefetchAndEvictBeforeAdd(t *testing.T) {
 	}
 }
 
+func TestVisibleAvatarsShareWorkerAndPreserveCoverCache(t *testing.T) {
+	source := &fakeSource{}
+	p := presenter(t, source)
+	var covers, avatars []string
+	for i := range 12 {
+		covers = append(covers, fmt.Sprintf("video-%d", i))
+		avatars = append(avatars, fmt.Sprintf("creator-%d", i))
+	}
+	if err := p.setVisible(covers, avatars); err != nil || p.State().Pending > pendingLimit {
+		t.Fatal("combined demand exceeded pending budget", err)
+	}
+	settle(t, p)
+	if len(p.cache) != 12 || len(p.avatars) != 12 || source.count() != 24 || p.State().Workers != 1 {
+		t.Fatal("avatars competed with covers", p.State(), len(p.avatars), source.count())
+	}
+	if !slices.Equal(source.calls[:12], covers) {
+		t.Fatal("covers lost priority")
+	}
+	p.SetVisible(covers)
+	p.setVisible(covers, append([]string{"new"}, avatars[1:]...))
+	settle(t, p)
+	if source.count() != 25 || len(p.avatars) != 12 || p.avatars[avatars[0]].bitmap != nil || len(p.cache) != 12 {
+		t.Fatal("avatar replacement reloaded or evicted a visible image")
+	}
+}
+
+func TestAvatarFailureKeepsInitialAndRetryReplacesIt(t *testing.T) {
+	source := &fakeSource{err: catalog.Network}
+	p := presenter(t, source)
+	ui := gui.NewTester(func() {
+		p.Avatar("face", "六星", 28, func() { gui.Text("六") })
+	}, 80, 80)
+	defer ui.Close()
+	ui.Frame()
+	p.SetViewport(nil, false)
+	settle(t, p)
+	if !ui.HasExactText("六") || source.count() != 0 {
+		t.Fatal("inactive avatar triggered a request or lost its placeholder")
+	}
+	p.SetViewport(nil, true)
+	settle(t, p)
+	ui.Frame()
+	if !ui.HasExactText("六") || source.count() != 1 {
+		t.Fatal("failed avatar lost its placeholder")
+	}
+	source.mu.Lock()
+	source.err = nil
+	source.mu.Unlock()
+	if err := p.RetryVisible(); err != nil {
+		t.Fatal(err)
+	}
+	settle(t, p)
+	ui.Frame()
+	if ui.HasExactText("六") || !ui.HasExactText("六星的头像") || source.count() != 2 {
+		t.Fatal("loaded avatar did not replace the initial")
+	}
+}
+
 func TestStaleCompletionSingleCallAndSameIDReentry(t *testing.T) {
 	blocked := newGate()
 	source := &fakeSource{gate: blocked}

@@ -15,6 +15,7 @@ import (
 
 const pendingLimit = 20
 const bitmapLimit = 12
+const avatarLimit = 12
 
 type State struct {
 	Generation                       uint64
@@ -26,6 +27,11 @@ type State struct {
 type bitmapEntry struct {
 	bitmap *gui.Bitmap
 	order  uint64
+}
+
+type avatarSlot struct {
+	id  string
+	box gui.Element
 }
 
 type request struct {
@@ -56,6 +62,9 @@ type Presenter struct {
 	attempted       map[string]uint64
 	failures        map[string]catalog.Code
 	cache           map[string]bitmapEntry
+	avatars         map[string]bitmapEntry
+	slots           []*avatarSlot
+	visibleAvatars  []string
 	cacheVersion    *gui.Signal[uint64]
 	pending         []string
 	active          *request
@@ -70,7 +79,7 @@ func New(source catalog.CoverSource) (*Presenter, error) {
 		return nil, catalog.Invalid
 	}
 	return &Presenter{source: source, episodes: map[string]uint64{}, attempted: map[string]uint64{},
-		failures: map[string]catalog.Code{}, cache: map[string]bitmapEntry{},
+		failures: map[string]catalog.Code{}, cache: map[string]bitmapEntry{}, avatars: map[string]bitmapEntry{},
 		requests: make(chan request, 1), results: make(chan result, 1), done: make(chan struct{}),
 		makeBitmap: gui.NewBitmap}, nil
 }
@@ -92,6 +101,29 @@ func (p *Presenter) Start(ctx context.Context) error {
 }
 
 func (p *Presenter) SetVisible(ids []string) error {
+	return p.setVisible(ids, nil)
+}
+
+// SetViewport samples mounted avatar positions after layout. Cover requests
+// take priority and keep their own cache budget. Both use the same worker.
+func (p *Presenter) SetViewport(ids []string, showAvatars bool) error {
+	if !showAvatars {
+		return p.SetVisible(ids)
+	}
+	var avatars []string
+	for _, slot := range p.slots {
+		shown := slot.box.Shown()
+		if shown.W > 0 && shown.H > 0 && !slices.Contains(avatars, slot.id) {
+			avatars = append(avatars, slot.id)
+			if len(avatars) == avatarLimit {
+				break
+			}
+		}
+	}
+	return p.setVisible(ids, avatars)
+}
+
+func (p *Presenter) setVisible(ids, avatars []string) error {
 	if p.closed {
 		return catalog.Closed
 	}
@@ -104,12 +136,13 @@ func (p *Presenter) SetVisible(ids []string) error {
 			visible = append(visible, id)
 		}
 	}
-	if slices.Equal(visible, p.visible) {
+	if slices.Equal(visible, p.visible) && slices.Equal(avatars, p.visibleAvatars) {
 		return nil
 	}
 	p.generation++
 	p.visible = visible
-	p.wanted = slices.Clone(visible[:min(len(visible), bitmapLimit)])
+	p.visibleAvatars = avatars
+	p.wanted = slices.Concat(visible[:min(len(visible), bitmapLimit)], avatars)
 	episodes, attempted, failures := map[string]uint64{}, map[string]uint64{}, map[string]catalog.Code{}
 	for _, id := range p.wanted {
 		if old := p.episodes[id]; old != 0 {
@@ -130,8 +163,11 @@ func (p *Presenter) SetVisible(ids []string) error {
 func (p *Presenter) queue() {
 	p.pending = nil
 	for _, id := range p.wanted {
-		if _, cached := p.cache[id]; !cached && p.attempted[id] != p.episodes[id] {
+		if p.cache[id].bitmap == nil && p.avatars[id].bitmap == nil && p.attempted[id] != p.episodes[id] {
 			p.pending = append(p.pending, id)
+			if len(p.pending) == pendingLimit {
+				break
+			}
 		}
 	}
 }
@@ -188,19 +224,23 @@ func (p *Presenter) accept(value result) {
 		p.failures[id] = catalog.InvalidResponse
 		return
 	}
-	if len(p.cache) >= bitmapLimit {
+	cache, limit := p.cache, bitmapLimit
+	if slices.Contains(p.visibleAvatars, id) {
+		cache, limit = p.avatars, avatarLimit
+	}
+	if len(cache) >= limit {
 		oldest := ""
 		var age uint64
-		for key, entry := range p.cache {
+		for key, entry := range cache {
 			if !slices.Contains(p.wanted, key) && (oldest == "" || entry.order < age) {
 				oldest, age = key, entry.order
 			}
 		}
-		delete(p.cache, oldest)
+		delete(cache, oldest)
 	}
 	p.age++
 	bitmap := p.makeBitmap(&image.RGBA{Pix: cover.RGBA, Stride: cover.Width * 4, Rect: image.Rect(0, 0, cover.Width, cover.Height)})
-	p.cache[id] = bitmapEntry{bitmap: bitmap, order: p.age}
+	cache[id] = bitmapEntry{bitmap: bitmap, order: p.age}
 	delete(p.failures, id)
 }
 
@@ -221,6 +261,9 @@ func (p *Presenter) Tick() {
 	select {
 	case value := <-p.results:
 		p.accept(value)
+		if len(p.pending) == 0 {
+			p.queue()
+		}
 	default:
 	}
 	if p.active == nil && len(p.pending) > 0 {
@@ -255,15 +298,46 @@ func (p *Presenter) State() State {
 	return state
 }
 
+func (p *Presenter) version() *gui.Signal[uint64] {
+	if p.cacheVersion == nil {
+		p.cacheVersion = gui.NewSignal(p.age)
+	}
+	return p.cacheVersion
+}
+
+func (p *Presenter) Avatar(id, name string, size float32, fallback func()) {
+	if id == "" || p.closed {
+		fallback()
+		return
+	}
+	slot := &avatarSlot{id: id, box: gui.Box().Style(style.Size(size), style.Shrink(0))}
+	p.slots = append(p.slots, slot)
+	gui.OnCleanup(func() {
+		if i := slices.Index(p.slots, slot); i >= 0 {
+			p.slots = slices.Delete(p.slots, i, i+1)
+		}
+	})
+	version := p.version()
+	slot.box.Children(func() {
+		gui.DynamicOn(func() *gui.Bitmap {
+			version.Get()
+			return p.avatars[id].bitmap
+		}, func(bitmap *gui.Bitmap) {
+			if bitmap == nil {
+				fallback()
+				return
+			}
+			gui.Avatar(name+"的头像", bitmap).Style(style.Size(size), style.Radius(size/2))
+		})
+	})
+}
+
 func (p *Presenter) Render(_ *gui.Context, id string, width, height float32) {
 	if width <= 0 || height <= 0 || math.IsNaN(float64(width)) || math.IsNaN(float64(height)) ||
 		math.IsInf(float64(width), 0) || math.IsInf(float64(height), 0) {
 		return
 	}
-	if p.cacheVersion == nil {
-		p.cacheVersion = gui.NewSignal(p.age)
-	}
-	version := p.cacheVersion
+	version := p.version()
 	type coverState struct {
 		bitmap  *gui.Bitmap
 		missing bool
@@ -302,6 +376,7 @@ func (p *Presenter) Close() {
 	}
 	p.active, p.source = nil, nil
 	p.visible, p.wanted, p.pending = nil, nil, nil
+	p.avatars, p.slots, p.visibleAvatars = nil, nil, nil
 	p.cache, p.episodes, p.attempted, p.failures = nil, nil, nil, nil
 	p.notifyViews()
 	p.cacheVersion = nil

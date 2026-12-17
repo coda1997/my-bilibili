@@ -109,7 +109,7 @@ func (v *View) RememberVideo(video catalog.Video, covers coverRenderer) {
 }
 
 func (v *View) VisibleCoverIDs() []string {
-	if v.list == nil || v.rows == nil || v.paneSize.Width < 724 {
+	if v.list == nil || v.rows == nil || v.paneSize.Width < 324 {
 		return nil
 	}
 	rows := v.rows.Peek()
@@ -133,7 +133,7 @@ func storageText(s history.State, closing bool) string {
 	}
 	switch s.Error {
 	case history.InUse:
-		return "另一个应用正在使用本地历史记录。当前播放进度暂不保存。"
+		return "本机历史记录被占用，播放进度暂时无法保存。请退出其他版本的 My Bilibili，应用会自动重试。"
 	case history.LockUnsupported:
 		return "当前系统无法安全访问本地历史记录。当前播放进度暂不保存。"
 	case history.Corrupt:
@@ -172,6 +172,18 @@ func safeAction(err error) string {
 		}
 	}
 	return "操作未完成，请重试。"
+}
+
+// RetryInUse is also available from the global toast while this pane is hidden.
+// A stale toast must never retry a different operation, such as a failed save.
+func (v *View) RetryInUse() {
+	if v.closed {
+		return
+	}
+	s := v.controller.State()
+	if s.Phase == history.Failed && s.Error == history.InUse && !s.Busy && !s.Dirty {
+		_ = v.controller.Retry()
+	}
 }
 
 func (v *View) action(fn func() error) {
@@ -225,7 +237,7 @@ func (v *View) ask(anchor gui.Element, kind confirmation, ref catalog.PartRef, d
 		}
 	})
 	gui.Popover(anchor, open, func(panel gui.Element) {
-		panel.Key(key)
+		panel.Key(key).Style(controls.Panel)
 		gui.Column().Style(style.Width(240), style.Gap(8)).Children(func() {
 			gui.Text(question).Style(style.Width(240), style.FontSize(13))
 			if kind == deleteRecord {
@@ -440,7 +452,7 @@ const recordActionsWidth = 3*94 + 2*8
 
 func (v *View) renderRow(content float32, ref catalog.PartRef, current *gui.Memo[history.Record]) {
 	gui.Column().Style(style.Width(content), style.PaddingY(12), style.Gap(10)).Children(func() {
-		if content >= 600 {
+		if content >= 700 {
 			gui.Row().Style(style.Width(content), style.Gap(24), style.Align(style.Center)).Children(func() {
 				v.recordDetails(content-recordActionsWidth-24, current)
 				v.recordActions(recordActionsWidth, ref, current)
@@ -464,13 +476,13 @@ func (v *View) recordDetails(content float32, current *gui.Memo[history.Record])
 	})
 	button.Children(func() {
 		gui.Row().Style(style.Width(content), style.Align(style.Center), style.Gap(12)).Children(func() {
-			if v.paneSize.Width >= 724 && media.cover != "" && v.covers != nil {
-				gui.Box().Style(style.Size(112, 63), style.Radius(7), style.Overflow(style.Clip)).Children(func() { v.covers.Render(gui.Current(), media.cover, 112, 63) })
-				content -= 124
+			if content >= 300 && media.cover != "" && v.covers != nil {
+				gui.Box().Style(style.Size(128, 72), style.Radius(10), style.Overflow(style.Clip)).Children(func() { v.covers.Render(gui.Current(), media.cover, 128, 72) })
+				content -= 140
 			}
 			muted := style.Of(style.Width(content), style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 			gui.Column().Style(style.Width(content), style.Gap(6)).Children(func() {
-				gui.Text(func() string { return current.Get().Title }).TooltipTruncated().Style(style.Width(content), style.MaxLines(2), style.FontSize(14), style.FontWeight(style.Semibold), style.TextColor(style.Palette.Text))
+				gui.Text(func() string { return current.Get().Title }).TooltipTruncated().Style(style.Width(content), controls.VideoTitle)
 				gui.Text(func() string {
 					r := current.Get()
 					part := r.PartTitle
@@ -494,7 +506,7 @@ func (v *View) recordDetails(content float32, current *gui.Memo[history.Record])
 						if record.Duration <= 0 {
 							return 0
 						}
-						return max(0, float64(record.Position)/float64(record.Duration))
+						return min(1, max(0, float64(record.Position)/float64(record.Duration)))
 					}).Label("已观看进度").Style(style.Width(0), style.Grow(1), style.MaxWidth(220), style.Height(3), style.Radius(1.5))
 					gui.Text(func() string {
 						record := current.Get()

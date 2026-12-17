@@ -157,16 +157,21 @@ func TestSearchLoadingEmptyAppendRetryAndPageBounds(t *testing.T) {
 		t.Fatal("duplicate page queued")
 	}
 	h.controller.state.LoadingMore = false
+	h.controller.state.Phase = catalog.SearchFailed
 	h.controller.state.Error = catalog.Network
 	h.refresh()
 	if !h.ui.HasText("原创测试视频 1") {
 		t.Fatal("failed append removed rows")
 	}
-	click(t, h, "重试搜索")
+	if h.ui.HasText("已显示全部结果") || h.ui.HasText("加载下一页") {
+		t.Fatal("failed append still shows the normal pagination footer")
+	}
+	click(t, h, "重试下一页")
 	if !slices.Equal(h.controller.calls, []string{"retry"}) {
 		t.Fatal("wrong retry")
 	}
 	h.controller.calls = nil
+	h.controller.state.Phase = catalog.SearchReady
 	h.controller.state.Error = catalog.None
 	h.refresh()
 	if ready, ok := h.ui.Find("搜索结果"); !ok || ready != pending {
@@ -188,7 +193,7 @@ func TestSearchLoadingEmptyAppendRetryAndPageBounds(t *testing.T) {
 	h.controller.state.Page = 3
 	h.refresh()
 	click(t, h, "加载下一页")
-	if len(h.controller.calls) != 0 {
+	if len(h.controller.calls) != 0 || !h.ui.HasText("已显示全部结果") {
 		t.Fatal("past final page")
 	}
 }
