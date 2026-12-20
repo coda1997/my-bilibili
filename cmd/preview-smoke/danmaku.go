@@ -153,7 +153,7 @@ func (c *client) danmaku(ctx context.Context, p *ownedProcess, dir string, r *re
 	if err != nil {
 		return err
 	}
-	r.pass("danmaku-visible-hidden-pixels", fmt.Sprintf("actual checkbox removed %d pixels inside observed text bounds, including the original title; background outside text stayed identical", changed), &hidden.state)
+	r.pass("danmaku-visible-hidden-pixels", fmt.Sprintf("actual switch removed %d pixels inside observed text bounds, including the original title; background outside text stayed identical", changed), &hidden.state)
 	settings.Visible = true
 	if _, err = c.setDanmaku(ctx, "danmaku-visible", "", settings); err != nil {
 		return err
@@ -165,7 +165,7 @@ func (c *client) danmaku(ctx context.Context, p *ownedProcess, dir string, r *re
 	if !equalDanmakuPixels(first, restored) || returnedDanmaku(first.state, restored.state, 0) != nil {
 		return errors.New("visible danmaku did not return at the paused media position")
 	}
-	r.pass("danmaku-visibility-restored", "original pixels and current-position entries returned through the actual visibility checkbox", &restored.state)
+	r.pass("danmaku-visibility-restored", "original pixels and current-position entries returned through the actual visibility switch", &restored.state)
 
 	c.phase = "danmaku-media-time"
 	for _, rate := range []float64{1, 2} {

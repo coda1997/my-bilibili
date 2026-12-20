@@ -14,7 +14,7 @@ and dependencies already cached, run these commands in sequence.
 ```sh
 export GOTOOLCHAIN=local GOWORK=off GOPROXY=off
 go test -tags=e2e -run='^$' -bench='^BenchmarkPerf(Browse|Library)' -benchtime=20x ./cmd/my-bilibili
-go test -run='^$' -bench='^BenchmarkPerf' -benchmem -benchtime=1000x -count=5 -p=1 ./cmd/my-bilibili ./internal/desktop/catalog
+go test -run='^$' -bench='^BenchmarkPerf' -benchmem -benchtime=1000x -count=5 -p=1 ./cmd/my-bilibili ./internal/desktop/pages/catalog
 go test -race -tags=e2e -count=1 ./cmd/my-bilibili ./internal/account ./internal/history ./internal/adapters/localhistory ./internal/adapters/bilibili/catalog ./internal/adapters/mpv
 ```
 
@@ -54,7 +54,7 @@ presentation, real service latencies and libmpv teardown need separate checks.
 | Issue | Measurement | Pass condition |
 | --- | --- | --- |
 | P1-01 Idle | Native synthetic home, no playback or input, all images loaded. Use the process protocol below. | Median CPU ≤ 1% of one core. Recheck input after idle against P0-05. |
-| P1-02 Search | [SortedSearch](../internal/desktop/catalog/view_perf_test.go) opens 1,000 results, sorts by view count, then measures one `AcceptsInput` and `Refresh` pair without changed rows. | Median 0 B/op and 0 allocs/op. Pagination, sorting and filters must still update. |
+| P1-02 Search | [SortedSearch](../internal/desktop/pages/catalog/view_perf_test.go) opens 1,000 results, sorts by view count, then measures one `AcceptsInput` and `Refresh` pair without changed rows. | Median 0 B/op and 0 allocs/op. Pagination, sorting and filters must still update. |
 | P1-03 History | [HistoryStatus](../cmd/my-bilibili/client_history_perf_test.go) loads 500 records and reads the production window status once per operation. | Median 0 B/op and 0 allocs/op. Edits and new progress must remain visible. |
 | P1-04 Favorites | `Library` counts API requests from the first 收藏 menu click through the populated folder choices and dismissal. | `favorite-menu-reads-max` ≤ 2. A confirmed change updates the affected folder. |
 | P1-05 Watch later | Open the 稍后再看 menu for that same item, then immediately reopen it. | `later-menu-reads-max` ≤ 1, `later-reopen-reads-max` = 0. An incomplete list cannot establish absence. Check fresh membership after writes. |

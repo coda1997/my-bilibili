@@ -6,7 +6,7 @@ import (
 	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/danmaku"
-	widgets "my-bilibili/internal/desktop/controls"
+	"my-bilibili/internal/desktop/design/basic"
 )
 
 type controlBindings struct {
@@ -24,10 +24,20 @@ func (controls *controlBindings) update(settings danmaku.Settings) {
 // Controls is the content of the parent's popover. It consumes widget input
 // before the parent handles shortcuts, and owns no popup or player command.
 func (v *View) Controls(disabled func() bool, changed func()) {
-	v.RenderControls(false, disabled, changed)
+	v.RenderControls(false, false, disabled, changed)
 }
 
-func (v *View) RenderControls(chinese bool, disabled func() bool, changed func()) {
+// Short video panes have more room horizontally. Keep the labels and the
+// player's error message beside their controls even with wider fallback fonts.
+func ControlsWidth(compact bool) float32 {
+	if compact {
+		return 288
+	}
+	return 240
+}
+
+func (v *View) RenderControls(chinese, compact bool, disabled func() bool, changed func()) {
+	width := ControlsWidth(compact)
 	label := func(en, zh string) string {
 		if chinese {
 			return zh
@@ -55,35 +65,43 @@ func (v *View) RenderControls(chinese bool, disabled func() bool, changed func()
 			changed()
 		}
 	}
-	slider := widgets.StepSlider
-	if chinese {
-		slider = widgets.PlayerSlider
-	}
 	setting := func(title string, value func() string, input func() gui.Element) {
-		gui.Column().Style(style.Width(240), style.Gap(2)).Children(func() {
-			gui.Row().Style(style.Width(240), style.Justify(style.SpaceBetween), style.Align(style.Center)).Children(func() {
-				gui.Text(title).Style(style.FontSize(13), style.FontWeight(style.Medium))
-				gui.Text(value).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
+		slider := func(width float32) {
+			input().Style(style.Width(width), style.Height(28)).Disabled(unavailable).OnChange(apply)
+		}
+		if compact {
+			gui.Row().Style(style.Width(width), style.Gap(8), style.Align(style.Center)).Children(func() {
+				basic.Text(title, basic.Emphasis).Style(style.Width(72))
+				slider(150)
+				basic.Text(value, basic.Secondary).Style(style.SingleLine(true))
 			})
-			input().Style(style.Width(240), style.Height(28)).Disabled(unavailable).OnChange(apply)
+			return
+		}
+		gui.Column().Style(style.Width(width), style.Gap(2)).Children(func() {
+			gui.Row().Style(style.Width(width), style.Justify(style.SpaceBetween), style.Align(style.Center)).Children(func() {
+				basic.Text(title).Style(basic.Emphasis)
+				basic.Text(value).Style(basic.Secondary)
+			})
+			slider(width)
 		})
 	}
-	gui.Column().Style(style.Width(240), style.Gap(6)).Children(func() {
-		if chinese {
-			gui.Switch(controls.visible, "显示弹幕").Key("danmaku-visible").Style(style.Width(240), style.Height(28),
-				style.Reverse(true), style.Justify(style.SpaceBetween), style.FontWeight(style.Semibold)).Disabled(unavailable).OnChange(apply)
-			gui.Divider()
-		} else {
-			gui.Checkbox(controls.visible, "Show danmaku").Key("danmaku-visible").Style(style.Height(28)).Disabled(unavailable).OnChange(apply)
+	gap := float32(6)
+	if compact {
+		gap = 2
+	}
+	gui.Column().Style(style.Width(width), style.Gap(gap)).Children(func() {
+		basic.Switch(controls.visible, label("Show danmaku", "显示弹幕")).Key("danmaku-visible").Style(style.Width(width)).Disabled(unavailable).OnChange(apply)
+		if !compact {
+			basic.Divider()
 		}
 		setting(label("Opacity", "不透明度"), func() string { return fmt.Sprintf("%.0f%%", controls.opacity.Get()*100) }, func() gui.Element {
-			return slider(controls.opacity, 0, 1, .05).Key("danmaku-opacity").Label(label("Danmaku opacity", "弹幕不透明度"))
+			return basic.Slider(controls.opacity, 0, 1, .05).Key("danmaku-opacity").Label(label("Danmaku opacity", "弹幕不透明度"))
 		})
 		setting(label("Text size", "字号"), func() string { return fmt.Sprintf("%.0f", controls.fontSize.Get()) }, func() gui.Element {
-			return slider(controls.fontSize, 16, 40, 1).Key("danmaku-font-size").Label(label("Danmaku text size", "弹幕字号"))
+			return basic.Slider(controls.fontSize, 16, 40, 1).Key("danmaku-font-size").Label(label("Danmaku text size", "弹幕字号"))
 		})
 		setting(label("Scroll speed", "滚动速度"), func() string { return fmt.Sprintf("%.1f×", controls.speed.Get()) }, func() gui.Element {
-			return slider(controls.speed, .5, 2, .1).Key("danmaku-speed").Label(label("Danmaku speed", "弹幕滚动速度"))
+			return basic.Slider(controls.speed, .5, 2, .1).Key("danmaku-speed").Label(label("Danmaku speed", "弹幕滚动速度"))
 		})
 	})
 }

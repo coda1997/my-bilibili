@@ -13,7 +13,7 @@ import (
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/desktop"
-	catalogview "my-bilibili/internal/desktop/catalog"
+	catalogview "my-bilibili/internal/desktop/pages/catalog"
 )
 
 type coverTestSource struct {

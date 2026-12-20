@@ -17,8 +17,9 @@ import (
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/desktop"
-	accountview "my-bilibili/internal/desktop/account"
-	historyview "my-bilibili/internal/desktop/history"
+	accountview "my-bilibili/internal/desktop/pages/account"
+	"my-bilibili/internal/desktop/pages/browse"
+	historyview "my-bilibili/internal/desktop/pages/history"
 	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 )
@@ -322,7 +323,7 @@ func (a *clientApplication) finishClose() {
 func (a *clientApplication) syncViews() {
 	g := a.core.group
 	if a.core.closing || g == nil || g.retiring || g.scope.State().Closed {
-		a.shell.SetLibrary(desktop.LibraryState{})
+		a.shell.SetLibrary(browse.State{})
 		if a.scope != nil || a.core.closing {
 			if a.core.config.newFeed != nil {
 				a.publishFeed()

@@ -11,7 +11,7 @@ import (
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/cmd/my-bilibili/internal/liveverify"
 	"my-bilibili/internal/catalog"
-	accountview "my-bilibili/internal/desktop/account"
+	accountview "my-bilibili/internal/desktop/pages/account"
 	"my-bilibili/internal/playback"
 )
 

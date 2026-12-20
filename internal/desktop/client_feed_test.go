@@ -8,6 +8,9 @@ import (
 
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/catalog"
+	"my-bilibili/internal/desktop/components/feedback"
+	"my-bilibili/internal/desktop/pages/browse"
+	playerview "my-bilibili/internal/desktop/pages/player"
 	"my-bilibili/internal/history"
 )
 
@@ -90,12 +93,12 @@ func TestLiveRecommendationReplacementViewportFocusAndBack(t *testing.T) {
 			grid := rect(t, h.harness, "推荐视频列表")
 			h.ui.Scroll(gui.Point{X: grid.X + 60, Y: grid.Y + 80}, 0, 350)
 			h.ui.Frame()
-			offset := h.client.feed.scroll.Y()
-			before := slices.Clone(h.client.feed.cards)
+			offset := h.client.feed.Offset()
+			before := h.client.feed.Cards()
 			click(t, h.harness, "换一换")
 			state.Refreshing = true
 			set()
-			if !access(t, h.harness, "换一换").Disabled || h.client.feed.scroll.Y() != offset {
+			if !access(t, h.harness, "换一换").Disabled || h.client.feed.Offset() != offset {
 				t.Fatal("pending refresh lost viewport")
 			}
 			if pending := rect(t, h.harness, "推荐视频列表"); pending != grid {
@@ -103,20 +106,20 @@ func TestLiveRecommendationReplacementViewportFocusAndBack(t *testing.T) {
 			}
 			state.Refreshing, state.Phase, state.Error, state.Retryable, state.LifecycleRevision = false, catalog.RecommendationFailed, catalog.Network, true, 2
 			set()
-			if h.client.feed.scroll.Y() != offset || !slices.Equal(before, h.client.feed.cards) || !h.ui.HasText(contentMessage(catalog.Network)) {
+			if h.client.feed.Offset() != offset || !slices.Equal(before, h.client.feed.Cards()) || !h.ui.HasText(feedback.ContentMessage(catalog.Network)) {
 				t.Fatal("refresh error replaced batch/viewport")
 			}
 			state.Phase, state.Error, state.Retryable, state.Videos, state.LifecycleRevision = catalog.RecommendationReady, catalog.None, false, liveGridCards(13), 3
 			set()
 			h.ui.Frame()
-			if h.client.feed.scroll.Y() != 0 || h.client.feed.cards[0].ID != "BV0000000013" || len(h.client.feed.cards) != 12 || !h.ui.Focused("换一换") || refreshes != 1 {
-				t.Fatal("replacement did not reset/replace/focus", h.client.feed.scroll.Y(), h.ui.Focused("换一换"))
+			if h.client.feed.Offset() != 0 || h.client.feed.Cards()[0].ID != "BV0000000013" || len(h.client.feed.Cards()) != 12 || !h.ui.Focused("换一换") || refreshes != 1 {
+				t.Fatal("replacement did not reset/replace/focus", h.client.feed.Offset(), h.ui.Focused("换一换"))
 			}
 			grid = rect(t, h.harness, "推荐视频列表")
 			h.ui.Scroll(gui.Point{X: grid.X + 60, Y: grid.Y + 80}, 0, 350)
 			h.ui.Frame()
-			mark := h.client.feed.bookmark()
-			n := h.client.feed.index(mark.anchor) + 13
+			mark := h.client.feed.Bookmark()
+			n := h.client.feed.Index(mark.Anchor) + 13
 			label := fmt.Sprintf("推荐 %02d · 作者 · 00:30", n)
 			card := rect(t, h.harness, label)
 			h.ui.ClickAt(gui.Point{X: card.X + 20, Y: card.Y + card.H/2})
@@ -129,7 +132,7 @@ func TestLiveRecommendationReplacementViewportFocusAndBack(t *testing.T) {
 			click(t, h.harness, "返回")
 			set()
 			h.ui.Frame()
-			if !h.ui.Focused(label) || h.client.feed.bookmark().anchor != mark.anchor {
+			if !h.ui.Focused(label) || h.client.feed.Bookmark().Anchor != mark.Anchor {
 				t.Fatal("Back reset the committed batch anchor/focus")
 			}
 			// A pointer captured on an old batch control cannot activate its successor.
@@ -173,14 +176,14 @@ func TestFeedLayoutSwitchKeepsFirstVisibleVideo(t *testing.T) {
 
 func TestLibraryTabRestoresScrollOnlyWithinScope(t *testing.T) {
 	h := newClientHarness(t, 800, 600)
-	h.client.LibraryAction = func(LibraryState, LibraryAction) error { return nil }
+	h.client.LibraryAction = func(browse.State, browse.Action) error { return nil }
 	page := &catalog.LibraryPage{Folder: 1}
 	for _, card := range liveGridCards(1) {
 		page.Videos = append(page.Videos, catalog.LibraryVideo{Summary: card})
 	}
 	favorites := func() {
 		h.client.show(favoritesTab)
-		h.client.SetLibrary(LibraryState{Section: catalog.Favorites, Page: page, Number: 1, Covers: shellCovers{}})
+		h.client.SetLibrary(browse.State{Section: catalog.Favorites, Page: page, Number: 1, Covers: shellCovers{}})
 		h.ui.Frame()
 	}
 	favorites()
@@ -189,13 +192,13 @@ func TestLibraryTabRestoresScrollOnlyWithinScope(t *testing.T) {
 	h.ui.Frame()
 	before := h.client.VisibleCoverIDs()[0]
 	h.client.show(laterTab)
-	h.client.SetLibrary(LibraryState{Section: catalog.WatchLater, Page: &catalog.LibraryPage{}, Number: 1})
+	h.client.SetLibrary(browse.State{Section: catalog.WatchLater, Page: &catalog.LibraryPage{}, Number: 1})
 	h.ui.Frame()
 	favorites()
 	if before == "1" || h.client.VisibleCoverIDs()[0] != before {
 		t.Fatal("lost the favorites scroll offset")
 	}
-	h.client.SetLibrary(LibraryState{})
+	h.client.SetLibrary(browse.State{})
 	favorites()
 	if h.client.VisibleCoverIDs()[0] != "1" {
 		t.Fatal("restored scroll across account scopes")
@@ -204,9 +207,9 @@ func TestLibraryTabRestoresScrollOnlyWithinScope(t *testing.T) {
 
 func TestLibraryLoadingDoesNotMoveCurrentPage(t *testing.T) {
 	h := newClientHarness(t, 800, 600)
-	h.client.LibraryAction = func(LibraryState, LibraryAction) error { return nil }
+	h.client.LibraryAction = func(browse.State, browse.Action) error { return nil }
 	h.client.show(favoritesTab)
-	state := LibraryState{Section: catalog.Favorites, Loading: true, Number: 1, Covers: shellCovers{}}
+	state := browse.State{Section: catalog.Favorites, Loading: true, Number: 1, Covers: shellCovers{}}
 	set := func() {
 		h.client.SetLibrary(state)
 		h.ui.Frame()
@@ -249,7 +252,7 @@ func TestCanceledRecommendationReplacementRetainsViewportAcrossRouteReturn(t *te
 	grid := rect(t, h.harness, "推荐视频列表")
 	h.ui.Scroll(gui.Point{X: grid.X + 60, Y: grid.Y + 80}, 0, 350)
 	h.ui.Frame()
-	offset := h.client.feed.scroll.Y()
+	offset := h.client.feed.Offset()
 	click(t, h.harness, "换一换")
 	state.Generation, state.Refreshing = 2, true
 	set()
@@ -258,8 +261,8 @@ func TestCanceledRecommendationReplacementRetainsViewportAcrossRouteReturn(t *te
 	set()
 	h.client.ShowRecommendations()
 	h.ui.Frame()
-	if h.client.feed.scroll.Y() != offset {
-		t.Fatal("canceled replacement was treated as a committed batch", offset, h.client.feed.scroll.Y())
+	if h.client.feed.Offset() != offset {
+		t.Fatal("canceled replacement was treated as a committed batch", offset, h.client.feed.Offset())
 	}
 }
 
@@ -277,13 +280,13 @@ func TestFeedLayoutAndDurationFilterSurvivePlayerReturn(t *testing.T) {
 		h.ui.Frame()
 	}
 	set()
-	if h.client.feed.columns != 4 {
+	if h.client.feed.Bookmark().Columns != 4 {
 		t.Fatal("wide grid did not show four columns")
 	}
 	click(t, h.harness, "列表视图")
 	click(t, h.harness, "10–30 分钟")
 	set()
-	if !slices.Equal(h.client.VisibleCoverIDs(), []string{"1"}) || h.client.feed.columns != 1 {
+	if !slices.Equal(h.client.VisibleCoverIDs(), []string{"1"}) || h.client.feed.Bookmark().Columns != 1 {
 		t.Fatal("filtered list includes out-of-range videos", h.client.VisibleCoverIDs())
 	}
 	label := "推荐 01 · 作者 · 10:00"
@@ -301,29 +304,61 @@ func TestFeedLayoutAndDurationFilterSurvivePlayerReturn(t *testing.T) {
 	}
 	click(t, h.harness, "全部")
 	click(t, h.harness, "网格视图")
-	if !slices.Equal(h.client.feed.cards, cards) || h.client.feed.columns != 4 {
+	if !slices.Equal(h.client.feed.Cards(), cards) || h.client.feed.Bookmark().Columns != 4 {
 		t.Fatal("could not restore original grid")
+	}
+}
+
+func TestDanmakuErrorPopupFitsBetweenToolbarAndSeekBar(t *testing.T) {
+	for _, width := range []int{800, 1120} {
+		h := newClientHarness(t, width, 600)
+		h.view.Panel = &playerview.WatchPanel{}
+		h.view.DanmakuError = catalog.Network
+		retries := 0
+		h.view.RetryDanmaku = func() error { retries++; return nil }
+		h.openPlayer(h.view)
+		click(t, h.harness, "弹幕设置")
+		var panel gui.Rect
+		for _, node := range h.ui.AccessAll() {
+			if node.Role == gui.RolePopup {
+				panel = node.Bounds
+			}
+		}
+		video := rect(t, h.harness, "视频画面")
+		seek := rect(t, h.harness, "播放进度")
+		if panel.Y < video.Y || panel.Y+panel.H > seek.Y {
+			t.Fatalf("%d: popup %+v outside video top %v and seek %v", width, panel, video.Y, seek.Y)
+		}
+		for _, label := range []string{"显示弹幕", "弹幕不透明度", "弹幕字号", "弹幕滚动速度", "当前弹幕加载未完成。网络暂时不可用，请重试。", "重试弹幕"} {
+			control := rect(t, h.harness, label)
+			if control.Y < panel.Y || control.Y+control.H > panel.Y+panel.H || control.X < panel.X || control.X+control.W > panel.X+panel.W {
+				t.Fatalf("%s clipped: %+v inside %+v", label, control, panel)
+			}
+		}
+		click(t, h.harness, "重试弹幕")
+		if retries != 1 {
+			t.Fatalf("got %d retries", retries)
+		}
 	}
 }
 
 func TestWatchPanelViewportTabsShortcutsAndReturn(t *testing.T) {
 	h := newClientHarness(t, 800, 600)
-	videos := &WatchResult{Videos: liveGridCards(1)}
-	panel := &WatchPanel{Result: videos}
+	videos := &playerview.WatchResult{Videos: liveGridCards(1)}
+	panel := &playerview.WatchPanel{Result: videos}
 	h.view.Panel = panel
 	h.openPlayer(h.view)
-	page := panel.page.Bounds()
+	originalVideo := rect(t, h.harness, "视频画面")
 	var visibleCovers []string
-	for i, card := range panel.cards {
-		rect := card.Bounds()
-		if rect.Y < page.Y+page.H && rect.Y+rect.H > page.Y {
-			visibleCovers = append(visibleCovers, videos.Videos[i].CoverID)
+	for _, item := range videos.Videos {
+		bounds := rect(t, h.harness, item.Title+" · "+item.Creator)
+		if bounds.Y < 600 && bounds.Y+bounds.H > originalVideo.Y+originalVideo.H {
+			visibleCovers = append(visibleCovers, item.CoverID)
 		}
 	}
 	if ids := h.client.VisibleCoverIDs(); !slices.Equal(ids, visibleCovers) {
 		t.Fatal("offscreen recommendations acquired covers", ids, visibleCovers)
 	}
-	originalVideo := rect(t, h.harness, "视频画面")
 	h.ui.Scroll(gui.Point{X: 100, Y: 510}, 0, 480)
 	h.ui.Frame()
 	if ids := h.client.VisibleCoverIDs(); len(ids) == 0 || len(ids) >= len(videos.Videos) {
@@ -338,7 +373,7 @@ func TestWatchPanelViewportTabsShortcutsAndReturn(t *testing.T) {
 	if !panel.ShowComments || panel.Result != nil || len(h.client.VisibleCoverIDs()) != 0 {
 		t.Fatal("tab switch retained old result")
 	}
-	panel.Result = &WatchResult{Comments: []catalog.Comment{{Author: "小猫", Message: "一条评论"}}}
+	panel.Result = &playerview.WatchResult{Comments: []catalog.Comment{{Author: "小猫", Message: "一条评论"}}}
 	h.ui.Frame()
 	if !h.ui.HasText("一条评论") {
 		t.Fatal("comment missing")
@@ -381,20 +416,20 @@ func TestDurationFilterSurvivesEmptyRefresh(t *testing.T) {
 	state.LifecycleRevision++
 	state.Videos = liveGridCards(15)
 	set()
-	if len(h.client.feed.cards) != 0 || !h.ui.HasText("本批暂无「30 分钟以上」的视频") {
+	if len(h.client.feed.Cards()) != 0 || !h.ui.HasText("本批暂无「30 分钟以上」的视频") {
 		t.Fatal("empty refresh lost duration filter")
 	}
 	state.Videos[0].Duration = time.Hour
 	state.LifecycleRevision++
 	set()
-	if len(h.client.feed.cards) != 1 || !access(t, h.harness, "30 分钟以上").Selected {
+	if len(h.client.feed.Cards()) != 1 || !access(t, h.harness, "30 分钟以上").Selected {
 		t.Fatal("refresh did not apply duration filter")
 	}
 	state.Videos = liveGridCards(30)
 	state.LifecycleRevision++
 	set()
 	click(t, h.harness, "查看全部")
-	if len(h.client.feed.cards) != 12 {
+	if len(h.client.feed.Cards()) != 12 {
 		t.Fatal("clear did not restore videos")
 	}
 }

@@ -15,7 +15,7 @@ import (
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/danmaku"
-	historyview "my-bilibili/internal/desktop/history"
+	historyview "my-bilibili/internal/desktop/pages/history"
 	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 )

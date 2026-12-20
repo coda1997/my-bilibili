@@ -51,12 +51,13 @@ func TestMenuCommandsAndSwipeRespectCurrentInput(t *testing.T) {
 	h.ui.Key(0, gui.KeyEscape)
 	h.openPlayer(h.view)
 	h.ui.Frame()
-	h.view.seek.pressed = true
+	seek := rect(t, h.harness, "播放进度").Center()
+	h.ui.Press(seek, 0)
 	h.ui.Key(0, gui.KeyBack)
 	if !h.client.PlayerVisible() {
 		t.Fatal("swipe while scrubbing left the player")
 	}
-	h.view.seek.pressed = false
+	h.ui.Release(seek)
 	h.ui.Key(gui.Super, gui.KeyF)
 	h.ui.Key(0, gui.KeyBack)
 	if !h.client.PlayerVisible() {
@@ -65,7 +66,7 @@ func TestMenuCommandsAndSwipeRespectCurrentInput(t *testing.T) {
 	h.ui.Key(0, gui.KeyEscape)
 	h.ui.Key(0, gui.KeyBack)
 	h.ui.Frame()
-	if !h.client.RecommendationsVisible() || !h.client.feed.list {
+	if !h.client.RecommendationsVisible() || !h.client.feed.List() {
 		t.Fatal("swipe lost the list bookmark")
 	}
 }

@@ -13,7 +13,7 @@ import (
 	gui "github.com/egoist/mygo/ui"
 	"github.com/skip2/go-qrcode"
 	"my-bilibili/internal/account"
-	accountview "my-bilibili/internal/desktop/account"
+	accountview "my-bilibili/internal/desktop/pages/account"
 )
 
 func TestSyntheticLoginExcludesLiveAdapters(t *testing.T) {

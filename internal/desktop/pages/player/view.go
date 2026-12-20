@@ -1,0 +1,393 @@
+// Package player presents a playback session in the client or fixture preview.
+package player
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/egoist/mygo/style"
+	gui "github.com/egoist/mygo/ui"
+	"my-bilibili/internal/app"
+	"my-bilibili/internal/catalog"
+	"my-bilibili/internal/desktop/components/video"
+	danmakuview "my-bilibili/internal/desktop/danmaku"
+	"my-bilibili/internal/playback"
+)
+
+const overlayDelay = 3 * time.Second
+
+// View is UI-thread-only and lives for one video. Composition supplies
+// the native fullscreen state and positive platform double-click interval. Now
+// may be nil to use the window clock. Render pumps source and playback events
+// on the UI thread; RenderSized leaves that pump to the client.
+type View struct {
+	actions              *video.Actions
+	openingPreview       func(float32, style.Attr)
+	OpenCreator          func(int64) error
+	Player               app.Player
+	AfterTick            func()
+	Danmaku              *danmakuview.View
+	Surface              func(*gui.Context, float32, float32)
+	Cover                func(*gui.Context, string)
+	Fullscreen           func() bool
+	SetFullscreen        func(bool)
+	Now                  func() time.Time
+	DoubleClickInterval  time.Duration
+	RealContent          bool
+	DanmakuError         catalog.Code
+	DanmakuPrefetchError catalog.Code
+	RetryDanmaku         func() error
+
+	Panel                *WatchPanel
+	theater              bool
+	back                 func()
+	mount                *playerMount
+	lastActivity         time.Time
+	pendingClick         time.Time
+	cancelClick          func()
+	generation           uint64
+	seek, volume         sliderState
+	partsOpen, speedOpen *gui.Signal[bool]
+	danmakuOpen          *gui.Signal[bool]
+	qualityOpen          *gui.Signal[bool]
+	qualityPart          catalog.PartID
+	resuming             bool
+	seekEpoch            uint64
+	controlsHeld         bool
+	lastError            playback.ErrorCode
+	lastContentError     catalog.Code
+	lastDanmakuError     catalog.Code
+}
+
+// Host supplies client actions for the current mount. The session and window
+// retain ownership of playback resources and fullscreen transitions.
+type Host struct {
+	Back           func()
+	Shortcuts      func() bool
+	Actions        *video.Actions
+	OpeningPreview func(float32, style.Attr)
+}
+
+func (v *View) RenderEmbedded(window *gui.Context, width, height float32, host Host) {
+	v.back, v.actions, v.openingPreview = host.Back, host.Actions, host.OpeningPreview
+	v.render(window, max(width, 1), max(height, 1), host.Shortcuts)
+}
+
+func (v *View) Detach() {
+	v.retireInput()
+	if v.Fullscreen() && v.SetFullscreen != nil {
+		v.SetFullscreen(false)
+	}
+}
+
+func (v *View) TheaterTitle() string {
+	if v.mount == nil || !v.theater {
+		return ""
+	}
+	return v.mount.current.Peek().Video.Title
+}
+
+func (v *View) BlocksCommands() bool {
+	return v.mount != nil && (v.menuOpen() || v.seek.pressed || v.volume.pressed)
+}
+
+func (v *View) TogglePlayback() { v.action(v.Player.Toggle) }
+func (v *View) ToggleMute()     { v.action(v.Player.ToggleMute) }
+
+type sliderState struct {
+	value   *gui.Signal[float64]
+	pressed bool
+}
+
+func (slider *sliderState) sample(value float64) {
+	if !slider.pressed {
+		slider.value.Set(value)
+	}
+}
+
+func (v *View) now() time.Time {
+	if v.Now != nil {
+		return v.Now()
+	}
+	if v.mount != nil {
+		return v.mount.window.Now()
+	}
+	return time.Now()
+}
+
+func (v *View) active() { v.lastActivity = v.now() }
+
+func (v *View) clearClick() {
+	if v.cancelClick != nil {
+		v.cancelClick()
+		v.cancelClick = nil
+	}
+	v.pendingClick = time.Time{}
+}
+
+func (v *View) menuOpen() bool {
+	return v.partsOpen.Peek() || v.speedOpen.Peek() || v.danmakuOpen.Peek() || v.qualityOpen.Peek()
+}
+
+func (v *View) setMenu(open *gui.Signal[bool]) {
+	for _, menu := range []*gui.Signal[bool]{v.partsOpen, v.speedOpen, v.danmakuOpen, v.qualityOpen} {
+		if menu != nil {
+			menu.Set(menu == open)
+		}
+	}
+}
+
+func (v *View) retireInput() {
+	v.setMenu(nil)
+	v.seek.pressed, v.volume.pressed, v.controlsHeld = false, false, false
+	v.clearClick()
+}
+
+func (v *View) action(fn func() error) {
+	v.clearClick()
+	v.lastError = playback.NoError
+	v.lastContentError = catalog.None
+	if err := fn(); err != nil {
+		var code playback.ErrorCode
+		var content catalog.Code
+		if errors.As(err, &code) {
+			v.lastError = code
+		} else if v.RealContent && errors.As(err, &content) && content != catalog.None {
+			v.lastContentError = content
+		} else {
+			v.lastError = playback.Media
+		}
+	}
+	v.active()
+	v.Refresh()
+}
+
+func (v *View) fullscreen(enabled bool) {
+	v.clearClick()
+	v.SetFullscreen(enabled)
+	v.active()
+	v.Refresh()
+}
+
+func (v *View) Theater() bool { return v.theater }
+
+func (v *View) ToggleTheater() {
+	if !v.RealContent || v.Fullscreen() {
+		return
+	}
+	v.retireInput()
+	v.theater = !v.theater
+	v.active()
+	v.Refresh()
+}
+
+func (v *View) ToggleDanmaku() {
+	if v.Danmaku == nil {
+		return
+	}
+	settings := v.Danmaku.Settings()
+	settings.Visible = !settings.Visible
+	if v.Danmaku.Configure(settings) == nil {
+		v.active()
+		v.Refresh()
+	}
+}
+
+func (v *View) overlayVisible(s app.State) bool {
+	return s.Closing || s.ResolvingPart != "" || s.Resuming || s.ResumeError != catalog.None ||
+		s.SelectionError != catalog.None || s.PlaybackRetryError != catalog.None ||
+		v.lastError != playback.NoError || v.lastContentError != catalog.None ||
+		s.Playback.State != playback.Playing || v.controlsHeld || v.seek.pressed || v.volume.pressed ||
+		v.menuOpen() || v.now().Sub(v.lastActivity) < overlayDelay
+}
+
+func (v *View) videoInput(video gui.Element) {
+	mount := v.mount
+	var dismiss, suppress bool
+	var pressedGeneration uint64
+	video.OnPointerMove(func(float32, float32) {
+		if !Closed(mount.current.Peek().State) {
+			v.active()
+			mount.visible.Set(true)
+		}
+	})
+	video.ObserveInput(func(event gui.InputEvent) {
+		if event.Kind == gui.InputPointerDown && event.Button == 0 {
+			dismiss = v.menuOpen()
+		}
+	})
+	video.OnPointer(func(event gui.PointerEvent) {
+		if event.Kind != gui.PointerPress || event.Button != 0 {
+			return
+		}
+		pressedGeneration = v.generation
+		suppress = dismiss || Closed(mount.current.Peek().State)
+		if suppress {
+			v.clearClick()
+		} else if event.Clicks == 2 {
+			suppress = true
+			v.fullscreen(!v.Fullscreen())
+		}
+	})
+	video.OnClick(func() {
+		if suppress || pressedGeneration != v.generation || !Usable(mount.current.Peek().State) {
+			return
+		}
+		v.clearClick()
+		window, videoID, generation := mount.window, mount.current.Peek().Video.ID, v.generation
+		v.pendingClick = v.now().Add(v.DoubleClickInterval)
+		v.active()
+		v.cancelClick = window.After(v.DoubleClickInterval, func() {
+			if v.mount == nil || v.mount.window != window || v.pendingClick.IsZero() {
+				return
+			}
+			v.cancelClick, v.pendingClick = nil, time.Time{}
+			state := v.Player.State()
+			if state.Video.ID == videoID && state.Playback.Generation == generation && Usable(state) && !v.menuOpen() {
+				v.TogglePlayback()
+			}
+		})
+	})
+}
+
+// A mouse click gives a button invisible focus. Reserve Space for playback
+// until keyboard navigation explicitly puts a focus ring on the button.
+func (v *View) PlaybackButton(button gui.Element) gui.Element {
+	mount := v.mount
+	return button.OnKey(func(k gui.KeyEvent) bool {
+		if k.Key != gui.KeySpace || k.Mods != 0 || button.FocusVisible() || v.menuOpen() {
+			return false
+		}
+		if v.mount == mount && (mount.shortcuts == nil || mount.shortcuts()) && !k.Repeat && Usable(v.Player.State()) {
+			v.TogglePlayback()
+		}
+		return true
+	})
+}
+
+func (v *View) shortcuts(enabled func() bool) {
+	mount := v.mount
+	bind := func(key gui.Key, handle func(app.State)) {
+		gui.Shortcut(0, key, func() {
+			if v.mount != mount || enabled != nil && !enabled() {
+				return
+			}
+			if key != gui.KeyEscape && v.menuOpen() {
+				return
+			}
+			if state := v.Player.State(); !Closed(state) {
+				handle(state)
+			}
+		})
+	}
+	bind(gui.KeyEscape, func(app.State) {
+		if v.menuOpen() {
+			v.setMenu(nil)
+			v.active()
+		} else if v.Fullscreen() {
+			v.fullscreen(false)
+		} else if !mount.window.ShortcutRepeated() {
+			if v.theater {
+				v.ToggleTheater()
+			} else if v.back != nil {
+				v.back()
+			}
+		}
+	})
+	if v.RealContent {
+		bind(gui.KeyT, func(app.State) {
+			if !mount.window.ShortcutRepeated() {
+				v.ToggleTheater()
+			}
+		})
+		bind(gui.KeyD, func(app.State) {
+			if !mount.window.ShortcutRepeated() {
+				v.ToggleDanmaku()
+			}
+		})
+	}
+	bind(gui.KeyF, func(app.State) {
+		if !mount.window.ShortcutRepeated() {
+			v.fullscreen(!v.Fullscreen())
+		}
+	})
+	bind(gui.KeySpace, func(state app.State) {
+		if !mount.window.ShortcutRepeated() && Usable(state) {
+			v.TogglePlayback()
+		}
+	})
+	bind(gui.KeyM, func(state app.State) {
+		if !mount.window.ShortcutRepeated() && Usable(state) {
+			v.ToggleMute()
+		}
+	})
+	for _, step := range []struct {
+		key   gui.Key
+		delta time.Duration
+	}{{gui.KeyLeft, -5 * time.Second}, {gui.KeyRight, 5 * time.Second}} {
+		bind(step.key, func(state app.State) {
+			if seekable(state) {
+				position := max(time.Duration(0), min(state.Playback.Duration, state.Playback.Position+step.delta))
+				v.seekTo(position)
+			}
+		})
+	}
+	for _, step := range []struct {
+		key   gui.Key
+		delta float64
+	}{{gui.KeyDown, -.05}, {gui.KeyUp, .05}} {
+		bind(step.key, func(state app.State) {
+			if Usable(state) {
+				level := max(0., min(1., state.Volume+step.delta))
+				v.action(func() error { return v.Player.SetVolume(level) })
+			}
+		})
+	}
+}
+
+func Closed(s app.State) bool {
+	return s.Closing || s.Playback.State == playback.Closed
+}
+func partsReady(s app.State) bool {
+	return s.DetailPhase == app.DetailReady && !Closed(s)
+}
+func Usable(s app.State) bool {
+	return partsReady(s) && (s.ResolvingPart != "" || s.Playback.State != playback.Idle)
+}
+func seekable(s app.State) bool {
+	return partsReady(s) && !s.Resuming && s.Playback.Duration > 0 && (s.Playback.State == playback.Ready || s.Playback.State == playback.Paused || s.Playback.State == playback.Playing)
+}
+
+func qualityReady(s app.State) bool {
+	return partsReady(s) && s.PlaybackPart != "" && len(s.Qualities) > 0 &&
+		s.SelectedPart == s.PlaybackPart && (s.ResolvingPart == "" || s.ResolvingPart == s.PlaybackPart) &&
+		s.Playback.State != playback.Ended
+}
+
+func (v *View) words(fixture, real string) string {
+	if v.RealContent {
+		return real
+	}
+	return fixture
+}
+
+func (v *View) partTitle(s app.State, id catalog.PartID) string {
+	if v.RealContent {
+		for i, p := range s.Video.Parts {
+			if p.ID == id {
+				return fmt.Sprintf("P%d · %s", i+1, p.Title)
+			}
+		}
+		return "尚未加载分集"
+	}
+	return partTitle(s, id)
+}
+func partTitle(s app.State, id catalog.PartID) string {
+	for i, p := range s.Video.Parts {
+		if p.ID == id {
+			return fmt.Sprintf("P%d · %s", i+1, p.Title)
+		}
+	}
+	return "No part loaded"
+}

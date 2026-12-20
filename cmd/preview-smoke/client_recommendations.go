@@ -73,7 +73,7 @@ func renderedRecommendations(tree treeResult, first int) (recommendationsViewpor
 		}
 		ids[card.ID] = true
 		if count == 0 {
-			// desktop/client_feed.go places row one 8pt inside the scroll
+			// desktop/pages/browse/grid.go places row one 8pt inside the scroll
 			// viewport. Its rendered displacement exposes actual scroll Y.
 			v.scroll = 8 - (card.Bounds.Y - grid.Bounds.Y)
 		}

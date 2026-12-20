@@ -17,7 +17,7 @@ import (
 	"github.com/egoist/mygo"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/account"
-	accountview "my-bilibili/internal/desktop/account"
+	accountview "my-bilibili/internal/desktop/pages/account"
 )
 
 const normalTitle = "My Bilibili — 登录"

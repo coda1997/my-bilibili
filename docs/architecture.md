@@ -79,6 +79,51 @@ visit suppresses its recreation on a quality change. A later explicit visit can
 create a new record. See [the P0 contract](../specs/0027-p0-real-client/spec.md)
 and [verification on macOS](../reports/0039-p0-real-client.md).
 
+## Desktop design system
+
+The application wires `cmd/my-bilibili → desktop → pages → components →
+design/basic → design/internal/foundation`. Both pages and the shell may
+compose Basic controls directly. Go's `internal` boundary keeps Foundation
+private to the design system.
+
+- `cmd/my-bilibili` owns the window, account scopes, controllers, image
+  presenter and media workers. `desktop.Client` owns route changes, return
+  bookmarks, shortcuts, search input and save dialogs on the UI thread.
+- `pages/browse` holds separate feed and library state with a shared grid.
+  `pages/catalog`, `pages/history` and `pages/account` own their respective
+  search, history and sign-in views. Pages coordinate through callbacks to
+  the shell. They never import each other or start requests while painting.
+- `pages/player` owns the mounted controls, menus and related video rail.
+  Detaching cancels captured input and delayed clicks and exits fullscreen.
+  A temporary pane can then return to the same session. When a visit ends,
+  `clientCore` closes the danmaku overlay, loader and session, cancels the
+  visit and waits for its workers and panel reads before reclaiming resources.
+  The standalone preview supplies its own tick loop. The embedded player
+  receives updates from the client pump.
+- `components` combines video cards, creator actions, navigation and feedback
+  from supplied data and callbacks. `format` holds pure display rules.
+
+Pages and shared compositions in `internal/desktop` create visual controls
+through `design/basic`. Choose roles for text, actions and surfaces. Pass
+available width, alignment, labels, stable keys, state bindings and callbacks.
+Keep filtering, request lifetime, navigation, retries and dismissal policy
+with the owner of the operation. In particular, changing language changes
+the label, independently of the type of input or its appearance.
+
+`design/internal/foundation` owns the theme, type scale, interaction timing
+and material fallbacks. Use native glass for window chrome when supported,
+in-frame glass over video and an opaque reading surface when transparency
+is reduced or contrast increased. The menu host supplies its own backdrop.
+Ordinary content uses the window background. Shared controls retain MyGo's
+focus, keyboard and accessibility semantics. The application can still use
+MyGo signals, effects, layout constraints, scrolling, recycled lists and window
+management directly. Video composition, danmaku shaping and image resources
+stay with their existing owners. Neither design package imports business code.
+The [boundary test](../internal/desktop/design/boundary_test.go) scans all
+production Go files, including platform and build-tag variants. It allows
+timed text styling in the danmaku renderer and offscreen automation buttons
+and observation text in the two E2E driver files.
+
 ## Window and playback updates
 
 Ordinary launches use MyGo's single-instance lock. A second launch restores

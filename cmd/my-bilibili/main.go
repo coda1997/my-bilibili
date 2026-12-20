@@ -11,8 +11,9 @@ import (
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/adapters/mpv"
 	"my-bilibili/internal/app"
-	"my-bilibili/internal/desktop"
 	danmakuview "my-bilibili/internal/desktop/danmaku"
+	"my-bilibili/internal/desktop/design/basic"
+	playerview "my-bilibili/internal/desktop/pages/player"
 	"my-bilibili/internal/fixture"
 	"my-bilibili/internal/playback"
 	"my-bilibili/internal/previewbundle"
@@ -22,7 +23,7 @@ type application struct {
 	session           *app.Session
 	cancel            context.CancelFunc
 	window            *mygo.Window
-	view              *desktop.View
+	view              *playerview.View
 	danmaku           *danmakuview.View
 	danmakuGeneration uint64
 	closeError        error
@@ -107,12 +108,12 @@ func runFixture(resources string) error {
 			mygo.App.Quit()
 			return
 		}
-		a.view = &desktop.View{Player: session, Danmaku: a.danmaku, DoubleClickInterval: interval,
+		a.view = &playerview.View{Player: session, Danmaku: a.danmaku, DoubleClickInterval: interval,
 			AfterTick: func() { a.bindDanmaku(a.session.State()) },
 			Surface:   func(c *gui.Context, w, h float32) { mpv.DrawSized(c, session.Engine(), w, h) },
 			Cover: func(c *gui.Context, id string) {
 				if id == "preview-cover" {
-					gui.Image(cover).Style(style.Size(80, 45))
+					basic.Image(cover).Style(style.Size(80, 45))
 				}
 			},
 			Fullscreen: func() bool { return a.window != nil && a.window.IsFullScreen() },
