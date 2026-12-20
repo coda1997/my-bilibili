@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -184,6 +185,16 @@ func (c *client) clientSearchScene(ctx context.Context, _ *ownedProcess, dir str
 	if err = c.act(ctx, "e2e-narrow"); err != nil {
 		return err
 	}
+	compact, err := c.clientWindowUntil(ctx, c.window, 800, 600)
+	if err != nil {
+		return fmt.Errorf("search window did not resize: %w", err)
+	}
+	if _, err = c.browseTreeUntil(ctx, func(tree treeResult) bool {
+		bar, err := uniqueNode(tree.Nodes, "client-toolbar")
+		return err == nil && math.Abs(bar.Bounds.Width-compact.ContentBounds.Width) <= 1
+	}); err != nil {
+		return fmt.Errorf("search toolbar did not reflow: %w", err)
+	}
 	if err = c.clientText(ctx, "client-search-text", "测试视频"); err != nil {
 		return err
 	}
@@ -205,7 +216,7 @@ func (c *client) clientSearchScene(ctx context.Context, _ *ownedProcess, dir str
 		return err
 	}
 	w, err := c.identify(ctx)
-	if err != nil || w.ContentBounds.Width != 800 || w.ContentBounds.Height != 600 {
+	if err != nil || w.ID != compact.ID || w.ContentBounds.Width != 800 || w.ContentBounds.Height != 600 {
 		return errors.New("client minimum-size window was not observed")
 	}
 	r.passClient("client-search-explicit-page-and-cover", "actual application text input and submit; two results/page1 with bounded original cover retention at800x600", o)

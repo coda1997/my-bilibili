@@ -99,6 +99,35 @@ func requireSliderRelease(t *testing.T, released <-chan int) int {
 	}
 }
 
+func TestSliderWaitsForUsableFrameBeforePress(t *testing.T) {
+	frames := 0
+	c, trace := popupClient(t, func(r popupRequest) map[string]any {
+		if r.Method == "input" {
+			if frames < 4 {
+				t.Error("pointer input before the slider became usable")
+			}
+			return map[string]any{"result": map[string]bool{"ok": true}}
+		}
+		frames++
+		slider := popupNode("volume-slider")
+		slider["now"] = .35
+		switch frames {
+		case 1:
+			slider["bounds"] = rectangle{Width: 0, Height: 28}
+		case 2:
+			slider["states"] = []string{"disabled"}
+		case 3:
+			slider["states"] = []string{"offscreen"}
+		case 4:
+			slider["now"] = 0.0
+		}
+		return popupTree(slider)
+	})
+	if err := c.slider(t.Context(), "volume-slider", ".35"); err != nil || trace.count("input", "") != 2 {
+		t.Fatalf("expected one press and release: %v", err)
+	}
+}
+
 func TestSliderWaitsForObservedTargetBeforeRelease(t *testing.T) {
 	c, released := sliderFrameClient(t, func(frame int) any {
 		if frame < 3 {

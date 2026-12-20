@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"slices"
 	"strconv"
 	"time"
 
@@ -355,6 +356,29 @@ func (c *client) input(ctx context.Context, events ...map[string]any) error {
 func (c *client) key(ctx context.Context, key string) error {
 	return c.input(ctx, map[string]any{"type": "key", "key": key})
 }
+
+func (c *client) sliderBounds(ctx context.Context, key string) (rectangle, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	for {
+		nodes, err := c.tree(ctx)
+		if err != nil {
+			return rectangle{}, err
+		}
+		n, err := uniqueNode(nodes, key)
+		if err != nil {
+			return rectangle{}, err
+		}
+		if n.Bounds.complete && n.Bounds.Width > 20 && n.Bounds.Height > 0 &&
+			!slices.Contains(n.States, "disabled") && !slices.Contains(n.States, "offscreen") {
+			return n.Bounds, nil
+		}
+		if err = wait(ctx, 25*time.Millisecond); err != nil {
+			return rectangle{}, err
+		}
+	}
+}
+
 func (c *client) slider(ctx context.Context, key, value string) (err error) {
 	minimum, maximum := 0.0, 1.0
 	switch key {
@@ -381,20 +405,13 @@ func (c *client) slider(ctx context.Context, key, value string) (err error) {
 	if err != nil || math.IsNaN(v) || maximum <= minimum || v < minimum || v > maximum {
 		return errors.New("invalid slider target")
 	}
-	nodes, err := c.tree(ctx)
+	bounds, err := c.sliderBounds(ctx, key)
 	if err != nil {
-		return err
-	}
-	n, err := uniqueNode(nodes, key)
-	if err != nil {
-		return err
+		return fmt.Errorf("%s not ready before pointer down: %w", key, err)
 	}
 	// The pinned mygo slider has a 20pt thumb and 10pt content inset.
 	// Drive actual pointer capture and release rather than a command seam.
-	if n.Bounds.Width <= 20 || n.Bounds.Height <= 0 {
-		return errors.New("slider geometry unavailable")
-	}
-	x, y := sliderCoordinates(n.Bounds, (v-minimum)/(maximum-minimum))
+	x, y := sliderCoordinates(bounds, (v-minimum)/(maximum-minimum))
 	if err = c.input(ctx, map[string]any{"type": "pointerMove", "x": x, "y": y}, map[string]any{"type": "pointerDown", "x": x, "y": y}); err != nil {
 		return err
 	}
@@ -408,11 +425,11 @@ func (c *client) slider(ctx context.Context, key, value string) (err error) {
 	hold, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	for {
-		nodes, err = c.tree(hold)
+		nodes, err := c.tree(hold)
 		if err != nil {
 			return err
 		}
-		n, err = uniqueNode(nodes, key)
+		n, err := uniqueNode(nodes, key)
 		if err != nil {
 			return err
 		}

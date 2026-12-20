@@ -13,6 +13,49 @@ import (
 	"my-bilibili/internal/playback"
 )
 
+func TestClientSearchWaitsForCompactLayoutBeforeTyping(t *testing.T) {
+	o := signedInRecommendationsSample(1)
+	o.HistoryPhase, o.HistoryBusy, o.HistoryCount = history.Ready, false, 0
+	tree := recommendationsTestTree(t, 1, 0, "grid", o)
+	tree.Nodes = append(tree.Nodes, node{Key: "client-search-text", Bounds: rectangle{Width: 220, Height: 30}})
+	resizing := false
+	frames := 0
+	c, trace := popupClient(t, func(req popupRequest) map[string]any {
+		switch req.Method {
+		case "act":
+			switch req.Params.Key {
+			case "e2e-narrow":
+				resizing = true
+			case "client-search-text":
+				if frames < 2 {
+					t.Error("typed into the wide layout")
+				}
+				return nil // Stop at the first edit.
+			}
+		case "windows":
+			return map[string]any{"result": windowResult{Windows: []window{{ID: 1, Title: "My Bilibili", Kind: "content", Visible: true,
+				ContentBounds: rectangle{Width: 800, Height: 600}}}}}
+		case "tree":
+			width := 1120.0
+			if resizing {
+				frames++
+				if frames > 1 {
+					width = 800
+				}
+			}
+			frame := tree
+			frame.Nodes = append(frame.Nodes, node{Key: "client-toolbar", Bounds: rectangle{Width: width, Height: 52}})
+			return map[string]any{"result": frame}
+		}
+		return popupOK()
+	})
+	c.clientMode, c.window = true, 1
+	err := c.clientSearchScene(context.Background(), nil, "", &report{})
+	if trace.count("act", "client-search-text") != 1 || trace.count("windows", "") == 0 {
+		t.Fatalf("expected a native size check and one edit, got %v", err)
+	}
+}
+
 func TestClientProgressCannotUseAnotherGenerationNavigationOrMissingPaint(t *testing.T) {
 	before := completeClientObservation()
 	after := before

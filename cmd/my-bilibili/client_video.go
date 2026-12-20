@@ -24,6 +24,7 @@ type navigationRequest struct {
 
 type clientVideo struct {
 	lateHistory       bool
+	cloudWatchedAt    int64
 	historyMedia      bool
 	artwork           string
 	related, comments watchRead
@@ -73,6 +74,7 @@ func (c *clientCore) openWithProgress(entry catalog.Entry, item catalog.LibraryV
 			item.ID = id
 			state := c.history.Status()
 			v.lateHistory = state.Phase != history.Ready
+			v.cloudWatchedAt = item.WatchedAt
 			target, local := c.history.ResumeTarget(item)
 			if local && target.Completed && item.Part == "" {
 				return "", 0
