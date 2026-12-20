@@ -27,13 +27,51 @@ func (v *View) popup(anchor gui.Element, open *gui.Signal[bool], key string, con
 		v.clearClick()
 		v.active()
 	})
+	place := gui.Placement{}
+	if v.RealContent {
+		place = gui.Placement{Side: gui.SideTop, Align: style.Center, Offset: seekHeight + playerBarTop + playerBarGap + 8}
+	}
 	gui.Popover(anchor, open, func(panel gui.Element) {
-		panel.Key(key).Style(controls.Panel)
+		panel.Key(key)
 		if open != v.danmakuOpen {
 			panel.FocusGroup(gui.Vertical)
 		}
-		content()
+		if !v.RealContent {
+			panel.Style(controls.Panel)
+			content()
+			return
+		}
+		panel.Style(style.BorderWidth(0), style.Padding(6))
+		if open == v.danmakuOpen {
+			panel.Style(style.Padding(10, 16))
+		}
+		playerGlass(panel, 17, .86)
+		c := gui.Current()
+		theme := gui.DarkTheme()
+		theme.TextMuted = style.Hex("#d1d1d6")
+		gui.Themed(func() *gui.Theme {
+			return theme.WithPreferences(c.Preferences()).WithAccent(c.Theme().Accent)
+		}).Style(style.Background(style.Transparent), style.Overflow(style.Scroll)).Children(content)
+	}, place)
+}
+
+func playerMenuRow(width float32, playing func() bool) gui.Element {
+	button := gui.ButtonBase().Style(style.Width(width), style.Height(32), style.Radius(11), style.PaddingX(10), style.Gap(6),
+		style.Align(style.Center), style.Justify(style.Start), style.Dynamic(func() style.Attr {
+			if playing() {
+				return style.Background(style.RGBA(255, 255, 255, .15))
+			}
+			return style.Background(style.Transparent)
+		}), style.Hover(style.Background(style.RGBA(255, 255, 255, .20))), style.Pressed(style.Background(style.RGBA(255, 255, 255, .28))))
+	button.Children(func() {
+		gui.Text(func() string {
+			if playing() {
+				return "✓"
+			}
+			return ""
+		}).Style(style.Width(15), style.FontWeight(style.Bold))
 	})
+	return button
 }
 
 func (v *View) transportIcon(key string, label func() string, icon func() *gui.SVG) gui.Element {
@@ -117,14 +155,15 @@ func (v *View) transport(width float32, partsMenu bool) {
 			gui.Column().Style(style.Gap(4)).Children(func() {
 				for _, rate := range []float64{.5, .75, 1, 1.25, 1.5, 2} {
 					key := strconv.FormatFloat(rate, 'f', -1, 64)
-					label := func() string {
-						if v.RealContent && rate == current.Get().Rate {
-							return "✓  " + key + "×"
-						}
-						return key + "×"
+					selected := func() bool { return rate == current.Get().Rate }
+					var button gui.Element
+					if v.RealContent {
+						button = playerMenuRow(110, selected)
+						button.Children(func() { gui.Text(key + "×") })
+					} else {
+						button = gui.Button(key+"×").Style(style.Width(110), style.Height(32))
 					}
-					button := gui.Button(label).Key("speed-"+key).Label(v.words("Set speed "+key+"×", "设置速度 "+key+"×")).
-						Style(style.Width(110), style.Height(32)).AccessSelected(func() bool { return rate == current.Get().Rate }).OnClick(func() {
+					button.Key("speed-" + key).Label(v.words("Set speed "+key+"×", "设置速度 "+key+"×")).AccessSelected(selected).OnClick(func() {
 						v.speedOpen.Set(false)
 						v.action(func() error { return v.Player.SetRate(rate) })
 					})
@@ -152,7 +191,7 @@ func (v *View) transport(width float32, partsMenu bool) {
 				return volumeIcon
 			}).Tooltip(v.words("Mute or restore volume (M)", "静音或恢复音量（M）")).
 				Disabled(disabled).OnClick(func() { v.action(v.Player.ToggleMute) })
-			controls.StepSlider(v.volume.value, 0, 1, .05).Key("volume-slider").Style(style.Width(min(80, max(48, width-540))), style.MinWidth(48), style.Height(28)).Label(v.words("Volume", "音量")).
+			controls.PlayerSlider(v.volume.value, 0, 1, .05).Key("volume-slider").Style(style.Width(min(80, max(48, width-540))), style.MinWidth(48), style.Height(28)).Label(v.words("Volume", "音量")).
 				Disabled(disabled).OnPointer(v.volume.capture).OnChange(func() {
 				if usable(current.Peek().State) {
 					v.action(func() error { return v.Player.SetVolume(v.volume.value.Peek()) })
@@ -305,7 +344,7 @@ func (v *View) seekControl(width float32) {
 		frame := current.Get()
 		return limits{seekLimit(frame.Playback.Duration), frame.seekEpoch}
 	}, func(bounds limits) {
-		slider := controls.StepSlider(v.seek.value, 0, bounds.maximum, .1).Key("seek-slider").Style(style.Width(width), style.Height(28)).
+		slider := controls.StepSlider(v.seek.value, 0, bounds.maximum, .1).Key("seek-slider").Style(style.Width(width), style.Height(seekHeight)).
 			Label(v.words("Seek position", "播放进度")).Disabled(func() bool { return !seekable(current.Get().State) }).
 			OnPointer(v.seek.capture).OnChange(func() {
 			if seekable(current.Peek().State) {
@@ -369,7 +408,18 @@ func (v *View) quality(compact bool) {
 						}
 						return choice.Label
 					}
-					button := gui.Button(label).Key(fmt.Sprintf("quality-%d", index)).Style(style.Width(240), style.Height(32)).
+					button := playerMenuRow(234, func() bool { return choice.ID == current.Get().PlaybackQuality })
+					button.Children(func() {
+						name, dimensions, _ := strings.Cut(choice.Label, "（")
+						gui.Text(name).Style(style.FontWeight(style.Medium), style.SingleLine(true)).TooltipTruncated()
+						gui.Show(func() bool {
+							frame := current.Get()
+							return choice.ID == frame.SelectedQuality && choice.ID != frame.PlaybackQuality
+						}, func() { gui.Text("已请求").Style(controls.Caption) })
+						gui.Box().Style(style.Grow(1))
+						gui.Text(strings.TrimSuffix(dimensions, "）")).Style(controls.Caption, style.SingleLine(true))
+					})
+					button.Key(fmt.Sprintf("quality-%d", index)).Label(label).
 						AccessSelected(func() bool { return choice.ID == current.Get().SelectedQuality }).Disabled(disabled).OnClick(func() {
 						v.qualityOpen.Set(false)
 						v.action(func() error { return v.Player.SelectQuality(choice.ID) })
@@ -429,9 +479,15 @@ func (v *View) partButtons(popup bool, width float32, focus bool) {
 					}
 					return title
 				}
-				button := gui.Button(label).Key(key).Style(style.Height(36), style.MinWidth(220)).Tooltip(label).
-					AccessSelected(func() bool { return part.ID == selected.Get() }).Disabled(disabled)
-				if v.RealContent {
+				var button gui.Element
+				if popup && v.RealContent {
+					button = playerMenuRow(width, func() bool { return part.ID == playing.Get() }).Label(label)
+					button.Children(func() { gui.Text(label).Style(style.SingleLine(true)) })
+				} else {
+					button = gui.Button(label).Style(style.Height(36), style.MinWidth(220))
+				}
+				button.Key(key).Tooltip(label).AccessSelected(func() bool { return part.ID == selected.Get() }).Disabled(disabled)
+				if v.RealContent && !popup {
 					button.Style(style.Width(width), style.Radius(9), style.Dynamic(func() style.Attr {
 						if part.ID == selected.Get() {
 							return style.Of(style.Background(controls.Selection), style.TextColor(style.Palette.Text), style.FontWeight(style.Semibold))

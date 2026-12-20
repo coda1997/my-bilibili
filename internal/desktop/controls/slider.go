@@ -5,8 +5,42 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 )
+
+// PlayerSlider keeps StepSlider's snapping, keyboard and accessibility behavior,
+// but centers the rail in the full hit area instead of reserving space for ticks.
+func PlayerSlider(value *gui.Signal[float64], minimum, maximum, step float64) gui.Element {
+	context := gui.Current()
+	slider := StepSlider(value, minimum, maximum, step)
+	return slider.Draw(func(p *gui.Painter, r gui.Rect) {
+		const thumbWidth = 20 // StepSlider maps pointer positions between the end caps.
+		fraction := float32(max(0, min(1, (value.Peek()-minimum)/(maximum-minimum))))
+		filled := thumbWidth/2 + (r.W-thumbWidth)*fraction
+		y := r.Y + r.H/2
+		track := gui.Rect{X: r.X, Y: y - 2.5, W: r.W, H: 5}
+		unfilled := style.RGBA(255, 255, 255, .30)
+		if p.Preferences().HighContrast {
+			unfilled = style.RGBA(255, 255, 255, .65)
+		}
+		p.Fill(track, unfilled, track.H/2)
+		track.W = filled
+		x := r.X + filled
+		if context.Direction() == gui.RightToLeft {
+			x = r.X + r.W - filled
+			track.X = x
+		}
+		p.Fill(track, style.Palette.Accent, track.H/2)
+		radius := float32(8)
+		if p.Pressed() {
+			radius = 10
+		}
+		thumb := gui.Rect{X: x - thumbWidth/2, Y: y - radius, W: thumbWidth, H: 2 * radius}
+		p.Shadow(thumb, radius, 0, 1, 3, 0, style.RGBA(0, 0, 0, .28))
+		p.Fill(thumb, style.RGB(255, 255, 255), radius)
+	})
+}
 
 func StepSlider(value *gui.Signal[float64], minimum, maximum, step float64) gui.Element {
 	slider := gui.StepSlider(value, minimum, maximum, step)

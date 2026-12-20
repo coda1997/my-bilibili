@@ -55,23 +55,35 @@ func (v *View) RenderControls(chinese bool, disabled func() bool, changed func()
 			changed()
 		}
 	}
-	gui.Column().Style(style.Width(240), style.Gap(8)).Children(func() {
-		gui.Checkbox(controls.visible, label("Show danmaku", "显示弹幕")).Key("danmaku-visible").
-			Style(style.Height(28)).Disabled(unavailable).OnChange(apply)
-		gui.Text(func() string {
-			return fmt.Sprintf(label("Opacity · %.0f%%", "不透明度 · %.0f%%"), controls.opacity.Get()*100)
-		}).Style(style.FontSize(13))
-		widgets.StepSlider(controls.opacity, 0, 1, .05).Key("danmaku-opacity").
-			Style(style.Width(240), style.Height(28)).Label(label("Danmaku opacity", "弹幕不透明度")).Disabled(unavailable).OnChange(apply)
-		gui.Text(func() string {
-			return fmt.Sprintf(label("Text size · %.0f", "字号 · %.0f"), controls.fontSize.Get())
-		}).Style(style.FontSize(13))
-		widgets.StepSlider(controls.fontSize, 16, 40, 1).Key("danmaku-font-size").
-			Style(style.Width(240), style.Height(28)).Label(label("Danmaku text size", "弹幕字号")).Disabled(unavailable).OnChange(apply)
-		gui.Text(func() string {
-			return fmt.Sprintf(label("Scroll speed · %.1f×", "滚动速度 · %.1f×"), controls.speed.Get())
-		}).Style(style.FontSize(13))
-		widgets.StepSlider(controls.speed, .5, 2, .1).Key("danmaku-speed").
-			Style(style.Width(240), style.Height(28)).Label(label("Danmaku speed", "弹幕滚动速度")).Disabled(unavailable).OnChange(apply)
+	slider := widgets.StepSlider
+	if chinese {
+		slider = widgets.PlayerSlider
+	}
+	setting := func(title string, value func() string, input func() gui.Element) {
+		gui.Column().Style(style.Width(240), style.Gap(2)).Children(func() {
+			gui.Row().Style(style.Width(240), style.Justify(style.SpaceBetween), style.Align(style.Center)).Children(func() {
+				gui.Text(title).Style(style.FontSize(13), style.FontWeight(style.Medium))
+				gui.Text(value).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
+			})
+			input().Style(style.Width(240), style.Height(28)).Disabled(unavailable).OnChange(apply)
+		})
+	}
+	gui.Column().Style(style.Width(240), style.Gap(6)).Children(func() {
+		if chinese {
+			gui.Switch(controls.visible, "显示弹幕").Key("danmaku-visible").Style(style.Width(240), style.Height(28),
+				style.Reverse(true), style.Justify(style.SpaceBetween), style.FontWeight(style.Semibold)).Disabled(unavailable).OnChange(apply)
+			gui.Divider()
+		} else {
+			gui.Checkbox(controls.visible, "Show danmaku").Key("danmaku-visible").Style(style.Height(28)).Disabled(unavailable).OnChange(apply)
+		}
+		setting(label("Opacity", "不透明度"), func() string { return fmt.Sprintf("%.0f%%", controls.opacity.Get()*100) }, func() gui.Element {
+			return slider(controls.opacity, 0, 1, .05).Key("danmaku-opacity").Label(label("Danmaku opacity", "弹幕不透明度"))
+		})
+		setting(label("Text size", "字号"), func() string { return fmt.Sprintf("%.0f", controls.fontSize.Get()) }, func() gui.Element {
+			return slider(controls.fontSize, 16, 40, 1).Key("danmaku-font-size").Label(label("Danmaku text size", "弹幕字号"))
+		})
+		setting(label("Scroll speed", "滚动速度"), func() string { return fmt.Sprintf("%.1f×", controls.speed.Get()) }, func() gui.Element {
+			return slider(controls.speed, .5, 2, .1).Key("danmaku-speed").Label(label("Danmaku speed", "弹幕滚动速度"))
+		})
 	})
 }

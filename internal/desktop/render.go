@@ -157,7 +157,12 @@ func (v *View) sample(state app.State) {
 	v.resuming, v.qualityPart, v.generation = state.Resuming, state.PlaybackPart, state.Playback.Generation
 }
 
-const playerBarInset = 10
+const (
+	playerBarInset = 10
+	playerBarTop   = 5
+	playerBarGap   = 2
+	seekHeight     = 28
+)
 
 func (v *View) Refresh() {
 	mount := v.mount
@@ -314,17 +319,8 @@ func (v *View) player(width, height float32, fullscreen, partsMenu bool) {
 				innerWidth := width - 24
 				if v.RealContent {
 					innerWidth -= 2 * playerBarInset
-					bar.Material(glass.Glass{Style: glass.Clear}).Style(controls.Fade, style.Left(playerBarInset), style.Bottom(playerBarInset), style.Width(width-2*playerBarInset), style.Radius(19), style.Padding(5, 12, 8, 12), style.Gap(2))
-					// Keep the white controls readable even over a completely white frame.
-					bar.Children(func() {
-						gui.Box().PassThrough(true).Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Bottom(0), style.Radius(19), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .25)), style.Dynamic(func() style.Attr {
-							prefs := mount.window.Preferences()
-							if prefs.ReduceTransparency || prefs.HighContrast {
-								return style.Background(style.Hex("#16161a"))
-							}
-							return style.Background(style.RGBA(10, 10, 14, .70))
-						}))
-					})
+					bar.Style(controls.Fade, style.Left(playerBarInset), style.Bottom(playerBarInset), style.Width(width-2*playerBarInset), style.Padding(playerBarTop, 12, 8, 12), style.Gap(playerBarGap))
+					playerGlass(bar, 19, .70)
 				}
 				bar.Children(func() { v.transport(max(float32(1), innerWidth), partsMenu) })
 				mount.controls = bar
@@ -340,5 +336,20 @@ func (v *View) player(width, height float32, fullscreen, partsMenu bool) {
 			})
 		})
 		gui.Dynamic(func() { v.status(mount.current.Get(), width) })
+	})
+}
+
+// A dark layer keeps the controls legible even over a white video frame.
+func playerGlass(surface gui.Element, radius, opacity float32) {
+	c := gui.Current()
+	surface.Material(glass.Glass{Style: glass.Clear}).Style(style.Radius(radius)).Children(func() {
+		gui.Box().PassThrough(true).Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Bottom(0),
+			style.Radius(radius), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .25)), style.Dynamic(func() style.Attr {
+				prefs := c.Preferences()
+				if prefs.ReduceTransparency || prefs.HighContrast {
+					return style.Background(style.Hex("#16161a"))
+				}
+				return style.Background(style.RGBA(10, 10, 14, opacity))
+			}))
 	})
 }

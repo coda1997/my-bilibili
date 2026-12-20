@@ -400,14 +400,29 @@ func TestDurationFilterSurvivesEmptyRefresh(t *testing.T) {
 }
 
 func TestSidebarToggleHasStablePositionDuringPlayback(t *testing.T) {
+	const controlsRight = 80
 	for _, width := range []int{800, 1120} {
 		h := newClientHarness(t, width, 600)
-		h.ui.SetTitleBar(gui.TitleBar{Left: 80, Height: 60})
+		h.ui.SetTitleBar(gui.TitleBar{Left: controlsRight, Height: ToolbarHeight})
 		h.ui.Frame()
 		toggle := rect(t, h.harness, "切换侧栏")
 		h.openPlayer(h.view)
-		if r := rect(t, h.harness, "切换侧栏"); r != toggle || toggle.X+toggle.W > rect(t, h.harness, "返回").X {
-			t.Fatalf("sidebar toggle moved from %v to %v", toggle, r)
+		back := rect(t, h.harness, "返回")
+		history := rect(t, h.harness, "历史")
+		if gap := toggle.X - controlsRight; gap < 8 || gap > 16 {
+			t.Fatalf("%d pt window: gap after window controls = %g", width, gap)
+		}
+		if back.X-toggle.X-toggle.W != 8 || history.X-back.X-back.W != 8 || toggle.Y != back.Y || back.Y != history.Y {
+			t.Fatalf("%d pt window: uneven player controls %v %v %v", width, toggle, back, history)
+		}
+		for range 2 {
+			if r := rect(t, h.harness, "切换侧栏"); r != toggle || toggle.X+toggle.W > rect(t, h.harness, "返回").X {
+				t.Fatalf("sidebar toggle moved from %v to %v", toggle, r)
+			}
+			click(t, h.harness, "切换侧栏")
+		}
+		if rect(t, h.harness, "返回") != back || rect(t, h.harness, "历史") != history {
+			t.Fatalf("%d pt window: player controls shifted after collapsing sidebar", width)
 		}
 	}
 }
