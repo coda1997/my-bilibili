@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"my-bilibili/internal/account"
 	"my-bilibili/internal/catalog"
@@ -90,8 +91,8 @@ type profileGateway struct {
 	name string
 }
 
-func (g profileGateway) VerifyProfile(context.Context, account.Material) (string, string, error) {
-	return g.name, "//i0.hdslb.com/bfs/face/" + g.name + ".jpg", nil
+func (g profileGateway) VerifyProfile(context.Context, account.Material) (account.VerifiedProfile, error) {
+	return account.VerifiedProfile{Name: g.name, Face: "//i0.hdslb.com/bfs/face/" + g.name + ".jpg", MID: 42, ImageURL: "https://keys.example.test/0123456789abcdef0123456789abcdef.png", SubURL: "https://keys.example.test/fedcba9876543210fedcba9876543210.png"}, nil
 }
 
 func TestProfileFollowsActivationWithoutAnotherRequest(t *testing.T) {
@@ -106,7 +107,7 @@ func TestProfileFollowsActivationWithoutAnotherRequest(t *testing.T) {
 		}
 		eventually(t, func() bool { return m.Snapshot().Phase == account.SignedIn && !m.Snapshot().Busy })
 		s := bind(t, c)
-		if got, face := s.DisplayProfile(); got != name || face == "" {
+		if got, face := s.DisplayProfile(); got != name || face == "" || s.VerifiedMID() != 42 || !s.keys.usable(time.Now()) {
 			t.Fatal("verified profile missing")
 		}
 		if err := m.Logout(); err != nil {
@@ -114,7 +115,7 @@ func TestProfileFollowsActivationWithoutAnotherRequest(t *testing.T) {
 		}
 		eventually(t, func() bool { return m.Snapshot().Phase == account.SignedOut && !m.Snapshot().Busy })
 		for _, scope := range []*Scope{s, bind(t, c)} {
-			if got, face := scope.DisplayProfile(); got != "" || face != "" {
+			if got, face := scope.DisplayProfile(); got != "" || face != "" || scope.VerifiedMID() != 0 || scope.keys.mixin != "" {
 				t.Fatal("retired profile retained")
 			}
 		}

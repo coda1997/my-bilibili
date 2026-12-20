@@ -1,11 +1,29 @@
 package app
 
 import (
+	"time"
+
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/playback"
 )
 
+// SetResumeLookup lets an automatic open use device progress that became
+// available while loading details, including a canonical ID resolved from av.
+// The UI thread calls lookup once, before the first part request.
+func (s *Session) SetResumeLookup(lookup func(catalog.VideoID) (catalog.PartID, time.Duration)) {
+	if !s.started && s.options.InitialPage == 0 {
+		s.resumeLookup = lookup
+	}
+}
+
 func (s *Session) initialSelection() {
+	if s.resumeLookup != nil {
+		part, at := s.resumeLookup(s.video.ID)
+		s.resumeLookup = nil
+		if at >= 0 && at <= 7*24*time.Hour {
+			s.options.InitialPart, s.options.StartAt, s.options.AutoResume = part, at, true
+		}
+	}
 	index := max(0, s.options.InitialPage-1)
 	if s.options.InitialPart != "" {
 		index = s.partIndex(s.options.InitialPart)

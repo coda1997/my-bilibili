@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/catalog"
+	catalogview "my-bilibili/internal/desktop/catalog"
 )
 
 type NavigationID struct {
@@ -72,6 +73,10 @@ func (v *Client) SetScope(revision uint64) {
 }
 
 func (v *Client) AcceptOpen(id NavigationID) bool {
+	return v.AcceptOpenEntry(id, catalog.Entry{})
+}
+
+func (v *Client) AcceptOpenEntry(id NavigationID, entry catalog.Entry) bool {
 	if id.ScopeRevision == 0 || id.ScopeRevision != v.scope || id.Sequence <= v.sequence {
 		return false
 	}
@@ -80,15 +85,33 @@ func (v *Client) AcceptOpen(id NavigationID) bool {
 	if origin == accountTab {
 		origin = v.accountOrigin
 	}
+	var card catalog.Summary
+	var images catalogview.CoverRenderer
 	mark := returnBookmark{route: origin, scope: v.scope, field: v.openFromField}
 	switch origin {
 	case feedTab:
 		mark.card, mark.grid = v.feed.opening, v.feed.bookmark()
+		if i := v.feed.index(mark.card); i >= 0 {
+			card, images = v.feed.cards[i], v.feed.covers
+		}
 	case followingTab, cloudTab, laterTab, favoritesTab:
 		mark.card, mark.grid = v.library.grid.opening, v.library.grid.bookmark()
+		if i := v.library.grid.index(mark.card); i >= 0 {
+			card, images = v.library.grid.cards[i], v.library.grid.covers
+		}
 	case catalogTab:
 		if v.Catalog != nil {
 			mark.result = v.Catalog.OpeningResult()
+			card, images = v.Catalog.OpeningSummary()
+		}
+	case playerTab:
+		if v.player != nil && v.player.Panel != nil && v.player.Panel.Result != nil {
+			for _, item := range v.player.Panel.Result.Videos {
+				if string(item.ID) == entry.ID {
+					card, images = item, v.player.Panel.Covers
+					break
+				}
+			}
 		}
 	case historyTab:
 		if v.History != nil {
@@ -103,6 +126,7 @@ func (v *Client) AcceptOpen(id NavigationID) bool {
 	v.show(playerTab)
 	v.clearNavigation()
 	v.sequence, v.navigation, v.bookmark = id.Sequence, id, mark
+	v.openingCard, v.openingImages = card, images
 	v.invalidate()
 	return true
 }
@@ -144,6 +168,7 @@ func (v *Client) clearNavigation() {
 	}
 	v.player = nil
 	v.navigation, v.bookmark = NavigationID{}, returnBookmark{}
+	v.openingCard, v.openingImages = catalog.Summary{}, nil
 	v.openError, v.canRetry, v.suspendFailed = catalog.None, false, false
 }
 
@@ -232,6 +257,18 @@ func (v *Client) browse(route clientRoute) {
 	v.show(route)
 }
 
+func (v *Client) openingPreview(width float32, ink style.Color) {
+	if v.openingCard.Title == "" {
+		return
+	}
+	gui.Row().Style(style.Width(max(1, width)), style.Gap(12), style.Align(style.Center)).Children(func() {
+		if v.openingImages != nil && v.openingCard.CoverID != "" && width > 240 {
+			gui.Box().Style(style.Size(128, 72), style.Radius(8), style.Overflow(style.Clip)).Children(func() { v.openingImages.Render(gui.Current(), v.openingCard.CoverID, 128, 72) })
+		}
+		gui.Text(v.openingCard.Title).Style(style.Width(0), style.Grow(1), style.FontSize(16), style.FontWeight(style.Semibold), style.MaxLines(2), style.TextColor(ink))
+	})
+}
+
 func (v *Client) renderDetail(context *gui.Context, pane clientPane, width, height float32, shortcuts func() bool) {
 	if pane.player != nil {
 		v.paintPlayer(context, pane.player, width, height, false, shortcuts)
@@ -242,6 +279,7 @@ func (v *Client) renderDetail(context *gui.Context, pane clientPane, width, heig
 		text = contentMessage(pane.openError)
 	}
 	gui.Column().Key("client-detail-state").Style(style.Width(width), style.Height(height), style.Padding(24), style.Gap(12)).Children(func() {
+		v.openingPreview(width-48, style.Palette.Text)
 		gui.Text(text).Style(style.FontSize(15), style.TextColor(style.Palette.TextMuted))
 		if pane.canRetry {
 			gui.Button("重试打开视频").Key("client-retry-navigation").Style(style.Height(32)).

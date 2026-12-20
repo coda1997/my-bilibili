@@ -171,6 +171,37 @@ func TestFeedLayoutSwitchKeepsFirstVisibleVideo(t *testing.T) {
 	}
 }
 
+func TestLibraryTabRestoresScrollOnlyWithinScope(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	h.client.LibraryAction = func(LibraryState, LibraryAction) error { return nil }
+	page := &catalog.LibraryPage{Folder: 1}
+	for _, card := range liveGridCards(1) {
+		page.Videos = append(page.Videos, catalog.LibraryVideo{Summary: card})
+	}
+	favorites := func() {
+		h.client.show(favoritesTab)
+		h.client.SetLibrary(LibraryState{Section: catalog.Favorites, Page: page, Number: 1, Covers: shellCovers{}})
+		h.ui.Frame()
+	}
+	favorites()
+	grid := rect(t, h.harness, "推荐视频列表")
+	h.ui.Scroll(gui.Point{X: grid.X + 60, Y: grid.Y + 80}, 0, 620)
+	h.ui.Frame()
+	before := h.client.VisibleCoverIDs()[0]
+	h.client.show(laterTab)
+	h.client.SetLibrary(LibraryState{Section: catalog.WatchLater, Page: &catalog.LibraryPage{}, Number: 1})
+	h.ui.Frame()
+	favorites()
+	if before == "1" || h.client.VisibleCoverIDs()[0] != before {
+		t.Fatal("lost the favorites scroll offset")
+	}
+	h.client.SetLibrary(LibraryState{})
+	favorites()
+	if h.client.VisibleCoverIDs()[0] != "1" {
+		t.Fatal("restored scroll across account scopes")
+	}
+}
+
 func TestLibraryLoadingDoesNotMoveCurrentPage(t *testing.T) {
 	h := newClientHarness(t, 800, 600)
 	h.client.LibraryAction = func(LibraryState, LibraryAction) error { return nil }

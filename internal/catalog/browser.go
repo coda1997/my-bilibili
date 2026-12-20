@@ -283,6 +283,13 @@ func (b *Browser) Tick() {
 	}
 }
 
+// SearchRevision advances both when a request starts and when it settles.
+func (b *Browser) SearchRevision() (uint64, SearchPhase) {
+	return b.generation, b.state.Phase
+}
+
+func (b *Browser) Busy() bool { return b.pending != nil }
+
 func (b *Browser) State() SearchState {
 	state := b.state
 	state.Results = copySummaries(state.Results)

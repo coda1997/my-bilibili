@@ -25,6 +25,7 @@ func (c *Client) Library(parent context.Context, req domain.LibraryRequest) (dom
 	ctx, finish := c.operation(parent)
 	defer finish()
 	var route transport.Route
+	var watchRevision uint64
 	params := url.Values{}
 	switch req.Section {
 	case domain.Following:
@@ -40,6 +41,7 @@ func (c *Client) Library(parent context.Context, req domain.LibraryRequest) (dom
 		}
 	case domain.WatchLater:
 		route = transport.WatchLater
+		_, watchRevision = c.watchSnapshot()
 	case domain.Favorites:
 		route = transport.FavoriteVideos
 		if req.Folder == 0 || req.ReloadFolders {
@@ -56,6 +58,9 @@ func (c *Client) Library(parent context.Context, req domain.LibraryRequest) (dom
 					selected = folder.ID
 					break
 				}
+			}
+			if req.Folder != 0 && req.Folder != selected {
+				req.Page = 1
 			}
 			req.Folder, req.ReloadFolders = selected, false
 		}
@@ -105,24 +110,30 @@ func (c *Client) Library(parent context.Context, req domain.LibraryRequest) (dom
 	if err := c.check(ctx); err != nil {
 		return domain.LibraryPage{}, err
 	}
+	if req.Section == domain.WatchLater {
+		c.publishWatch(indexWatchList(data, rows), watchRevision)
+	}
 	return page, nil
 }
 
 func (c *Client) favoriteFolders(ctx context.Context, aid int64) ([]domain.Destination, error) {
-	body, err := c.scope.JSON(ctx, transport.LibraryAccount, nil)
-	if err != nil {
-		return nil, err
-	}
-	nav, _ := dataObject(body)
-	mid, ok := number(nav["mid"])
-	if !ok || mid <= 0 {
-		return nil, domain.InvalidResponse
+	mid := c.scope.VerifiedMID()
+	if mid <= 0 {
+		body, err := c.scope.JSON(ctx, transport.LibraryAccount, nil)
+		if err != nil {
+			return nil, err
+		}
+		nav, _ := dataObject(body)
+		mid, _ = number(nav["mid"])
+		if mid <= 0 {
+			return nil, domain.InvalidResponse
+		}
 	}
 	params := url.Values{"up_mid": {strconv.FormatInt(mid, 10)}}
 	if aid > 0 {
 		params.Set("rid", strconv.FormatInt(aid, 10))
 	}
-	body, err = c.scope.JSON(ctx, transport.FavoriteFolders, params)
+	body, err := c.scope.JSON(ctx, transport.FavoriteFolders, params)
 	if err != nil {
 		return nil, err
 	}

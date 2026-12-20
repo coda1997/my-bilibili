@@ -9,6 +9,7 @@ import (
 	danmakuapi "my-bilibili/internal/adapters/bilibili/danmaku"
 	mediaapi "my-bilibili/internal/adapters/bilibili/playback"
 	"my-bilibili/internal/adapters/bilibili/transport"
+	"my-bilibili/internal/adapters/mpv"
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/danmaku"
@@ -20,11 +21,13 @@ import (
 // clientConfig selects the composition root's actual external capabilities.
 // Construction transfers their ownership without starting network or file work.
 type clientConfig struct {
+	fixedReads     bool
 	gateway        account.Gateway
 	store          account.Store
 	closeGateway   func()
 	service        *transport.Client
 	coverTransport http.RoundTripper
+	imageCache     *catalogapi.ImageCache
 	historyStore   history.Store
 	opener         playback.Opener
 	policy         playback.InputPolicy
@@ -41,10 +44,11 @@ type clientConfig struct {
 // Mutable composition state and its methods belong to the UI thread. Tick
 // accepts completed retirement without waiting on channels, HTTP or files.
 type clientCore struct {
-	config  clientConfig
-	account *account.Manager
-	history *history.Manager
-	group   *clientScope
+	config   clientConfig
+	account  *account.Manager
+	history  *history.Manager
+	group    *clientScope
+	retiring mpv.Retirements
 
 	feedRoute          bool
 	retiredFeedMetrics catalog.RecommendationMetrics
@@ -94,14 +98,23 @@ func newClientCore(config clientConfig) (*clientCore, error) {
 			return danmakuapi.New(scope, video)
 		}
 	}
-	return &clientCore{
+	newAccount := account.NewWithPublisher
+	if config.fixedReads {
+		newAccount = account.NewSingleAttempt
+	}
+	core := &clientCore{
 		config:       config,
-		account:      account.NewWithPublisher(config.gateway, config.store, config.service),
+		account:      newAccount(config.gateway, config.store, config.service),
 		history:      h,
 		settings:     danmaku.DefaultSettings(),
 		done:         make(chan struct{}),
 		lastPlayback: playback.Snapshot{State: playback.Idle, Rate: 1, Volume: 1},
-	}, nil
+	}
+	if opener, ok := config.opener.(mpv.Opener); ok {
+		opener.Retiring = &core.retiring
+		core.config.opener = opener
+	}
+	return core, nil
 }
 
 func (c *clientCore) Start(parent context.Context) error {
@@ -141,9 +154,10 @@ func (c *clientCore) Tick() {
 	if c.closed {
 		return
 	}
+	c.retiring.Tick()
 	c.history.Tick()
 	if c.closing {
-		if c.joined != nil && channelDone(c.joined) {
+		if c.joined != nil && channelDone(c.joined) && !c.retiring.Busy() {
 			c.collectFeedMetrics()
 			c.group, c.pending, c.coverDemand, c.lastRequest = nil, nil, nil, nil
 			c.closed = true
@@ -166,26 +180,23 @@ func (c *clientCore) Tick() {
 	}
 	g.browser.Tick()
 
-	// Browsing stays responsive while the previous video and cover worker
-	// drain. Both must finish before the next detail request can start.
+	// Only the previous playback session can hold the next video open.
 	if g.video != nil && g.video.retiring {
-		if !videoDone(g.video) {
+		if !channelDone(g.video.session.Done()) {
 			return
 		}
+		g.drainVideoReads(g.video)
 		g.video = nil
 	}
-	if g.coverRetiring {
-		if !channelDone(g.covers.Done()) {
-			return
-		}
+	if g.coverRetiring && channelDone(g.covers.Done()) {
 		g.covers = nil
 		g.coverRetiring = false
 	}
 	if c.pending != nil && g.video == nil {
 		c.startPendingVideo()
 	}
-	if !c.tickCovers() {
-		return
+	if !g.coverRetiring {
+		c.tickCovers()
 	}
 	if g.video != nil {
 		g.video.session.Tick()
@@ -196,7 +207,9 @@ func (c *clientCore) Tick() {
 
 func (c *clientCore) ownerChannels() []<-chan struct{} {
 	owners := []<-chan struct{}{c.account.Done(), c.history.Done(), c.config.service.Done()}
+	owners = append(owners, c.retiring.Owners()...)
 	if g := c.group; g != nil {
+		owners = append(owners, g.retiredReads...)
 		if g.saving != nil {
 			owners = append(owners, g.saving.done)
 		}

@@ -17,6 +17,9 @@ func (v *View) status(frame playerPresentation, width float32) {
 		if state.Closing {
 			gui.Text(v.words("Closing…", "正在关闭播放…")).Key("closing-state").Style(messageStyle)
 		} else {
+			if v.actions != nil && (state.DetailPhase == app.DetailInitial || state.DetailPhase == app.DetailLoading) {
+				v.actions.openingPreview(width-36, style.RGB(245, 245, 248))
+			}
 			switch state.DetailPhase {
 			case app.DetailInitial:
 				gui.Text(v.words("Preparing video…", "正在准备视频…")).Key("detail-state").Style(messageStyle)

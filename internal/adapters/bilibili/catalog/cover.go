@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -113,7 +114,7 @@ func avatarURL(location string) string {
 
 func (c *Client) rememberAvatar(location string) string {
 	if face := avatarURL(location); face != "" {
-		return c.registerImage(face, &c.avatarOrder)
+		return c.registerImage(face, true)
 	}
 	return ""
 }
@@ -123,12 +124,28 @@ func (c *Client) SetAccountAvatar(location string) string {
 	face := avatarURL(location)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	delete(c.urls, c.accountAvatar)
+	if face != "" && c.urls[c.accountAvatar] == face {
+		return c.accountAvatar
+	}
+	if c.avatarIDs[c.urls[c.accountAvatar]] != c.accountAvatar {
+		delete(c.urls, c.accountAvatar)
+	}
 	c.accountAvatar = ""
 	if face != "" && !c.closed && c.ctx.Err() == nil {
+		if id := c.avatarIDs[face]; id != "" {
+			c.accountAvatar = id
+			return id
+		}
 		c.accountAvatar = c.newImage(face)
 	}
 	return c.accountAvatar
+}
+
+type imageLoad struct {
+	shared bool
+	done   chan struct{}
+	cover  domain.Cover
+	err    error
 }
 
 func (c *Client) Cover(parent context.Context, id string) (domain.Cover, error) {
@@ -137,15 +154,6 @@ func (c *Client) Cover(parent context.Context, id string) (domain.Cover, error) 
 	}
 	ctx, finish := c.operation(parent)
 	defer finish()
-	select {
-	case c.coverSlot <- struct{}{}:
-	case <-ctx.Done():
-		return domain.Cover{}, contextCode(ctx.Err())
-	}
-	defer func() { <-c.coverSlot }()
-	if err := c.check(ctx); err != nil {
-		return domain.Cover{}, err
-	}
 	c.mu.Lock()
 	location, exists := c.urls[id]
 	c.mu.Unlock()
@@ -156,6 +164,68 @@ func (c *Client) Cover(parent context.Context, id string) (domain.Cover, error) 
 	// the CDN thumbnail for a validated public archive object.
 	if archive, ok := archiveCoverURL(location); ok {
 		location = archive + "@320w_180h_1c.jpg"
+	}
+	for {
+		c.mu.Lock()
+		active := c.loading[location]
+		if active == nil {
+			active = &imageLoad{done: make(chan struct{})}
+			c.loading[location] = active
+			c.mu.Unlock()
+			active.cover, active.err = c.fetchCover(ctx, location)
+			if c.retryRead(ctx, active.err) {
+				active.cover, active.err = c.fetchCover(ctx, location)
+			}
+			if err := c.check(ctx); err != nil {
+				active.cover, active.err = domain.Cover{}, err
+			}
+			c.mu.Lock()
+			delete(c.loading, location)
+			close(active.done)
+			c.mu.Unlock()
+			result := active.cover
+			if active.shared {
+				result.RGBA = slices.Clone(result.RGBA)
+			}
+			return result, active.err
+		}
+		active.shared = true
+		c.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return domain.Cover{}, contextCode(ctx.Err())
+		case <-active.done:
+			if err := c.check(ctx); err != nil {
+				return domain.Cover{}, err
+			}
+			if active.err == domain.Canceled || active.err == domain.Timeout {
+				continue
+			}
+			cover := active.cover
+			cover.RGBA = slices.Clone(cover.RGBA)
+			return cover, active.err
+		}
+	}
+}
+
+func (c *Client) fetchCover(ctx context.Context, location string) (domain.Cover, error) {
+	select {
+	case c.coverSlot <- struct{}{}:
+	case <-ctx.Done():
+		return domain.Cover{}, contextCode(ctx.Err())
+	}
+	defer func() { <-c.coverSlot }()
+	if err := c.check(ctx); err != nil {
+		return domain.Cover{}, err
+	}
+	store, name := c.imageCache.store(location)
+	if body := store.load(name); body != nil {
+		if cover, err := decodeCover(body); err == nil {
+			return cover, c.check(ctx)
+		}
+	}
+	if err := c.check(ctx); err != nil {
+		return domain.Cover{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, location, nil)
 	if err != nil {
@@ -186,6 +256,9 @@ func (c *Client) Cover(parent context.Context, id string) (domain.Cover, error) 
 	cover, err := decodeCover(body)
 	if failure := c.check(ctx); failure != nil {
 		return domain.Cover{}, failure
+	}
+	if err == nil {
+		store.save(name, body)
 	}
 	return cover, err
 }
@@ -267,4 +340,33 @@ func decodeCover(body []byte) (domain.Cover, error) {
 		}
 	}
 	return cover, nil
+}
+
+// ArtworkKey retains only the CDN shard and public archive object's name.
+// A transient ID, arbitrary HTTPS URL or signed media location cannot persist.
+func (c *Client) ArtworkKey(id string) string {
+	c.mu.Lock()
+	location := c.urls[id]
+	c.mu.Unlock()
+	archive, ok := archiveCoverURL(location)
+	if !ok {
+		return ""
+	}
+	host, name, ok := strings.Cut(strings.TrimPrefix(archive, "https://"), ".hdslb.com/bfs/archive/")
+	if !ok {
+		return ""
+	}
+	return host + "." + name
+}
+
+func (c *Client) RestoreArtwork(key string) string {
+	shard, name, ok := strings.Cut(key, ".")
+	if !ok || shard != "i0" && shard != "i1" && shard != "i2" {
+		return ""
+	}
+	location, ok := archiveCoverURL("https://" + shard + ".hdslb.com/bfs/archive/" + name)
+	if !ok {
+		return ""
+	}
+	return c.registerCover(location)
 }

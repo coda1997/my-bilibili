@@ -28,7 +28,26 @@ func (c *Client) Saved(parent context.Context, video domain.VideoID, section dom
 		return item, err
 	}
 	item = domain.SavedItem{Video: video, ArchiveID: detail.ArchiveID, Section: section}
+	if section == domain.WatchLater {
+		index, _ := c.watchSnapshot()
+		if index != nil && time.Now().Before(index.expires) {
+			return c.watchMembership(ctx, item, index)
+		}
+	}
 	return c.readMembership(ctx, item)
+}
+
+func (c *Client) watchMembership(ctx context.Context, item domain.SavedItem, index *watchIndex) (domain.SavedItem, error) {
+	if index == nil {
+		return domain.SavedItem{}, domain.InvalidResponse
+	}
+	aid, byVideo := index.byVideo[item.Video]
+	id, byArchive := index.byArchive[item.ArchiveID]
+	if aid > 0 && aid != item.ArchiveID || id != "" && id != item.Video || !index.complete && !byVideo && !byArchive {
+		return domain.SavedItem{}, domain.InvalidResponse
+	}
+	item.Destinations = []domain.Destination{{Folder: domain.Folder{Title: "稍后再看"}, Saved: byVideo || byArchive}}
+	return item, c.check(ctx)
 }
 
 func (c *Client) readMembership(ctx context.Context, item domain.SavedItem) (domain.SavedItem, error) {
@@ -38,40 +57,25 @@ func (c *Client) readMembership(ctx context.Context, item domain.SavedItem) (dom
 			return domain.SavedItem{}, err
 		}
 		item.Destinations = folders
-	} else {
-		body, err := c.scope.JSON(ctx, transport.WatchLater, nil)
-		if err != nil {
-			return domain.SavedItem{}, err
-		}
-		data, _ := dataObject(body)
-		rows, _, err := libraryRows(data, domain.LibraryRequest{Section: domain.WatchLater})
-		if err != nil {
-			return domain.SavedItem{}, err
-		}
-		target := domain.Destination{Folder: domain.Folder{Title: "稍后再看"}}
-		for _, raw := range rows {
-			row, ok := object(raw)
-			id, _ := text(row["bvid"])
-			aid, _ := number(row["aid"])
-			if !ok || (!validBV(id) && aid <= 0) {
-				return domain.SavedItem{}, domain.InvalidResponse
-			}
-			if id == string(item.Video) || aid == item.ArchiveID {
-				if id != "" && id != string(item.Video) || aid > 0 && aid != item.ArchiveID {
-					return domain.SavedItem{}, domain.InvalidResponse
-				}
-				target.Saved = true
-				break
-			}
-		}
-		count, _ := number(data["count"])
-		more, _ := boolean(data["has_more"])
-		if !target.Saved && (more || count > int64(len(rows))) {
-			return domain.SavedItem{}, domain.InvalidResponse
-		}
-		item.Destinations = []domain.Destination{target}
+		return item, c.check(ctx)
 	}
-	return item, c.check(ctx)
+	_, revision := c.watchSnapshot()
+	body, err := c.scope.JSON(ctx, transport.WatchLater, nil)
+	if err != nil {
+		return domain.SavedItem{}, err
+	}
+	data, _ := dataObject(body)
+	rows, _, err := libraryRows(data, domain.LibraryRequest{Section: domain.WatchLater})
+	if err != nil {
+		return domain.SavedItem{}, err
+	}
+	index := indexWatchList(data, rows)
+	actual, err := c.watchMembership(ctx, item, index)
+	// Readbacks during a write may still show the previous membership.
+	if err == nil && len(item.Destinations) == 0 {
+		c.publishWatch(index, revision)
+	}
+	return actual, err
 }
 
 // ChangeSaved never repeats a write. A successful receipt still needs a
@@ -86,6 +90,10 @@ func (c *Client) ChangeSaved(parent context.Context, item domain.SavedItem, fold
 	}
 	ctx, finish := c.operation(parent)
 	defer finish()
+	if item.Section == domain.WatchLater {
+		c.invalidateWatch()
+		defer c.invalidateWatch()
+	}
 	err := c.scope.SetSaved(ctx, item.Section, item.ArchiveID, folder, save)
 	if err != nil {
 		return domain.SavedItem{}, err

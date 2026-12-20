@@ -89,7 +89,7 @@ func TestStrictHistoryDocument(t *testing.T) {
 			}
 		})
 	}
-	if _, err := decode([]byte(`{"version":2,"records":[]}`)); !errors.Is(err, history.UnsupportedVersion) {
+	if _, err := decode([]byte(`{"version":3,"records":[]}`)); !errors.Is(err, history.UnsupportedVersion) {
 		t.Fatal(err)
 	}
 }
@@ -137,5 +137,51 @@ func TestEncodingBoundAndExactFields(t *testing.T) {
 		if _, err := encode(records); !errors.Is(err, history.Invalid) {
 			t.Fatal("invalid save accepted", err)
 		}
+	}
+}
+
+func TestHistoryMediaMigrationAndStrictFields(t *testing.T) {
+	old, err := decode([]byte(originalDocument))
+	if err != nil || len(old) != 1 || old[0].Creator != "" || old[0].Artwork != "" {
+		t.Fatal("legacy records", err)
+	}
+	current := original("456")
+	current.Creator, current.Artwork = "测试 UP 主", "i0.example.jpg"
+	data, err := encode(append(old, current))
+	if err != nil || !bytes.Contains(data, []byte(`"version":2`)) {
+		t.Fatal("missing metadata version", err)
+	}
+	loaded, err := decode(data)
+	if err != nil || len(loaded) != 2 || loaded[0] != old[0] || loaded[1] != current {
+		t.Fatal("metadata migration lost a record", err)
+	}
+	for _, invalid := range []string{`"artwork":"https://example.test/a.jpg"`, `"artwork":null`, `"artwork":"a","artwork":"b"`, `"url":"cover"`, `"artwork":"a?test"`} {
+		input := strings.Replace(string(data), `"artwork":"i0.example.jpg"`, invalid, 1)
+		if _, err := decode([]byte(input)); err != history.Corrupt {
+			t.Fatalf("accepted invalid artwork field %s", invalid)
+		}
+	}
+}
+
+func TestHistoryFullMediaFileFitsExistingLimit(t *testing.T) {
+	records := make([]history.Record, 500)
+	for i := range records {
+		record := original(fmt.Sprintf("%020d", i))
+		record.Ref.Video = catalog.VideoID(fmt.Sprintf("BV%010d", i))
+		record.Title = strings.Repeat(`"`, 256)
+		record.Creator, record.PartTitle = record.Title, record.Title
+		record.Artwork = "i0." + strings.Repeat("a", 128) + ".jpeg"
+		record.UpdatedAt = time.Date(2026, 1, 2, 3, 4, 5, 123456789, time.UTC)
+		record.Duration = 7 * 24 * time.Hour
+		record.Position = record.Duration - time.Millisecond
+		records[i] = record
+	}
+	encoded, err := encode(records)
+	if err != nil || len(encoded) > fileLimit {
+		t.Fatal("full file exceeded history size limit", err)
+	}
+	restored, err := decode(encoded)
+	if err != nil || len(restored) != len(records) || restored[499] != records[499] {
+		t.Fatal("full history migration", err)
 	}
 }

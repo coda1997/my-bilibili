@@ -131,6 +131,9 @@ func (c *clientCore) feedNotice() string {
 	if s.Unsaved || s.Error == account.Storage {
 		return "登录存储操作尚未完成，请先在账号页处理。你仍可前往「发现」搜索视频。"
 	}
+	if s.Phase == account.VerifyFailed {
+		return "暂时无法确认登录状态，请重试。"
+	}
 	if s.Phase == account.Expired {
 		return "登录已失效，请在账号页重新登录后查看推荐。"
 	}

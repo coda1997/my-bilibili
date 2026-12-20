@@ -27,6 +27,7 @@ func (c Code) Error() string { return string(c) }
 type Record struct {
 	Ref                catalog.PartRef
 	Title, PartTitle   string
+	Creator, Artwork   string
 	Position, Duration time.Duration
 	UpdatedAt          time.Time
 	Completed          bool

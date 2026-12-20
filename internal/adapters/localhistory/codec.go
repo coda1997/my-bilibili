@@ -14,14 +14,16 @@ import (
 )
 
 type diskRecord struct {
-	VideoID    string `json:"video_id"`
-	PartID     string `json:"part_id"`
-	Title      string `json:"title"`
-	PartTitle  string `json:"part_title"`
-	PositionMS int64  `json:"position_ms"`
-	DurationMS int64  `json:"duration_ms"`
-	UpdatedAt  string `json:"updated_at"`
-	Completed  bool   `json:"completed"`
+	VideoID    string  `json:"video_id"`
+	PartID     string  `json:"part_id"`
+	Title      string  `json:"title"`
+	PartTitle  string  `json:"part_title"`
+	PositionMS int64   `json:"position_ms"`
+	DurationMS int64   `json:"duration_ms"`
+	UpdatedAt  string  `json:"updated_at"`
+	Completed  bool    `json:"completed"`
+	Creator    *string `json:"creator,omitempty"`
+	Artwork    *string `json:"artwork,omitempty"`
 }
 
 func identifier(text string) bool {
@@ -48,7 +50,15 @@ func (record diskRecord) record() (history.Record, error) {
 		record.PositionMS < 0 || record.PositionMS > record.DurationMS {
 		return history.Record{}, history.Corrupt
 	}
+	var creator, artwork string
+	if record.Creator != nil && record.Artwork != nil {
+		creator, artwork = *record.Creator, *record.Artwork
+		if creator != "" && !title(creator) || artwork != "" && !identifier(artwork) {
+			return history.Record{}, history.Corrupt
+		}
+	}
 	return history.Record{
+		Creator: creator, Artwork: artwork,
 		Ref:   catalog.PartRef{Video: catalog.VideoID(record.VideoID), Part: catalog.PartID(record.PartID)},
 		Title: record.Title, PartTitle: record.PartTitle, Position: time.Duration(record.PositionMS) * time.Millisecond,
 		Duration: time.Duration(record.DurationMS) * time.Millisecond, UpdatedAt: when, Completed: record.Completed,
@@ -98,8 +108,12 @@ func decode(data []byte) ([]history.Record, error) {
 	if json.Unmarshal(root["version"], &version) != nil {
 		return nil, history.Corrupt
 	}
-	if version != 1 {
+	if version != 1 && version != 2 {
 		return nil, history.UnsupportedVersion
+	}
+	fields := []string{"video_id", "part_id", "title", "part_title", "position_ms", "duration_ms", "updated_at", "completed"}
+	if version == 2 {
+		fields = append(fields, "creator", "artwork")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(root["records"]))
 	start, err := decoder.Token()
@@ -113,7 +127,7 @@ func decode(data []byte) ([]history.Record, error) {
 		if decoder.Decode(&data) != nil {
 			return nil, history.Corrupt
 		}
-		if _, err := object(data, "video_id", "part_id", "title", "part_title", "position_ms", "duration_ms", "updated_at", "completed"); err != nil {
+		if _, err := object(data, fields...); err != nil {
 			return nil, err
 		}
 		var disk diskRecord
@@ -144,10 +158,19 @@ func encode(records []history.Record) ([]byte, error) {
 	}{Version: 1, Records: make([]diskRecord, 0, len(records))}
 	seen := make(map[catalog.PartRef]bool, len(records))
 	for _, record := range records {
+		if record.Creator != "" || record.Artwork != "" {
+			document.Version = 2
+			break
+		}
+	}
+	for _, record := range records {
 		disk := diskRecord{
 			VideoID: string(record.Ref.Video), PartID: string(record.Ref.Part), Title: record.Title, PartTitle: record.PartTitle,
 			PositionMS: record.Position.Milliseconds(), DurationMS: record.Duration.Milliseconds(),
 			UpdatedAt: record.UpdatedAt.UTC().Format(time.RFC3339Nano), Completed: record.Completed,
+		}
+		if document.Version == 2 {
+			disk.Creator, disk.Artwork = &record.Creator, &record.Artwork
 		}
 		if _, err := disk.record(); err != nil || seen[record.Ref] || record.Position < 0 || record.Position > record.Duration {
 			return nil, history.Invalid

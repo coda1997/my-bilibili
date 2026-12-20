@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"time"
 
@@ -124,6 +125,8 @@ func runClient(resources string, options clientOptions) error {
 			return
 		}
 		a.window = mygo.NewWindow(a.windowOptions())
+		a.window.OnResize(a.wake)
+		a.window.OnFocus(a.wake)
 		if runtime.GOOS == "darwin" && backend.verify == nil {
 			a.installMenu()
 		}
@@ -186,7 +189,7 @@ func runClient(resources string, options clientOptions) error {
 				backend.tick(a, time.Now())
 			}
 			core.Tick()
-			if s := core.history.State(); s.Phase == history.Failed {
+			if s := core.history.Status(); s.Phase == history.Failed {
 				return history.Storage
 			}
 			if s := core.account.Snapshot(); !s.Busy && (s.Unsaved || s.Phase == account.DeleteFailed) {
@@ -242,8 +245,22 @@ func (a *clientApplication) requestClose(discard bool) {
 		return
 	}
 	a.core.RequestClose(discard)
+	a.wake()
 	a.syncViews()
 	a.refresh()
+}
+
+func (a *clientApplication) wake() { a.pump.Wake() }
+
+func (a *clientApplication) idle() bool {
+	c, g := a.core, a.core.group
+	if a.verifier != nil || c.closing || g == nil || g.retiring || g.video != nil || c.pending != nil || c.retiring.Busy() {
+		return false
+	}
+	if c.account.Snapshot().Busy || c.history.Status().Busy || g.saving != nil || g.library.pending != nil {
+		return false
+	}
+	return !g.browser.Busy() && (g.feed == nil || !g.feed.Busy()) && g.covers != nil && !g.covers.Busy()
 }
 
 func (a *clientApplication) tick() {
@@ -262,7 +279,7 @@ func (a *clientApplication) tick() {
 		a.verifier.Tick(now)
 	}
 	if a.core.closing && !a.core.closed {
-		accountState, historyState := a.core.account.Snapshot(), a.core.history.State()
+		accountState, historyState := a.core.account.Snapshot(), a.core.history.Status()
 		if !accountState.Busy && (accountState.Unsaved || accountState.Phase == account.DeleteFailed) {
 			a.shell.ShowAccount()
 			a.window.Show()
@@ -273,6 +290,9 @@ func (a *clientApplication) tick() {
 	}
 	a.shell.Refresh()
 	a.syncMenu()
+	if a.pump != nil {
+		a.pump.idle = a.idle()
+	}
 	if a.core.closed && a.finalJoin == nil && (a.backend.pending == nil || a.backend.pending() == 0) {
 		a.shell.History.Close()
 		_ = a.shell.Account.Hide()
@@ -331,6 +351,14 @@ func (a *clientApplication) syncViews() {
 		if name != g.profile.Name || face != g.profileFace {
 			g.profileFace = face
 			g.profile = desktop.AccountProfile{Name: name, AvatarID: g.catalog.SetAccountAvatar(face), Covers: scopeCoverView{g}}
+		}
+	}
+	if !g.historyRestored && a.shell.History != nil && a.backend.verify == nil && a.core.history.Status().Phase == history.Ready {
+		g.historyRestored = true
+		for _, record := range slices.Backward(a.core.history.State().Records) {
+			if record.Creator != "" || record.Artwork != "" {
+				a.shell.History.RememberVideo(catalog.Video{ID: record.Ref.Video, Creator: record.Creator, CoverID: g.catalog.RestoreArtwork(record.Artwork)}, scopeCoverView{g})
+			}
 		}
 	}
 	a.syncSaved(g)
@@ -398,7 +426,7 @@ func (a *clientApplication) render() {
 }
 
 func (a *clientApplication) status() desktop.ClientStatus {
-	accountState, historyState := a.core.account.Snapshot(), a.core.history.State()
+	accountState, historyState := a.core.account.Snapshot(), a.core.history.Status()
 	var profile desktop.AccountProfile
 	if g := a.core.group; g != nil && !g.retiring && accountState.Phase == account.SignedIn && g.scope.State().Authenticated {
 		profile = g.profile
@@ -410,6 +438,7 @@ func (a *clientApplication) status() desktop.ClientStatus {
 }
 
 func (a *clientApplication) refresh() {
+	a.wake()
 	a.shell.Refresh()
 	a.coverDemand()
 }

@@ -2,23 +2,41 @@ package main
 
 import (
 	"context"
+	"time"
 
 	"my-bilibili/internal/account"
-	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/desktop"
 )
 
-// A scope owns a single paged collection. Cancel before changing routes and
-// join the old worker before admitting a replacement, even after a fast Back.
+// Keep one accepted page per section, but only one reader across the scope.
 type clientLibrary struct {
+	libraryPosition
+	positions map[catalog.LibrarySection]libraryPosition
+	hidden    bool
+	section   catalog.LibrarySection
+	pending   *libraryRead
+	failed    *libraryRead
+}
+
+type libraryPosition struct {
+	accepted time.Time
 	reload   bool
-	section  catalog.LibrarySection
 	page     *catalog.LibraryPage
 	previous []catalog.LibraryRequest
 	current  catalog.LibraryRequest
-	pending  *libraryRead
-	failed   *libraryRead
+}
+
+func (l *clientLibrary) selectSection(section catalog.LibrarySection) {
+	if l.page != nil {
+		if l.positions == nil {
+			l.positions = make(map[catalog.LibrarySection]libraryPosition)
+		}
+		l.positions[l.section] = l.libraryPosition
+	}
+	l.libraryPosition = l.positions[section]
+	delete(l.positions, section)
+	l.section, l.failed = section, nil
 }
 
 type libraryRead struct {
@@ -87,22 +105,24 @@ func (a *clientApplication) syncLibrary(g *clientScope) {
 		}
 	}
 	if section == 0 {
+		l.hidden = true
 		return
 	}
+	returning := section != l.section || l.hidden
 	if section != l.section {
-		l.clear()
-		l.section = section
+		l.selectSection(section)
 	}
-	if l.reload {
-		if l.pending != nil {
-			return
-		}
+	if returning && l.page != nil && time.Since(l.accepted) >= 2*time.Minute {
+		l.reload = true
+	}
+	l.hidden = false
+	if l.reload && l.pending == nil {
 		request := l.current
 		if request.Section == 0 {
 			request.Section = section
 		}
 		request.ReloadFolders = section == catalog.Favorites
-		l.reload, l.page = false, nil
+		l.reload, l.accepted = false, time.Time{}
 		l.load(g, request, len(l.previous))
 	}
 	if l.pending == nil && l.page == nil && l.failed == nil {
@@ -132,6 +152,9 @@ func (l *clientLibrary) load(g *clientScope, req catalog.LibraryRequest, index i
 
 func (l *clientLibrary) accept(r *libraryRead) {
 	if r.request.Section == catalog.Favorites {
+		if r.request.Folder != 0 && r.request.Folder != r.page.Folder {
+			r.index, r.request.Page = 0, 1
+		}
 		r.request.ReloadFolders = false
 		r.request.Folder = r.page.Folder
 		if r.page.Folders == nil && l.page != nil && r.request.Folder != 0 {
@@ -144,6 +167,7 @@ func (l *clientLibrary) accept(r *libraryRead) {
 		l.previous = l.previous[:r.index]
 	}
 	l.page, l.current = &r.page, r.request
+	l.accepted = time.Now()
 }
 
 func (a *clientApplication) libraryAction(state desktop.LibraryState, action desktop.LibraryAction) error {
@@ -171,7 +195,7 @@ func (a *clientApplication) libraryAction(state desktop.LibraryState, action des
 				if state.Section == catalog.Favorites || state.Section == catalog.Following {
 					return a.core.OpenEntry(entry)
 				}
-				return a.core.Open(entry, app.Options{InitialPart: v.Part, StartAt: v.Position, Autoplay: true})
+				return a.core.openWithProgress(entry, v)
 			}
 		}
 		return catalog.Invalid

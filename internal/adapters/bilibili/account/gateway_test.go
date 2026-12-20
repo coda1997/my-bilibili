@@ -149,7 +149,7 @@ func TestWebLoginPollAndFixedNavValueRoundTrip(t *testing.T) {
 				if result.Material.Empty() {
 					t.Fatal("complete lacks material")
 				}
-				if name, face, err := g.VerifyProfile(context.Background(), result.Material); err != nil || name != "风铃" || face != "//i0.hdslb.com/bfs/face/profile.jpg" {
+				if profile, err := g.VerifyProfile(context.Background(), result.Material); err != nil || profile.Name != "风铃" || profile.Face != "//i0.hdslb.com/bfs/face/profile.jpg" {
 					t.Fatal("saved material failed nav round trip")
 				}
 				encoded, _ := json.Marshal(result.Material)

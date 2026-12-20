@@ -654,7 +654,7 @@ func TestRecommendationWheelReturnAndReflow(t *testing.T) {
 				t.Fatalf("bookmarked card not in viewport: grid=%+v card=%+v", grid, targetRect)
 			}
 			h.ui.ClickAt(gui.Point{X: visible.X + 20, Y: visible.Center().Y})
-			if len(h.opened) != 1 || h.opened[0].ID != string(cards[target].ID) || !h.ui.HasText("正在准备视频…") || len(h.client.VisibleCoverIDs()) != 0 {
+			if len(h.opened) != 1 || h.opened[0].ID != string(cards[target].ID) || !h.ui.HasText("正在准备视频…") || !h.ui.HasText(cards[target].Title) || len(h.client.VisibleCoverIDs()) != 0 {
 				t.Fatalf("open did not replace the exact visible card: selected=%s opened=%+v grid=%+v card=%+v route=%v demand=%v", label, h.opened, grid, targetRect, h.client.tab, h.client.VisibleCoverIDs())
 			}
 			id := h.client.navigation

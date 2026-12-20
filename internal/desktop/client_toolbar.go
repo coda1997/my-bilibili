@@ -266,6 +266,7 @@ func (v *Client) renderHistory(context *gui.Context, pane clientPane, width, hei
 		if pane.tab == cloudTab {
 			v.renderLibrary(context, width, h, pane.closing)
 		} else if pane.history != nil {
+			pane.history.Wake = v.Wake
 			pane.history.Render(context, width, h, pane.closing)
 		} else {
 			clientPlaceholder(width, h, "历史记录面板暂不可用。")

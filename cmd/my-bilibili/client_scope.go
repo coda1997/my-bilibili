@@ -1,6 +1,8 @@
 package main
 
 import (
+	"slices"
+
 	gui "github.com/egoist/mygo/ui"
 	catalogapi "my-bilibili/internal/adapters/bilibili/catalog"
 	"my-bilibili/internal/adapters/bilibili/transport"
@@ -11,6 +13,8 @@ import (
 )
 
 type clientScope struct {
+	historyRestored         bool
+	retiredReads            []<-chan struct{}
 	profile                 desktop.AccountProfile
 	profileFace             string
 	saving                  *saveOperation
@@ -33,9 +37,25 @@ type clientScope struct {
 	feedControlBase         uint64
 }
 
+// A retired panel or danmaku loader has no access to the new player. Keep
+// ownership of its completion until the worker exits, even across rapid Back.
+func (g *clientScope) drainVideoReads(v *clientVideo) {
+	for _, done := range []<-chan struct{}{v.related.done, v.comments.done} {
+		if done != nil && !channelDone(done) {
+			g.retiredReads = append(g.retiredReads, done)
+		}
+	}
+	if v.loader != nil && !channelDone(v.loader.Done()) {
+		g.retiredReads = append(g.retiredReads, v.loader.Done())
+	}
+}
+
 // Check account expiry before accepting results. Keep a retiring scope until
 // all of its workers have joined, including those from a partial bind.
 func (c *clientCore) syncScope() {
+	if g := c.group; g != nil {
+		g.retiredReads = slices.DeleteFunc(g.retiredReads, channelDone)
+	}
 	state := c.config.service.State()
 	if state.ExpiredEpoch != 0 {
 		c.account.SessionExpired(state.ExpiredEpoch)
@@ -63,7 +83,11 @@ func (c *clientCore) bindScope() {
 		return
 	}
 	g := &clientScope{scope: bound}
-	g.catalog = catalogapi.New(bound, c.config.coverTransport)
+	if c.config.fixedReads {
+		g.catalog = catalogapi.New(bound, c.config.coverTransport)
+	} else {
+		g.catalog = catalogapi.NewInteractive(bound, c.config.coverTransport, c.config.imageCache)
+	}
 	g.coverSource = g.catalog
 	if c.config.newCoverSource != nil {
 		g.coverSource = c.config.newCoverSource(bound, g.catalog)
@@ -123,7 +147,7 @@ func (c *clientCore) retireScope() {
 }
 
 func scopeDone(g *clientScope) bool {
-	return g == nil || (g.saving == nil || channelDone(g.saving.done)) && g.library.joined() && (g.feed == nil || channelDone(g.feed.Done())) &&
+	return g == nil || len(g.retiredReads) == 0 && (g.saving == nil || channelDone(g.saving.done)) && g.library.joined() && (g.feed == nil || channelDone(g.feed.Done())) &&
 		(g.browser == nil || channelDone(g.browser.Done())) &&
 		(g.covers == nil || channelDone(g.covers.Done())) && videoDone(g.video)
 }

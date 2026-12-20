@@ -31,14 +31,24 @@ func (c Code) Error() string { return string(c) }
 type Material struct {
 	data []byte
 	// Set only on the copy passed to Activate, never stored in the keychain.
-	name, face string
+	profile VerifiedProfile
 }
 
-func (m Material) DisplayProfile() (name, face string) { return m.name, m.face }
+// VerifiedProfile carries optional, memory-only metadata from the same
+// successful verification. It is never part of stored account material.
+type VerifiedProfile struct {
+	Name, Face       string
+	MID              int64
+	ImageURL, SubURL string
+}
+
+func (m Material) Profile() VerifiedProfile          { return m.profile }
+func (VerifiedProfile) Format(s fmt.State, _ rune)   { _, _ = io.WriteString(s, "[private profile]") }
+func (VerifiedProfile) MarshalJSON() ([]byte, error) { return []byte("null"), nil }
 
 // ProfileGateway also provides the optional display fields from verification.
 type ProfileGateway interface {
-	VerifyProfile(context.Context, Material) (name, face string, err error)
+	VerifyProfile(context.Context, Material) (VerifiedProfile, error)
 }
 
 func NewMaterial(v []byte) Material           { return Material{data: bytes.Clone(v)} }

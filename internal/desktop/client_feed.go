@@ -26,6 +26,7 @@ type gridBookmark struct {
 }
 
 type recommendationGrid struct {
+	wake                      func()
 	actions                   *Client
 	openCreator               func(int64) error
 	available, live, eligible bool
@@ -202,6 +203,36 @@ func (g *recommendationGrid) bookmark() gridBookmark {
 	return mark
 }
 
+// NearbyCoverIDs returns at most the next row in the current grid.
+func (v *Client) NearbyCoverIDs() []string {
+	var g *recommendationGrid
+	switch v.tab {
+	case feedTab:
+		g = &v.feed
+	case followingTab, cloudTab, laterTab, favoritesTab:
+		if v.LibrarySection() == v.library.state.Section {
+			g = &v.library.grid
+		}
+	}
+	if g == nil || !g.visible || g.scroll == nil || g.columns <= 0 || g.pitch <= 0 {
+		return nil
+	}
+	bottom := g.scroll.Y() + g.height
+	for i := 0; i < len(g.cards); i += g.columns {
+		if gridTop+float32(i/g.columns)*g.pitch < bottom {
+			continue
+		}
+		var ids []string
+		for _, card := range g.cards[i:min(i+g.columns, len(g.cards))] {
+			if card.CoverID != "" {
+				ids = append(ids, card.CoverID)
+			}
+		}
+		return ids
+	}
+	return nil
+}
+
 func (g *recommendationGrid) visibleCoverIDs() []string {
 	var ids []string
 	if !g.visible || g.scroll == nil || g.columns == 0 {
@@ -262,6 +293,15 @@ func (g *recommendationGrid) render(context *gui.Context, width, height float32,
 			if !current.hasVideos {
 				if current.loading() {
 					feedSkeleton(width, available, current.list)
+				} else if !current.eligible && current.canRetry {
+					gui.Column().Style(style.Width(width), style.Height(available), style.Align(style.Center), style.Justify(style.Center), style.Gap(14)).Children(func() {
+						gui.Text(message).Style(style.FontSize(15), style.TextColor(style.Palette.Text))
+						gui.Button("重新检查登录").Key("home-retry-verify").Style(style.Height(32)).Disabled(closing).OnClick(func() {
+							if !g.eligible && g.retry != nil && current.revision == g.state.LifecycleRevision {
+								g.retry(current.scope, current.revision)
+							}
+						})
+					})
 				} else if current.filter != 0 && (!current.live || current.eligible) && g.state.Error == catalog.None {
 					gui.Column().Style(style.Width(width), style.Height(available), style.Align(style.Center), style.Justify(style.Center), style.Gap(14)).Children(func() {
 						gui.Text(message).Style(style.FontSize(15), style.TextColor(style.Palette.Text))
@@ -374,6 +414,7 @@ func (g *recommendationGrid) grid(c *gui.Context, width, height float32, closing
 	if g.scroll == nil {
 		g.scroll = gui.NewScrollState()
 	}
+	controls.WakeOnScroll(g.scroll, g.wake)
 	mark := g.restore
 	if mark == nil && g.columns != 0 && (columns != g.columns || pitch != g.pitch) {
 		previous := g.bookmark()

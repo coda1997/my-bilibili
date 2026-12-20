@@ -87,8 +87,19 @@ Only lock contention triggers automatic retries, spaced 1, 2, 4 and then 8
 seconds apart. The history pane keeps recovery actions available after the
 temporary notification disappears.
 
+Automatic resume compares the latest device visit with the cloud watch time.
+Watch Later lacks this timestamp, so the device visit takes precedence. A late
+history load can supply the first selection until detail resolution finishes.
+After playback starts, early samples cannot replace a later saved position.
+The local store reads version 1 and writes version 2 when a record includes a
+creator or public archive key. Earlier clients require version 1. Replaying
+an old item fills its missing metadata.
+
 The normal client mounts a retained mygo view once. The [client pump](../cmd/my-bilibili/client_pump.go)
-dispatches one acknowledged UI-thread update at a time, on a 40 ms timer.
+dispatches one acknowledged UI-thread update at a time. It runs every 40 ms
+while active and backs off to 500 ms on idle browsing screens. Navigation,
+scrolling and new requests can wake it early. The [performance checks](performance.md)
+exercise the same pump with offline fixtures.
 The [window controller](../cmd/my-bilibili/client_runtime.go) samples visible
 covers, advances the core, synchronizes the mounted views and publishes their
 state through signals. Navigation and input can refresh a view before the next
@@ -100,13 +111,16 @@ recommendation feed, [library](../cmd/my-bilibili/client_library.go) and
 [cover worker](../cmd/my-bilibili/client_cover.go).
 The [client core](../cmd/my-bilibili/client_core.go) checks the scope before
 processing results. A [queued video](../cmd/my-bilibili/client_video.go) waits
-for the previous video and cover worker to finish. Each tick advances the
+for the previous session worker. Images, retired panel reads and danmaku
+drain independently. The scope joins those workers at shutdown. Each tick advances the
 active session before updating [danmaku](../cmd/my-bilibili/client_danmaku.go)
 and [history](../cmd/my-bilibili/client_history.go).
 
 The [home feed](../cmd/my-bilibili/client_feed.go) admits a signed-in request
 only when the verified account and service scope share the same session epoch.
-The feed and its signing-key request use that session. A confirmed guest uses
+The feed can reuse the verified profile's signing data within that session.
+The desktop retries a transient restore failure once within the same deadline
+and offers a manual retry on the home screen. A confirmed guest uses
 an anonymous identity held in memory. Pending account changes hide the batch.
 The visible feed checks local expiry on updates, return and input, even when
 it can reuse a completed batch. A hidden feed leaves playback and search alone.
@@ -114,9 +128,15 @@ Session expiry retires the matching scope and clears its cards and covers.
 The library reads followed videos, cloud history, watch later and created
 favorite folders for the current signed-in account. Changing sections cancels
 the outstanding read. The UI waits for that worker to finish before starting
-another and discards canceled results.
+another and discards canceled results. The current account retains one accepted
+page and scroll position per section. Returning after two minutes revalidates
+the page in place. Changes invalidate the affected list, including changes
+whose server receipt was lost.
 
-The [save dialog](../internal/desktop/saved.go) reads membership on open.
+The [save dialog](../internal/desktop/saved.go) reads folder membership on open.
+Watch later can reuse a complete index for 20 seconds. The adapter invalidates
+it before and after writing. A scope can reuse up to 32 validated detail records
+for two minutes. Every playback still resolves a fresh media input.
 The [account scope](../cmd/my-bilibili/client_saved.go) accepts one explicit
 change at a time for the displayed video and destination. The adapter sends
 one request and confirms the result with a fresh read. After an uncertain
@@ -126,9 +146,11 @@ the feed, library and save actions.
 The [cover adapter](../internal/adapters/bilibili/catalog/cover.go) upgrades
 public Bilibili archive URLs to HTTPS and requests 320 × 180 thumbnails for
 those validated archive objects. It requests 96 × 96 avatars for visible
-creators and commenters using public face URLs. The same worker loads both
-kinds of images, with separate caches of 12 bitmaps each. All image requests
-omit credentials.
+creators and commenters using public face URLs. Six workers prioritize visible
+cards and share duplicate downloads. The UI retains up to 128 covers and 512
+avatars per scope. The normal client stores validated public CDN thumbnails
+in the user cache with separate limits of 500 MiB and seven days for covers,
+100 MiB and 30 days for avatars. All image requests omit credentials.
 It checks the 2 MiB response limit after decompression, then checks dimensions
 before decoding. Each side is at most 4096 pixels and the image can contain up
 to 4096 × 2160 pixels. The worker scales covers to fit 320 × 180.
@@ -138,6 +160,11 @@ revision with a visit sequence. A video session also checks the playback
 generation when replacing its engine. These checks distinguish a new account,
 a new visit to the same video and a quality change within a visit. Back restores
 the originating list's focus and scroll position only in the same scope.
+
+When leaving a video the desktop client signals the native worker and returns
+control to the UI. A single cancelable slot serializes native creation and
+destruction. The UI releases presentation buffers after their workers finish,
+and the client joins all retiring owners before closing the window.
 
 The [mpv control thread](../internal/adapters/mpv/engine.go) requests automatic
 hardware decoding and reads the aspect-corrected display size. Both renderers

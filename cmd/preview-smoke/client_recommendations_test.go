@@ -542,16 +542,16 @@ func TestRecommendationsBackRequiresSameBatchFocusAnchorAndNoReload(t *testing.T
 		})
 	}
 	for name, mutate := range map[string]func(*clientObserved){
-		"feed call":    func(o *clientObserved) { o.FeedCalls++ },
-		"feed active":  func(o *clientObserved) { o.FeedActive = 1 },
-		"no covers":    func(o *clientObserved) { o.CoverRetained = 0 },
-		"no requests":  func(o *clientObserved) { o.CoverRequests = player.CoverRequests },
-		"scope":        func(o *clientObserved) { o.ScopeRevision++ },
-		"native owner": func(o *clientObserved) { o.Resources.Workers = 1 },
-		"source":       func(o *clientObserved) { o.SourceActive = 1 },
-		"part":         func(o *clientObserved) { o.PlaybackPart = 1 },
-		"pending":      func(o *clientObserved) { o.PendingOwners = 1 },
-		"navigation":   func(o *clientObserved) { o.Navigation++ },
+		"feed call":             func(o *clientObserved) { o.FeedCalls++ },
+		"feed active":           func(o *clientObserved) { o.FeedActive = 1 },
+		"no covers":             func(o *clientObserved) { o.CoverRetained = 0 },
+		"request counter reset": func(o *clientObserved) { o.CoverRequests = 0 },
+		"scope":                 func(o *clientObserved) { o.ScopeRevision++ },
+		"native owner":          func(o *clientObserved) { o.Resources.Workers = 1 },
+		"source":                func(o *clientObserved) { o.SourceActive = 1 },
+		"part":                  func(o *clientObserved) { o.PlaybackPart = 1 },
+		"pending":               func(o *clientObserved) { o.PendingOwners = 1 },
+		"navigation":            func(o *clientObserved) { o.Navigation++ },
 	} {
 		t.Run(name, func(t *testing.T) {
 			bad := o

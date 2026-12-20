@@ -199,7 +199,7 @@ func (c *client) recommendationsRefresh(ctx context.Context) error {
 
 func recommendationsBackDrained(o, player clientObserved) bool {
 	return recommendationsReplacementReady(o, player) && o.Navigation == player.Navigation && o.PlaybackPart == 0 &&
-		o.CoverRequests > player.CoverRequests && o.CoverRetained > 0 &&
+		o.CoverRequests >= player.CoverRequests && o.CoverRetained >= max(1, player.CoverRetained) &&
 		o.Playback.State == playback.Closed && o.Resources == (mpv.Resources{}) && o.PendingOwners == 0 &&
 		o.SourceActive == 0 && o.DanmakuActiveRequests == 0 && o.CachedEntries == 0 && o.CachedSegments == 0 &&
 		o.VisibleComments == 0 && o.TextLayouts == 0 && !o.Resolving && !o.Resuming && !o.DesiredPlaying &&
@@ -381,7 +381,7 @@ func (c *client) clientRecommendationsScene(ctx context.Context, dir string, r *
 		return fmt.Errorf("same-batch Back anchor/focus and zero reload: %w", err)
 	}
 	back, _ := clientObservation(tree.Nodes)
-	r.passClient("recommendations-back-no-reload", "Batch 2 retains its order, focus and anchor within 1pt. Covers repopulated, native playback drained and FeedCalls remains 2", back)
+	r.passClient("recommendations-back-no-reload", "Batch 2 retains its order, focus and anchor within 1pt. Cached covers retained, native playback drained and FeedCalls remains 2", back)
 	if err = c.key(ctx, "Enter"); err != nil {
 		return err
 	}

@@ -1,6 +1,9 @@
 package main
 
-import "my-bilibili/internal/catalog"
+import (
+	"my-bilibili/internal/account"
+	"my-bilibili/internal/catalog"
+)
 
 func (a *clientApplication) syncFeed() {
 	a.core.tickFeed()
@@ -11,7 +14,22 @@ func (a *clientApplication) syncFeed() {
 func (a *clientApplication) publishFeed() {
 	c, g := a.core, a.core.group
 	if !c.feedEligible() {
-		a.shell.SetRecommendationFeed(0, catalog.RecommendationState{}, false, c.feedNotice(), nil, nil, nil, nil)
+		state := catalog.RecommendationState{}
+		var retry func(uint64, uint64) error
+		if s := c.account.Snapshot(); s.Phase == account.VerifyFailed && s.Stored && !s.Busy && !s.CloseRequested {
+			state.Retryable = true
+			state.LifecycleRevision = s.Generation
+			retry = func(_, generation uint64) error {
+				if !c.feedRoute || c.account.Snapshot().Generation != generation {
+					return catalog.Canceled
+				}
+				err := c.account.RetryVerify()
+				a.wake()
+				a.publishFeed()
+				return err
+			}
+		}
+		a.shell.SetRecommendationFeed(0, state, false, c.feedNotice(), nil, nil, nil, retry)
 		return
 	}
 	state := g.feed.State()
@@ -25,6 +43,7 @@ func (a *clientApplication) publishFeed() {
 	scope := g.scope.State().Revision
 	// Input can discover an expired session between scheduled UI updates.
 	result := func(err error) error {
+		a.wake()
 		if err != nil && !c.feedEligible() {
 			a.publishFeed()
 		}

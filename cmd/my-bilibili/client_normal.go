@@ -4,6 +4,9 @@ package main
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
+	"time"
 
 	"my-bilibili/cmd/my-bilibili/internal/liveverify"
 	"my-bilibili/internal/account"
@@ -51,7 +54,8 @@ func composeNormalClient(verifier *liveverify.Run) (clientBackend, error) {
 	var accountStore account.Store = credentials.New()
 	var historyStore history.Store = local
 	var api http.RoundTripper = clientHTTPTransport()
-	var cover http.RoundTripper = clientHTTPTransport()
+	images := clientHTTPTransport()
+	var cover http.RoundTripper = images
 	var opener playback.Opener = mpv.Opener{Library: previewbundle.Library, Policy: playback.HTTPSPolicy{}}
 	if verifier != nil {
 		accountStore = verifier.AccountStore(accountStore)
@@ -68,10 +72,21 @@ func composeNormalClient(verifier *liveverify.Run) (clientBackend, error) {
 	cover = countedTransport{delegate: cover, activity: &metrics.cover}
 	gateway := accountapi.New(api)
 	service := transport.New(api)
-	config := clientConfig{gateway: gateway, store: accountStore, closeGateway: gateway.Close, service: service,
+	config := clientConfig{fixedReads: verifier != nil, gateway: gateway, store: accountStore, closeGateway: gateway.Close, service: service,
 		coverTransport: cover, historyStore: historyStore, opener: opener, policy: playback.HTTPSPolicy{}, metrics: metrics}
 	if verifier == nil {
+		images.DisableKeepAlives = false
+		images.MaxIdleConnsPerHost = catalog.ImageWorkers
+		images.MaxIdleConns = 2 * catalog.ImageWorkers
+		images.IdleConnTimeout = 60 * time.Second
 		config.newFeed = recommendationSource
+		if dir, err := os.UserCacheDir(); err == nil {
+			config.imageCache = catalogapi.NewImageCache(filepath.Join(dir, "my-bilibili", "images"))
+		}
+		config.closeGateway = func() {
+			gateway.Close()
+			images.CloseIdleConnections()
+		}
 	}
 	return clientBackend{config: config, verify: verifier}, nil
 }

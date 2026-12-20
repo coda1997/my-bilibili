@@ -36,7 +36,7 @@ func (coverTestBrowser) Search(string) error { return nil }
 func (coverTestBrowser) NextPage() error     { return nil }
 func (coverTestBrowser) Retry() error        { return nil }
 
-func TestClientOpenWaitsForRetiringCoverWorker(test *testing.T) {
+func TestClientOpenDoesNotWaitForRetiringCoverWorker(test *testing.T) {
 	harness := newCoreHarness(test, false)
 	cover := heldFeedCover{entered: make(chan context.Context, 1), release: make(chan struct{})}
 	defer close(cover.release)
@@ -55,14 +55,16 @@ func TestClientOpenWaitsForRetiringCoverWorker(test *testing.T) {
 	}
 	core.Tick()
 	source := harness.sources[entry.ID]
-	if request.Err() == nil || channelDone(previous.Done()) || core.group.video != nil || source.detailCalls.Load() != 0 {
-		test.Fatal("navigation did not cancel the cover and wait for its worker")
+	waitCore(test, core, func() bool { return len(harness.opener.engines) != 0 })
+	if request.Err() == nil || channelDone(previous.Done()) || core.group.covers != previous || source.detailCalls.Load() != 1 {
+		test.Fatal("playback waited on or replaced the cover worker")
 	}
 	cover.release <- struct{}{}
-	waitCore(test, core, func() bool { return len(harness.opener.engines) != 0 })
-	if !channelDone(previous.Done()) || source.detailCalls.Load() != 1 || core.group.covers.State().Cached != 0 {
-		test.Fatal("navigation repeated the detail request or retained an old cover")
+	waitCore(test, core, func() bool { return previous.State().Active == 0 })
+	if previous.State().Cached != 0 {
+		test.Fatal("obsolete image accepted")
 	}
+
 }
 
 func TestMountedCoverFollowsPresenterReplacement(t *testing.T) {
@@ -228,5 +230,39 @@ func TestClientCoversFollowActuallyMountedPanesAcrossLayoutChanges(t *testing.T)
 	}
 	if h.core.config.metrics.cover.snapshot().calls != 0 {
 		t.Fatal("painting initiated cover I/O")
+	}
+}
+
+func TestOpeningCardRetainsTitleAndImageWhileDetailLoads(t *testing.T) {
+	h := newCoreHarness(t, false)
+	gate := make(chan struct{})
+	defer close(gate)
+	c := h.core
+	const id = "BV0000000001"
+	source := &coreSource{id: id, detailGate: gate}
+	h.sources[id] = source
+	c.config.feed = feedCards(id)
+	cover := heldFeedCover{entered: make(chan context.Context, 1), release: make(chan struct{})}
+	close(cover.release)
+	c.config.newCoverSource = func(*transport.Scope, catalog.CoverSource) catalog.CoverSource { return cover }
+	startCore(t, h)
+	a := shellForCore(h)
+	ui := gui.NewTester(a.testView, 1120, 760)
+	defer ui.Close()
+	waitCore(t, c, func() bool { a.syncViews(); ui.Frame(); return ui.HasText("视频封面") })
+	if err := ui.Click("合成推荐 · 合成作者 · 00:30"); err != nil {
+		t.Fatal(err)
+	}
+	if !ui.HasText("正在准备视频…") || !ui.HasText("合成推荐") || !ui.HasText("视频封面") {
+		t.Fatal("opening card lost before first detail tick")
+	}
+	waitCore(t, c, func() bool { a.syncViews(); ui.Frame(); return source.detailCalls.Load() == 1 })
+	for range 4 {
+		c.Tick()
+		a.syncViews()
+		ui.Frame()
+		if !ui.HasText("正在加载视频详情…") || !ui.HasText("合成推荐") || !ui.HasText("视频封面") {
+			t.Fatal("opening card lost during loading", ui.Texts())
+		}
 	}
 }

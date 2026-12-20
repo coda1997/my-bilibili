@@ -74,6 +74,7 @@ type heldHistory struct {
 func (s heldHistory) Load() ([]history.Record, error) { <-s.gate; return s.Store.Load() }
 
 type syntheticClient struct {
+	observations                []func()
 	scene                       string
 	routes                      *syntheticClientRoutes
 	gate                        chan struct{}
@@ -201,6 +202,12 @@ func (s *syntheticClient) setup(a *clientApplication) {
 	})
 }
 func (s *syntheticClient) render(a *clientApplication) {
+	// The client already dispatches ticks even when occluded. A second frame
+	// loop for telemetry would keep an idle test window drawing continuously.
+	observe := func(key string, read func() string) {
+		s.observations = append(s.observations, observationLabel(key, read))
+	}
+	gui.OnCleanup(func() { s.observations = nil })
 	gui.Column().Key("e2e-client-controls").Style(automationPosition).Children(func() {
 		gui.Button("Close synthetic window").Key("e2e-close-window").OnClick(func() { a.window.Close() })
 		gui.Button("Narrow window").Key("e2e-narrow").OnClick(func() { a.window.SetContentSize(800, 600) })
@@ -224,7 +231,7 @@ func (s *syntheticClient) render(a *clientApplication) {
 			})
 		}
 	})
-	automationText("e2e-client-observation", func() string {
+	observe("e2e-client-observation", func() string {
 		data, err := json.Marshal(a.clientObservation())
 		if err != nil {
 			a.closeError = catalog.Invalid
@@ -234,7 +241,7 @@ func (s *syntheticClient) render(a *clientApplication) {
 		return string(data)
 	})
 	if s.scene == "history-in-use" {
-		automationText("e2e-history-holder-released", func() string {
+		observe("e2e-history-holder-released", func() string {
 			if s.holderDone != nil && channelDone(s.holderDone) && s.holderError == nil {
 				return "released"
 			}
@@ -242,8 +249,8 @@ func (s *syntheticClient) render(a *clientApplication) {
 		})
 	}
 	if s.scene == "browse" || isRecommendationScene(s.scene) {
-		automationText("e2e-browse-media", a.browseIdentity)
-		automationText("e2e-browse-fullscreen", func() string {
+		observe("e2e-browse-media", a.browseIdentity)
+		observe("e2e-browse-fullscreen", func() string {
 			return strconv.FormatUint(s.browseEntered, 10) + "/" + strconv.FormatUint(s.browseExited, 10)
 		})
 	}
@@ -260,6 +267,9 @@ func (a *clientApplication) browseIdentity() string {
 	return ""
 }
 func (s *syntheticClient) tick(a *clientApplication, now time.Time) {
+	for _, update := range s.observations {
+		update()
+	}
 	if !s.releaseAt.IsZero() && !now.Before(s.releaseAt) {
 		s.release()
 		s.releaseAt = time.Time{}

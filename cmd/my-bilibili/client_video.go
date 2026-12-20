@@ -4,11 +4,13 @@ import (
 	"context"
 	"time"
 
+	"my-bilibili/internal/adapters/mpv"
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/danmaku"
 	"my-bilibili/internal/desktop"
 	danmakuview "my-bilibili/internal/desktop/danmaku"
+	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 )
 
@@ -20,7 +22,9 @@ type navigationRequest struct {
 }
 
 type clientVideo struct {
+	lateHistory       bool
 	historyMedia      bool
+	artwork           string
 	related, comments watchRead
 	session           *app.Session
 	player            *desktop.View
@@ -43,19 +47,39 @@ type clientVideo struct {
 }
 
 func (c *clientCore) OpenEntry(entry catalog.Entry) error {
-	options := app.Options{InitialPage: entry.Page, Autoplay: true}
-	if entry.Kind == catalog.BVEntry && entry.Page == 0 {
-		for _, record := range c.history.State().Records {
-			if string(record.Ref.Video) != entry.ID {
-				continue
-			}
-			if !record.Completed {
-				options.InitialPart, options.StartAt, options.AutoResume = record.Ref.Part, record.Position, true
-			}
-			break
-		}
+	if entry.Page != 0 {
+		return c.Open(entry, app.Options{InitialPage: entry.Page, Autoplay: true})
 	}
-	return c.Open(entry, options)
+	return c.openWithProgress(entry, catalog.LibraryVideo{})
+}
+
+func (c *clientCore) openWithProgress(entry catalog.Entry, item catalog.LibraryVideo) error {
+	if entry.Kind == catalog.BVEntry {
+		item.ID = catalog.VideoID(entry.ID)
+	}
+	state := c.history.Status()
+	target, local := c.history.ResumeTarget(item)
+	options := app.Options{InitialPart: target.Part, StartAt: target.Position, AutoResume: local, Autoplay: true}
+	if local && target.Completed && item.Part == "" {
+		options.InitialPart = ""
+	}
+	if err := c.Open(entry, options); err != nil {
+		return err
+	}
+	if state.Phase != history.Ready || entry.Kind == catalog.AVEntry {
+		v := c.pending
+		v.session.SetResumeLookup(func(id catalog.VideoID) (catalog.PartID, time.Duration) {
+			item.ID = id
+			state := c.history.Status()
+			v.lateHistory = state.Phase != history.Ready
+			target, local := c.history.ResumeTarget(item)
+			if local && target.Completed && item.Part == "" {
+				return "", 0
+			}
+			return target.Part, target.Position
+		})
+	}
+	return nil
 }
 
 func (c *clientCore) Open(entry catalog.Entry, options app.Options) error {
@@ -82,6 +106,9 @@ func (c *clientCore) Open(entry catalog.Entry, options app.Options) error {
 		v.expectedAudio = c.config.fixtureAudio || input.AudioURL != ""
 	}}
 	controller := playback.NewWithPolicy(opener, nil, c.config.policy)
+	if opener, ok := c.config.opener.(mpv.Opener); ok && opener.Retiring != nil {
+		controller.SetRetirement(opener.Retiring.Retire)
+	}
 	wrapped := &queuedDetailSource{source: &countedSource{source: source, metrics: c.config.metrics}, deadline: deadline}
 	v.session, err = app.NewWithOptions(wrapped, controller, options)
 	if err != nil {
@@ -113,7 +140,7 @@ func (c *clientCore) Open(entry catalog.Entry, options app.Options) error {
 		c.observeHistory(g.video)
 		c.retireVideo(g.video)
 	}
-	c.retireCovers()
+	c.clearCoverDemand()
 	return nil
 }
 
@@ -170,7 +197,7 @@ func (c *clientCore) leave(id desktop.NavigationID) bool {
 		c.observeHistory(v)
 		c.retireVideo(v)
 	}
-	c.retireCovers()
+	c.clearCoverDemand()
 	return true
 }
 

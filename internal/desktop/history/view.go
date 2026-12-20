@@ -46,6 +46,7 @@ type artwork struct {
 }
 
 type View struct {
+	Wake        func()
 	media       map[catalog.VideoID]artwork
 	covers      coverRenderer
 	controller  Controller
@@ -56,6 +57,8 @@ type View struct {
 	first, last int
 	status      *gui.Signal[historyStatus]
 	rows        *gui.Signal[[]history.Record]
+	rowRevision uint64
+	readyRows   []history.Record
 	closing     bool
 	confirm     confirmation
 	ref         catalog.PartRef
@@ -292,8 +295,25 @@ func (v *View) open(record history.Record, replay bool) {
 	v.opening, v.replay = catalog.PartRef{}, false
 }
 
-func (v *View) snapshot() ([]history.Record, historyStatus) {
+func (v *View) readState() history.State {
+	if source, ok := v.controller.(interface{ Status() history.State }); ok {
+		state := source.Status()
+		if state.Phase == history.Ready && v.readyRows != nil && state.Revision == v.rowRevision {
+			state.Records = v.readyRows
+			return state
+		}
+	}
 	state := v.controller.State()
+	if state.Phase == history.Ready {
+		v.readyRows, v.rowRevision = state.Records, state.Revision
+	} else {
+		v.readyRows = nil
+	}
+	return state
+}
+
+func (v *View) snapshot() ([]history.Record, historyStatus) {
+	state := v.readState()
 	return state.Records, historyStatus{
 		phase: state.Phase, message: storageText(state, v.closing), actionError: v.actionError,
 		mutable: !v.closing && (state.Phase == history.Ready || state.Phase == history.Failed && state.Dirty),
@@ -446,6 +466,7 @@ func (v *View) renderList(content float32) {
 		}
 	}
 	list.TrackScroll(v.scroll)
+	controls.WakeOnScroll(v.scroll, v.Wake)
 }
 
 const recordActionsWidth = 3*94 + 2*8
