@@ -39,6 +39,7 @@ func (a *clientApplication) saveAction(target *desktop.SaveTarget, from *desktop
 	ctx, cancel := context.WithCancel(g.scope.Context())
 	op := &saveOperation{target: target, folder: folder, cancel: cancel, done: make(chan struct{})}
 	g.saving, g.saved, g.savedTarget = op, nil, nil
+	a.wake()
 	a.shell.SetSaveBusy(true)
 	go func() {
 		defer close(op.done)
@@ -85,6 +86,10 @@ func (a *clientApplication) syncSaved(g *clientScope) {
 		return
 	}
 	l := &g.library
+	if position, ok := l.positions[op.target.Section]; ok && op.result.Changing {
+		position.reload = true
+		l.positions[op.target.Section] = position
+	}
 	if op.result.Changing && l.section == op.target.Section &&
 		(l.pending != nil || l.page == nil || l.page.Folder == op.folder) {
 		// An interrupted request may have reached the server. Retire any older

@@ -29,9 +29,10 @@ type Resources struct{ Cores, Renderers, Workers int64 }
 func Owned() Resources { return Resources{cores.Load(), renderers.Load(), workers.Load()} }
 
 type Opener struct {
-	Library string
-	Policy  playback.InputPolicy
-	loader  func(string) (*nativeAPI, error)
+	Library  string
+	Policy   playback.InputPolicy
+	Retiring *Retirements
+	loader   func(string) (*nativeAPI, error)
 }
 
 func (o Opener) Open(ctx context.Context, in playback.Input) (playback.Engine, error) {
@@ -61,6 +62,12 @@ func (o Opener) Open(ctx context.Context, in playback.Input) (playback.Engine, e
 		painted:  make(chan struct{}, 1),
 		s:        playback.Snapshot{State: playback.Loading, Rate: 1, Volume: 1},
 	}
+	if o.Retiring != nil {
+		if o.Retiring.native == nil {
+			o.Retiring.native = make(chan struct{}, 1)
+		}
+		e.native = o.Retiring.native
+	}
 	go e.run(ctx, in, o.Library, loader)
 	return e, nil
 }
@@ -77,6 +84,7 @@ type engine struct {
 	pauseConfirmed, wantPaused  bool
 	stop                        chan struct{}
 	done                        chan struct{}
+	native                      chan struct{}
 
 	// Only a successfully presented GPU frame publishes a texture to the UI.
 	texture atomic.Pointer[native.Texture]
@@ -156,13 +164,17 @@ func (e *engine) Command(c playback.Command) error {
 	return nil
 }
 
-func (e *engine) Close() error {
+func (e *engine) requestStop() {
 	e.once.Do(func() {
 		e.mu.Lock()
 		e.closed = true
 		e.mu.Unlock()
 		close(e.stop) // Out of band: a full command queue cannot suppress shutdown.
 	})
+}
+
+func (e *engine) Close() error {
+	e.requestStop()
 	<-e.done // Never publish disposal while native objects/workers remain owned.
 	e.mu.Lock()
 	e.s.State, e.s.Error = playback.Closed, playback.NoError
@@ -212,6 +224,21 @@ func (e *engine) run(ctx context.Context, in playback.Input, path string, loader
 		e.mu.Unlock()
 		close(e.done)
 	}()
+	// A superseded open can leave the queue even while the previous core is
+	// blocked in a native destructor. Only one owner enters the loader.
+	if e.native != nil {
+		select {
+		case e.native <- struct{}{}:
+			defer func() { <-e.native }()
+		case <-e.stop:
+			return
+		case <-ctx.Done():
+			return
+		}
+		if e.stopping(ctx) {
+			return
+		}
+	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if ctx.Err() != nil {

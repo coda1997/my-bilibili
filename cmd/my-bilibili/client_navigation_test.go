@@ -30,7 +30,7 @@ func (a *clientApplication) testView() {
 	})
 }
 
-func TestWatchRetryAndBackWaitForRelatedRead(t *testing.T) {
+func TestWatchRetryAndBackDrainRelatedReadDuringPlayback(t *testing.T) {
 	var calls atomic.Int32
 	gate := make(chan struct{})
 	var release sync.Once
@@ -72,12 +72,17 @@ func TestWatchRetryAndBackWaitForRelatedRead(t *testing.T) {
 	if owner.ctx.Err() == nil || videoDone(owner) {
 		t.Fatal("back must cancel and wait for the in-flight panel request")
 	}
+	openCore(t, h, "BV0000000002")
+	if videoDone(owner) || h.core.group.video == owner || len(h.core.group.retiredReads) == 0 {
+		t.Fatal("retired panel blocked a new video or lost ownership")
+	}
 	release.Do(func() { close(gate) })
-	waitCore(t, h.core, func() bool { return h.core.group.video == nil })
+	waitCore(t, h.core, func() bool { return len(h.core.group.retiredReads) == 0 })
 	a.syncViews()
-	if a.mounted != nil || owner.player.Panel.Result != nil {
+	if a.mounted == owner || owner.player.Panel.Result != nil {
 		t.Fatal("retired result reached the UI")
 	}
+
 }
 
 func TestClientBackWhileDetailHeldAndStaleRetryCannotStealNewVisit(t *testing.T) {

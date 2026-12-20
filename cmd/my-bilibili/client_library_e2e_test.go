@@ -66,6 +66,15 @@ func TestLibrarySignedInBrowseResumeAndBack(t *testing.T) {
 	if !ui.HasText("原创测试视频 21") || ui.HasText("原创测试视频 01") {
 		t.Fatal("local pagination")
 	}
+	before := c.config.metrics.api.snapshot().calls
+	click("我的收藏")
+	if !ui.HasText("周末片单") || !ui.HasText("原创测试视频 05") || ui.HasText("原创测试视频 01") {
+		t.Fatal("return lost the selected favorites folder")
+	}
+	click("稍后再看")
+	if !ui.HasText("原创测试视频 21") || c.config.metrics.api.snapshot().calls != before {
+		t.Fatal("switching cached sections lost the page or triggered a read")
+	}
 	click("上一页")
 	click("历史")
 	click("B 站")
@@ -158,7 +167,12 @@ func TestSaveFromRecommendationsAndPlayer(t *testing.T) {
 		t.Fatal("save interrupted playback")
 	}
 	click("返回")
-	visible("原创测试视频 05")
+	// Video 05 also appears in the cached folder while it refreshes.
+	waitCore(t, c, func() bool {
+		a.syncViews()
+		ui.Frame()
+		return c.group.library.pending == nil && ui.HasText("周末片单") && ui.HasText("原创测试视频 05")
+	})
 	if ui.HasText("原创测试视频 01") {
 		t.Fatal("returned to stale favorite folder")
 	}
@@ -261,5 +275,61 @@ func TestSaveRecheckAfterLostReceiptAndRejectRepeatedAction(t *testing.T) {
 	verifier.wireShell()
 	if verifier.shell.SaveAction != nil {
 		t.Fatal("read-only verifier exposed save actions")
+	}
+}
+
+func TestLibraryReopenUsesLatestLocalProgress(t *testing.T) {
+	for _, tab := range []string{"稍后再看", "B 站"} {
+		t.Run(tab, func(t *testing.T) {
+			c, b, engines := syntheticCore(t, signedInRecommendations, "")
+			a := &clientApplication{core: c, backend: b}
+			a.wireShell()
+			a.syncViews()
+			ui := gui.NewTester(a.testView, 1120, 760)
+			defer ui.Close()
+			click := func(n string) {
+				t.Helper()
+				if err := ui.Click(n); err != nil {
+					t.Fatal(err)
+				}
+				ui.Frame()
+			}
+			if tab == "B 站" {
+				click("历史")
+			}
+			click(tab)
+			name := "原创测试视频 01 · 测试 UP 主 · 00:30"
+			wait := func(fn func() bool) {
+				t.Helper()
+				waitCore(t, c, func() bool { a.syncViews(); ui.Frame(); return fn() })
+			}
+			list := func() bool {
+				return c.group.library.page != nil && c.group.library.pending == nil && ui.HasText("原创测试视频 01") && a.shell.LibrarySection() != 0
+			}
+			playing := func() bool {
+				return a.mounted != nil && a.mounted.session.State().Playback.State == playback.Playing && !a.mounted.session.State().Resuming
+			}
+			wait(list)
+			click(name)
+			wait(playing)
+			if a.mounted.session.State().Playback.Position != 3*time.Second {
+				t.Fatal("lost remote resume target")
+			}
+			engines.engines[0].state.Position = 19 * time.Second
+			wait(func() bool { r := c.history.State().Records; return len(r) > 0 && r[0].Position == 19*time.Second })
+			click("返回")
+			wait(list)
+			if !ui.HasText("继续播放 · 00:19") {
+				t.Error("card did not show local progress")
+			}
+			click(name)
+			wait(playing)
+			if got := a.mounted.session.State().Playback.Position; got != 19*time.Second || c.history.State().Records[0].Position != got {
+				t.Fatalf("resumed at %s", got)
+			}
+			if c.group.library.page.Videos[0].Position != 3*time.Second {
+				t.Fatal("modified server snapshot")
+			}
+		})
 	}
 }

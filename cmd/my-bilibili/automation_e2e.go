@@ -79,23 +79,28 @@ func automationSource(source app.Source) (app.Source, func(), error) {
 
 var automationPosition = style.Of(style.Position(style.Absolute), style.Left(-20000), style.Top(-20000))
 
-func automationText(key string, read func() string) {
+func observationLabel(key string, read func() string) func() {
 	text := gui.NewSignal(read())
 	gui.Show(func() bool { return text.Get() != "" }, func() {
 		gui.Text(text).Key(key).Style(automationPosition, style.Size(1))
 	})
+	return func() { text.Set(read()) }
+}
+
+func automationText(key string, read func() string) {
+	update := observationLabel(key, read)
 	// A covered macOS window can stop receiving frames while a worker
 	// changes state. Keep the RPC observation fresh on the UI thread.
 	window := gui.Current()
 	var cancel, poll func()
 	poll = func() {
-		text.Set(read())
+		update()
 		cancel = window.After(playback.PollInterval, poll)
 	}
 	cancel = window.After(playback.PollInterval, poll)
 	gui.OnCleanup(func() { cancel() })
 	gui.OnFrame(func(gui.Frame) bool {
-		text.Set(read())
+		update()
 		return true
 	})
 }

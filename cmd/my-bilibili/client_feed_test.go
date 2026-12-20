@@ -496,3 +496,47 @@ func TestClientRecommendationCoverScopeSwapWaitsAndDropsLatePixels(t *testing.T)
 		t.Fatal("late old cover/feed appeared in authenticated scope")
 	}
 }
+
+type transientVerifyGateway struct {
+	account.Gateway
+	attempts int
+	failures int
+}
+
+func (g *transientVerifyGateway) Verify(context.Context, account.Material) error {
+	g.attempts++
+	if g.attempts <= g.failures {
+		return account.Network
+	}
+	return nil
+}
+
+func TestHomeRecoversTransientRestoreAndOffersManualRetry(t *testing.T) {
+	for _, failures := range []int{1, 2} {
+		t.Run(fmt.Sprint(failures), func(t *testing.T) {
+			h := newCoreHarness(t, true)
+			source := configureHeldFeed(h)
+			defer close(source.replies)
+			gateway := &transientVerifyGateway{Gateway: h.gateway, failures: failures}
+			c := h.core
+			c.account = account.NewWithPublisher(gateway, h.accountStore, c.config.service)
+			startCore(t, h)
+			a := shellForCore(h)
+			ui := gui.NewTester(a.testView, 800, 600)
+			defer ui.Close()
+			if failures == 2 {
+				if !ui.HasText("重新检查登录") || len(source.calls) != 0 || c.feedEligible() {
+					t.Fatal("unverified home requested a feed or omitted recovery")
+				}
+				if err := ui.Click("重新检查登录"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			source.replies <- feedReply{cards: feedCards("BV0000000001")}
+			waitCore(t, c, func() bool { a.syncViews(); ui.Frame(); return ui.HasText("合成推荐") })
+			if c.account.Snapshot().Phase != account.SignedIn || gateway.attempts != failures+1 || len(source.calls) != 1 {
+				t.Fatal("unexpected recovery state")
+			}
+		})
+	}
+}

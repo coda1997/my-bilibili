@@ -90,7 +90,7 @@ func (c *Client) Comments(parent context.Context, archiveID int64) ([]domain.Com
 	}
 	ctx, finish := c.operation(parent)
 	defer finish()
-	body, err := c.scope.JSON(ctx, transport.Comments, url.Values{"oid": {strconv.FormatInt(archiveID, 10)}})
+	body, err := c.browseJSON(ctx, transport.Comments, url.Values{"oid": {strconv.FormatInt(archiveID, 10)}})
 	if err != nil {
 		return nil, err
 	}

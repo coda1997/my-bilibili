@@ -184,6 +184,7 @@ type Controller struct {
 	policy   InputPolicy
 	now      func() time.Time
 	engine   Engine
+	retire   func(Engine)
 	ctx      context.Context
 	cancel   context.CancelFunc
 	deadline time.Time
@@ -212,13 +213,21 @@ func safe(err error) ErrorCode {
 	return Media
 }
 
+// SetRetirement transfers ownership of replaced engines to a UI-thread owner
+// that joins and closes them during shutdown. By default Close is synchronous.
+func (c *Controller) SetRetirement(retire func(Engine)) { c.retire = retire }
+
 func (c *Controller) dispose() {
 	if c.cancel != nil {
 		c.cancel()
 		c.cancel = nil
 	}
 	if c.engine != nil {
-		_ = c.engine.Close()
+		if c.retire != nil {
+			c.retire(c.engine)
+		} else {
+			_ = c.engine.Close()
+		}
 		c.engine = nil
 	}
 	c.ctx = nil

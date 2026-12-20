@@ -166,13 +166,13 @@ func TestBoundedAdmissionNoRepaintRefetchAndEvictBeforeAdd(t *testing.T) {
 	}
 	bitmap := p.makeBitmap
 	p.makeBitmap = func(img image.Image) *gui.Bitmap {
-		if len(p.cache) >= 12 {
+		if len(p.cache) >= bitmapLimit {
 			t.Fatal("allocated before evicting")
 		}
 		return bitmap(img)
 	}
 	settle(t, p)
-	if state := p.State(); state.Cached != 12 || state.Pending > 20 || source.count() != 12 {
+	if state := p.State(); state.Cached != len(ids) || state.Pending > pendingLimit || source.count() != len(ids) {
 		t.Fatalf("initial admission %+v calls %d", state, source.count())
 	}
 	ids[0] = "cover-0"
@@ -194,7 +194,7 @@ func TestBoundedAdmissionNoRepaintRefetchAndEvictBeforeAdd(t *testing.T) {
 		}
 		return count
 	}
-	if countImages() != 12 {
+	if countImages() != len(ids) {
 		t.Fatal("mounted cards did not show the cached images")
 	}
 	generation := p.State().Generation
@@ -203,28 +203,26 @@ func TestBoundedAdmissionNoRepaintRefetchAndEvictBeforeAdd(t *testing.T) {
 		p.Tick()
 		ui.Frame()
 	}
-	if source.count() != 12 || p.State().Cached != 12 || p.State().Generation != generation {
+	if source.count() != len(ids) || p.State().Cached != len(ids) || p.State().Generation != generation {
 		t.Fatal("repaint caused refetch/eviction loop")
 	}
-	next := append([]string{"detail"}, ids[:11]...)
-	p.SetVisible(next)
+	// Fill the rest of the cache, touch every original card except one,
+	// and verify a single eviction when another image is admitted.
+	for i := len(ids); i < bitmapLimit; i++ {
+		p.SetVisible([]string{fmt.Sprintf("cover-%d", i)})
+		settle(t, p)
+	}
+	p.SetVisible(ids[:len(ids)-1])
 	settle(t, p)
-	if _, ok := p.cache["detail"]; !ok || source.count() != 13 || p.State().Cached != 12 {
-		t.Fatal("new demand not admitted")
-	}
-	if _, ok := p.cache["cover-11"]; ok {
-		t.Fatal("retained displaced entry")
-	}
-	if countImages() != 11 {
-		t.Fatal("evicted cover remained mounted")
-	}
-	p.SetVisible(ids[:12])
+	p.SetVisible([]string{"detail"})
 	settle(t, p)
-	if source.count() != 14 {
-		t.Fatal("genuine re-entry did not allow loading")
+	if p.cache["detail"].bitmap == nil || source.count() != bitmapLimit+1 || len(p.cache) != bitmapLimit || p.cache[ids[len(ids)-1]].bitmap != nil || countImages() != len(ids)-1 {
+		t.Fatal("least recently used image was not evicted")
 	}
-	if countImages() != 12 {
-		t.Fatal("reloaded cover did not replace its placeholder")
+	p.SetVisible(ids)
+	settle(t, p)
+	if source.count() != bitmapLimit+2 || countImages() != len(ids) {
+		t.Fatal("evicted cover did not reload")
 	}
 }
 
@@ -240,16 +238,16 @@ func TestVisibleAvatarsShareWorkerAndPreserveCoverCache(t *testing.T) {
 		t.Fatal("combined demand exceeded pending budget", err)
 	}
 	settle(t, p)
-	if len(p.cache) != 12 || len(p.avatars) != 12 || source.count() != 24 || p.State().Workers != 1 {
+	if len(p.cache) != 12 || len(p.avatars) != 12 || source.count() != 24 || p.State().Workers != catalog.ImageWorkers {
 		t.Fatal("avatars competed with covers", p.State(), len(p.avatars), source.count())
 	}
-	if !slices.Equal(source.calls[:12], covers) {
-		t.Fatal("covers lost priority")
+	if !slices.Equal(p.wanted[:4], []string{covers[0], avatars[0], covers[1], avatars[1]}) {
+		t.Fatal("avatar and cover priority")
 	}
 	p.SetVisible(covers)
 	p.setVisible(covers, append([]string{"new"}, avatars[1:]...))
 	settle(t, p)
-	if source.count() != 25 || len(p.avatars) != 12 || p.avatars[avatars[0]].bitmap != nil || len(p.cache) != 12 {
+	if source.count() != 25 || len(p.avatars) != 13 || p.avatars[avatars[0]].bitmap == nil || len(p.cache) != 12 {
 		t.Fatal("avatar replacement reloaded or evicted a visible image")
 	}
 }
@@ -303,7 +301,7 @@ func TestStaleCompletionSingleCallAndSameIDReentry(t *testing.T) {
 	if source.count() != 1 || p.State().Active != 1 {
 		t.Fatal("second call before previous returned")
 	}
-	if p.active.ctx.Err() == nil {
+	if p.active["a"].ctx.Err() == nil {
 		t.Fatal("obsolete demand not canceled")
 	}
 	second := newGate()
@@ -409,7 +407,7 @@ func TestCloseJoinsUncooperativeCallAndDropsRetiredResults(t *testing.T) {
 	p.Close()
 	p.Tick()
 	state := p.State()
-	if !state.Closed || state.Cached != 0 || state.Pending != 0 || state.Workers != 1 || state.Active != 1 {
+	if !state.Closed || state.Cached != 0 || state.Pending != 0 || state.Workers != catalog.ImageWorkers || state.Active != 1 {
 		t.Fatalf("premature zero ownership %+v", state)
 	}
 	select {

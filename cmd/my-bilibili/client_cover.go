@@ -70,6 +70,9 @@ func (a *clientApplication) coverDemand() {
 		ids = a.backend.verify.FilterCovers(ids)
 	}
 	a.core.showAvatars = a.backend.verify == nil
+	if a.backend.verify == nil && g.covers != nil {
+		g.covers.SetNearby(a.shell.NearbyCoverIDs())
+	}
 	if err := a.core.SetCoverDemand(ids); err != nil {
 		a.core.navigationError = catalog.FailureCode(err)
 	}
@@ -95,8 +98,7 @@ func (c *clientCore) clearCoverDemand() {
 }
 
 // A replacement presenter becomes visible to mounted views only after Start.
-// Return false if setup failed so the core can retry on the next tick.
-func (c *clientCore) tickCovers() bool {
+func (c *clientCore) tickCovers() {
 	g := c.group
 	if g.covers == nil {
 		presenter, err := covers.New(g.coverSource)
@@ -108,7 +110,7 @@ func (c *clientCore) tickCovers() bool {
 				presenter.Close()
 			}
 			c.navigationError = catalog.FailureCode(err)
-			return false
+			return
 		}
 		g.covers = presenter
 		if g.coverView != nil {
@@ -119,7 +121,6 @@ func (c *clientCore) tickCovers() bool {
 		c.navigationError = catalog.FailureCode(err)
 	}
 	g.covers.Tick()
-	return true
 }
 
 func (c *clientCore) retireCovers() {

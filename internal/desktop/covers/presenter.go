@@ -1,4 +1,4 @@
-// Package covers presents normalized covers with one bounded worker and cache.
+// Package covers presents normalized covers with bounded workers and caches.
 package covers
 
 import (
@@ -7,6 +7,7 @@ import (
 	"image"
 	"math"
 	"slices"
+	"sync"
 
 	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
@@ -14,8 +15,8 @@ import (
 )
 
 const pendingLimit = 20
-const bitmapLimit = 12
-const avatarLimit = 12
+const bitmapLimit = catalog.CoverCacheLimit
+const avatarLimit = catalog.AvatarCacheLimit
 
 type State struct {
 	Generation                       uint64
@@ -48,30 +49,32 @@ type result struct {
 	consumed chan struct{}
 }
 
-// Presenter is UI-thread-only. Start owns the waiting worker, SetVisible changes
+// Presenter is UI-thread-only. Start owns the worker pool, SetVisible changes
 // intent, and Tick accepts results and submits work. Render never requests data.
 type Presenter struct {
-	source          catalog.CoverSource
-	ctx             context.Context
-	cancel          context.CancelFunc
-	started, closed bool
-	retiring        bool
-	generation, age uint64
-	visible, wanted []string
-	episodes        map[string]uint64
-	attempted       map[string]uint64
-	failures        map[string]catalog.Code
-	cache           map[string]bitmapEntry
-	avatars         map[string]bitmapEntry
-	slots           []*avatarSlot
-	visibleAvatars  []string
-	cacheVersion    *gui.Signal[uint64]
-	pending         []string
-	active          *request
-	requests        chan request
-	results         chan result
-	done            chan struct{}
-	makeBitmap      func(image.Image) *gui.Bitmap
+	source             catalog.CoverSource
+	ctx                context.Context
+	cancel             context.CancelFunc
+	started, closed    bool
+	retiring           int
+	generation, age    uint64
+	visible, wanted    []string
+	nearby, prefetched []string
+	primary            int
+	episodes           map[string]uint64
+	attempted          map[string]uint64
+	failures           map[string]catalog.Code
+	cache              map[string]bitmapEntry
+	avatars            map[string]bitmapEntry
+	slots              []*avatarSlot
+	visibleAvatars     []string
+	cacheVersion       *gui.Signal[uint64]
+	pending            []string
+	active             map[string]request
+	requests           chan request
+	results            chan result
+	done               chan struct{}
+	makeBitmap         func(image.Image) *gui.Bitmap
 }
 
 func New(source catalog.CoverSource) (*Presenter, error) {
@@ -80,7 +83,7 @@ func New(source catalog.CoverSource) (*Presenter, error) {
 	}
 	return &Presenter{source: source, episodes: map[string]uint64{}, attempted: map[string]uint64{},
 		failures: map[string]catalog.Code{}, cache: map[string]bitmapEntry{}, avatars: map[string]bitmapEntry{},
-		requests: make(chan request, 1), results: make(chan result, 1), done: make(chan struct{}),
+		active: make(map[string]request), requests: make(chan request, catalog.ImageWorkers), results: make(chan result, catalog.ImageWorkers), done: make(chan struct{}),
 		makeBitmap: gui.NewBitmap}, nil
 }
 
@@ -96,16 +99,25 @@ func (p *Presenter) Start(ctx context.Context) error {
 	}
 	p.started = true
 	p.ctx, p.cancel = context.WithCancel(ctx)
-	go p.work(p.ctx, p.source)
+	go p.run(p.ctx, p.source)
 	return nil
 }
 
+// SetNearby records the next row. Only Tick can admit a prefetch, and
+// only after every visible cover and avatar has settled.
+func (p *Presenter) SetNearby(ids []string) {
+	if !p.closed {
+		p.nearby = append(p.nearby[:0], ids[:min(len(ids), catalog.ImageWorkers)]...)
+	}
+}
+
 func (p *Presenter) SetVisible(ids []string) error {
+	p.SetNearby(nil)
 	return p.setVisible(ids, nil)
 }
 
-// SetViewport samples mounted avatar positions after layout. Cover requests
-// take priority and keep their own cache budget. Both use the same worker.
+// SetViewport samples mounted avatar positions after layout. Interleave covers
+// and faces so the first row fills in before the last row is requested.
 func (p *Presenter) SetViewport(ids []string, showAvatars bool) error {
 	if !showAvatars {
 		return p.SetVisible(ids)
@@ -136,15 +148,40 @@ func (p *Presenter) setVisible(ids, avatars []string) error {
 			visible = append(visible, id)
 		}
 	}
-	if slices.Equal(visible, p.visible) && slices.Equal(avatars, p.visibleAvatars) {
+	if slices.Equal(visible, p.visible) && slices.Equal(avatars, p.visibleAvatars) && slices.Equal(p.nearby, p.prefetched) {
 		return nil
 	}
 	p.generation++
 	p.visible = visible
 	p.visibleAvatars = avatars
-	p.wanted = slices.Concat(visible[:min(len(visible), bitmapLimit)], avatars)
+	p.wanted = p.wanted[:0]
+	for i := range max(len(visible), len(avatars)) {
+		if i < len(visible) {
+			p.wanted = append(p.wanted, visible[i])
+		}
+		if i < len(avatars) {
+			p.wanted = append(p.wanted, avatars[i])
+		}
+	}
+	p.primary = len(p.wanted)
+	p.prefetched = append(p.prefetched[:0], p.nearby...)
+	for _, id := range p.prefetched {
+		if id != "" && !slices.Contains(p.wanted, id) {
+			p.wanted = append(p.wanted, id)
+		}
+	}
 	episodes, attempted, failures := map[string]uint64{}, map[string]uint64{}, map[string]catalog.Code{}
 	for _, id := range p.wanted {
+		if entry, ok := p.cache[id]; ok {
+			p.age++
+			entry.order = p.age
+			p.cache[id] = entry
+		}
+		if entry, ok := p.avatars[id]; ok {
+			p.age++
+			entry.order = p.age
+			p.avatars[id] = entry
+		}
 		if old := p.episodes[id]; old != 0 {
 			episodes[id], attempted[id], failures[id] = old, p.attempted[id], p.failures[id]
 		} else {
@@ -153,8 +190,10 @@ func (p *Presenter) setVisible(ids, avatars []string) error {
 	}
 	p.episodes, p.attempted, p.failures = episodes, attempted, failures
 	p.notifyViews()
-	if p.active != nil && p.episodes[p.active.id] != p.active.episode {
-		p.active.cancel()
+	for id, r := range p.active {
+		if p.episodes[id] != r.episode {
+			r.cancel()
+		}
 	}
 	p.queue()
 	return nil
@@ -162,8 +201,11 @@ func (p *Presenter) setVisible(ids, avatars []string) error {
 
 func (p *Presenter) queue() {
 	p.pending = nil
-	for _, id := range p.wanted {
-		if p.cache[id].bitmap == nil && p.avatars[id].bitmap == nil && p.attempted[id] != p.episodes[id] {
+	for index, id := range p.wanted {
+		if index == p.primary && (len(p.active) != 0 || len(p.pending) != 0) {
+			break
+		}
+		if _, busy := p.active[id]; !busy && p.cache[id].bitmap == nil && p.avatars[id].bitmap == nil && p.attempted[id] != p.episodes[id] {
 			p.pending = append(p.pending, id)
 			if len(p.pending) == pendingLimit {
 				break
@@ -176,7 +218,7 @@ func (p *Presenter) RetryVisible() error {
 	if p.closed {
 		return catalog.Closed
 	}
-	if !p.started || p.active != nil {
+	if !p.started || len(p.active) != 0 {
 		return catalog.Invalid
 	}
 	p.generation++
@@ -207,10 +249,9 @@ func safeCode(err error) catalog.Code {
 func (p *Presenter) accept(value result) {
 	defer close(value.consumed)
 	defer value.request.cancel()
-	p.active = nil
 	id := value.request.id
+	delete(p.active, id)
 	if p.closed || value.request.ctx.Err() != nil || p.episodes[id] != value.request.episode {
-		p.queue()
 		return
 	}
 	defer p.notifyViews()
@@ -258,23 +299,33 @@ func (p *Presenter) Tick() {
 		p.Close()
 		return
 	}
-	select {
-	case value := <-p.results:
-		p.accept(value)
-		if len(p.pending) == 0 {
-			p.queue()
+	if ready := len(p.results); ready > 0 {
+		for range ready {
+			select {
+			case result := <-p.results:
+				p.accept(result)
+			default:
+				return // A concurrent cancellation drained the queue.
+			}
 		}
-	default:
+		p.queue()
 	}
-	if p.active == nil && len(p.pending) > 0 {
+	for len(p.active) < catalog.ImageWorkers && len(p.pending) > 0 {
 		id := p.pending[0]
 		p.pending = p.pending[1:]
+		if _, busy := p.active[id]; busy {
+			continue
+		}
 		ctx, cancel := context.WithCancel(p.ctx)
 		value := request{id: id, episode: p.episodes[id], ctx: ctx, cancel: cancel}
 		p.attempted[id] = value.episode
-		p.active = &value
+		p.active[id] = value
 		p.requests <- value
 	}
+}
+
+func (p *Presenter) Busy() bool {
+	return len(p.active) != 0 || len(p.pending) != 0
 }
 
 func (p *Presenter) State() State {
@@ -283,10 +334,8 @@ func (p *Presenter) State() State {
 		select {
 		case <-p.done:
 		default:
-			state.Workers = 1
-			if p.active != nil || p.retiring {
-				state.Active = 1
-			}
+			state.Workers = catalog.ImageWorkers
+			state.Active = len(p.active) + p.retiring
 		}
 	}
 	for _, id := range p.wanted {
@@ -370,11 +419,12 @@ func (p *Presenter) Close() {
 	}
 	p.closed = true
 	p.generation++
-	p.retiring = p.active != nil
-	if p.active != nil {
-		p.active.cancel()
+	p.retiring = len(p.active)
+	for _, r := range p.active {
+		r.cancel()
 	}
 	p.active, p.source = nil, nil
+	p.nearby, p.prefetched = nil, nil
 	p.visible, p.wanted, p.pending = nil, nil, nil
 	p.avatars, p.slots, p.visibleAvatars = nil, nil, nil
 	p.cache, p.episodes, p.attempted, p.failures = nil, nil, nil, nil
@@ -390,18 +440,26 @@ func (p *Presenter) Close() {
 
 func (p *Presenter) Done() <-chan struct{} { return p.done }
 
-func (p *Presenter) work(ctx context.Context, source catalog.CoverSource) {
-	defer func() {
+func (p *Presenter) run(ctx context.Context, source catalog.CoverSource) {
+	var workers sync.WaitGroup
+	for range catalog.ImageWorkers {
+		workers.Go(func() { p.work(ctx, source) })
+	}
+	workers.Wait()
+	for len(p.requests) > 0 {
+		<-p.requests
+	}
+	for {
 		select {
 		case <-p.results:
 		default:
+			close(p.done)
+			return
 		}
-		select {
-		case <-p.requests:
-		default:
-		}
-		close(p.done)
-	}()
+	}
+}
+
+func (p *Presenter) work(ctx context.Context, source catalog.CoverSource) {
 	for {
 		var value request
 		select {

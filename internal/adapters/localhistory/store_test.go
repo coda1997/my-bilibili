@@ -394,7 +394,7 @@ func TestIndependentManagersRetryLatestOwnedSnapshot(t *testing.T) {
 }
 
 func TestCorruptPreservationAndPrivateFiles(t *testing.T) {
-	for _, contents := range [][]byte{[]byte("broken"), []byte(`{"version":2,"records":[]}`), bytes.Repeat([]byte("x"), historyFileBytes+1)} {
+	for _, contents := range [][]byte{[]byte("broken"), []byte(`{"version":3,"records":[]}`), bytes.Repeat([]byte("x"), historyFileBytes+1)} {
 		t.Run(string(contents[:min(12, len(contents))]), func(t *testing.T) {
 			directory := privateDir(t)
 			store := privateStore(t, directory)

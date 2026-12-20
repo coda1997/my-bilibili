@@ -34,22 +34,29 @@ func sidebarMaterial(c *gui.Context) style.Attr {
 }
 
 func (v *Client) toolbar() gui.Element {
+	const buttonGap = 8
 	state := v.presentation
 	c := gui.Current()
 	bar := gui.Row().Key("client-toolbar").Role(gui.RoleGroup).Label("视频工具栏").Style(style.Width(style.Fill), style.Height(ToolbarHeight), style.Align(style.Center)).DragWindow()
 	bar.Children(func() {
 		var sidebar gui.Element
-		gui.Box().Style(sidebarMaterial(c), style.Height(ToolbarHeight), style.Align(style.End), style.Justify(style.Center), style.PaddingRight(12), style.Dynamic(func() style.Attr {
-			inset := style.PaddingLeft(c.TitleBar().Get().Left + 8)
+		gui.Box().Style(sidebarMaterial(c), style.Height(ToolbarHeight), style.Align(style.Start), style.Justify(style.Center), style.Dynamic(func() style.Attr {
+			inset := style.PaddingLeft(max(18, c.TitleBar().Get().Left+12))
 			w := sidebarWidth(state.Get().pane, c.Size().Get().Width)
 			if w == 0 {
-				return style.Of(inset, style.Width(sidebarWidth(clientPane{}, c.Size().Get().Width)), style.Background(style.Palette.Background))
+				return style.Of(inset, style.Background(style.Palette.Background))
 			}
 			return style.Of(inset, style.Width(w))
 		})).Children(func() {
 			sidebar = iconButton("client-toggle-sidebar", "切换侧栏", panelIcon).AccessSelected(func() bool { return sidebarWidth(state.Get().pane, c.Size().Get().Width) > 0 }).OnClick(v.toggleSidebar)
 		})
-		gui.Row().Style(style.Height(ToolbarHeight), style.Grow(1), style.PaddingX(18), style.Gap(8), style.Background(style.Palette.Background), style.Align(style.Center)).Children(func() {
+		gui.Row().Style(style.Height(ToolbarHeight), style.Grow(1), style.PaddingRight(18), style.Gap(buttonGap), style.Background(style.Palette.Background), style.Align(style.Center), style.Dynamic(func() style.Attr {
+			pane := state.Get().pane
+			if pane.tab == playerTab && !pane.playerSidebar {
+				return style.PaddingLeft(buttonGap)
+			}
+			return style.PaddingLeft(18)
+		})).Children(func() {
 			gui.DynamicOn(func() NavigationID {
 				pane := state.Get().pane
 				if pane.tab == playerTab {
@@ -266,6 +273,7 @@ func (v *Client) renderHistory(context *gui.Context, pane clientPane, width, hei
 		if pane.tab == cloudTab {
 			v.renderLibrary(context, width, h, pane.closing)
 		} else if pane.history != nil {
+			pane.history.Wake = v.Wake
 			pane.history.Render(context, width, h, pane.closing)
 		} else {
 			clientPlaceholder(width, h, "历史记录面板暂不可用。")

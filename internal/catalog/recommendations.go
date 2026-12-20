@@ -352,6 +352,8 @@ func (f *RecommendationFeed) Tick() {
 	}
 }
 
+func (f *RecommendationFeed) Busy() bool { return f.outstanding }
+
 func (f *RecommendationFeed) State() RecommendationState {
 	state := f.state
 	state.Videos = copySummaries(state.Videos)

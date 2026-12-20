@@ -123,8 +123,12 @@ func TestVerifyRetryAndRestoreRetainSession(t *testing.T) {
 	for _, restore := range []bool{false, true} {
 		g, s, _ := ports()
 		var calls atomic.Int32
+		failures := int32(1)
+		if restore {
+			failures++
+		}
 		g.verify = func(context.Context, Material) error {
-			if calls.Add(1) == 1 {
+			if calls.Add(1) <= failures {
 				return Network
 			}
 			return nil
@@ -482,4 +486,19 @@ func TestInvalidPortResultsCannotBecomeSession(t *testing.T) {
 	if state.Error != Invalid || s.saves.Load() != 0 {
 		t.Fatal("missing attempt became a session")
 	}
+}
+
+func TestSingleAttemptRestoreStopsOnTransientFailure(t *testing.T) {
+	g, s, _ := ports()
+	s.load = func() (Material, error) { return material(), nil }
+	g.verify = func(context.Context, Material) error { return Network }
+	m := NewSingleAttempt(g, s, nil)
+	if err := m.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, m, VerifyFailed, false)
+	if g.verifies.Load() != 1 {
+		t.Fatal("fixed verification budget used an automatic retry")
+	}
+	m.RequestClose(false)
 }

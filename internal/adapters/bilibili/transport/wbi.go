@@ -34,6 +34,10 @@ func signingKeys(value envelope, now time.Time) (keyset, error) {
 	if !imgOK || !subOK {
 		return keyset{}, catalog.InvalidResponse
 	}
+	return keysFromURLs(imgURL, subURL, now)
+}
+
+func keysFromURLs(imgURL, subURL string, now time.Time) (keyset, error) {
 	img, imgOK := keyName(imgURL)
 	sub, subOK := keyName(subURL)
 	if !imgOK || !subOK {

@@ -25,7 +25,12 @@ type CoverRenderer interface {
 	Render(*gui.Context, string, float32, float32)
 }
 
+type revisionSource interface {
+	SearchRevision() (uint64, catalog.SearchPhase)
+}
+
 type View struct {
+	Wake           func()
 	Recent         func(bool)
 	Author         func(CoverRenderer, catalog.Summary, float32)
 	Progress       map[catalog.VideoID]controls.Progress
@@ -42,6 +47,7 @@ type View struct {
 	rows           *gui.Signal[[]catalog.Summary]
 	status         *gui.Signal[searchStatus]
 	phase          catalog.SearchPhase
+	revision       uint64
 	actionError    string
 	hidden, closed bool
 	opening        catalog.VideoID
@@ -105,6 +111,9 @@ func (v *View) action(fn func() error) {
 		return
 	}
 	v.actionError = ""
+	if v.Wake != nil {
+		v.Wake()
+	}
 	if err := fn(); err != nil && !v.closed && !v.hidden {
 		var code catalog.Code
 		if errors.As(err, &code) {
@@ -120,6 +129,10 @@ func (v *View) action(fn func() error) {
 }
 
 func (v *View) AcceptsInput() bool {
+	if source, ok := v.controller.(revisionSource); ok {
+		_, phase := source.SearchRevision()
+		return !v.closed && phase != catalog.SearchClosed
+	}
 	return !v.closed && v.controller.State().Phase != catalog.SearchClosed
 }
 
@@ -128,6 +141,9 @@ func (v *View) Search(query string) error {
 		return catalog.Closed
 	}
 	err := v.controller.Search(query)
+	if v.Wake != nil {
+		v.Wake()
+	}
 	v.Refresh()
 	return err
 }
@@ -141,6 +157,17 @@ func (v *View) Open(entry catalog.Entry) error {
 
 func (v *View) OpeningResult() catalog.VideoID { return v.opening }
 
+func (v *View) OpeningSummary() (catalog.Summary, CoverRenderer) {
+	if v.opening != "" && v.rows != nil {
+		for _, item := range v.rows.Peek() {
+			if item.ID == v.opening {
+				return item, v.covers
+			}
+		}
+	}
+	return catalog.Summary{}, nil
+}
+
 func (v *View) RestoreResult(id catalog.VideoID) bool {
 	if v.closed || id == "" {
 		return false
@@ -150,6 +177,9 @@ func (v *View) RestoreResult(id catalog.VideoID) bool {
 }
 
 func (v *View) snapshot() ([]catalog.Summary, searchStatus) {
+	if source, ok := v.controller.(revisionSource); ok {
+		v.revision, _ = source.SearchRevision()
+	}
 	state := v.controller.State()
 	if state.Query != v.listQuery || state.Phase == catalog.SearchLoading && v.phase != catalog.SearchLoading {
 		v.filter, v.order = 0, 0
@@ -199,6 +229,13 @@ func (v *View) snapshot() ([]catalog.Summary, searchStatus) {
 func (v *View) Refresh() {
 	if v.closed || v.hidden || v.status == nil {
 		return
+	}
+	if source, ok := v.controller.(revisionSource); ok {
+		revision, phase := source.SearchRevision()
+		last := v.status.Peek()
+		if revision == v.revision && phase == v.phase && last.filter == v.filter && last.order == v.order && last.actionError == v.actionError {
+			return
+		}
 	}
 	results, status := v.snapshot()
 	if status.hasRows && !v.status.Peek().hasRows {
@@ -272,6 +309,7 @@ func (v *View) Render(c *gui.Context, width, height float32) {
 			}
 		}
 		list.TrackScroll(v.scroll)
+		controls.WakeOnScroll(v.scroll, v.Wake)
 		gui.Show(func() bool { return status.Get().sourceError != "" && status.Get().page > 0 }, func() {
 			gui.Row().Style(style.Width(content), style.Align(style.Center), style.Justify(style.Center), style.Gap(10)).Children(func() {
 				retry("重试下一页", style.Of(style.Height(32), style.Shrink(0)))

@@ -530,6 +530,49 @@ func TestRealControlsWrapWithinPaneAndQualityPopupFits(t *testing.T) {
 	}
 }
 
+func TestVolumeTrackIsCenteredOnSpeaker(t *testing.T) {
+	h := newRealHarness(t)
+	h.ui.Advance(time.Second / 2)
+	volume := rect(t, h, "音量")
+	speaker := rect(t, h, "静音")
+	// Sample the unfilled track away from the thumb at 20% volume. Checking
+	// the hit target alone misses a track displaced by tick marks.
+	x, y := int(volume.X+volume.W*3/4), int(speaker.Y+speaker.H/2)
+	img := h.ui.Image()
+	for _, row := range []int{y - 2, y + 1} {
+		if int(img.RGBAAt(x, row).R)-int(img.RGBAAt(x, y+8).R) < 25 {
+			t.Fatalf("volume rail missing at row %d around speaker center %d", row, y)
+		}
+	}
+}
+
+func TestPlayerPopoversClearSeekBar(t *testing.T) {
+	h := newRealHarness(t)
+	h.view.DanmakuError = catalog.InvalidResponse
+	h.view.RetryDanmaku = func() error { return nil }
+	h.refresh()
+	seek := rect(t, h, "播放进度")
+	for _, menu := range []string{"弹幕设置", "画质", "播放速度", "分集"} {
+		click(t, h, menu)
+		var panel gui.Rect
+		for _, node := range h.ui.AccessAll() {
+			if node.Role == gui.RolePopup {
+				panel = node.Bounds
+			}
+		}
+		if panel.H == 0 || panel.Y+panel.H > seek.Y {
+			t.Fatalf("%s popup %v should fit above seek bar %v", menu, panel, seek)
+		}
+		if menu == "弹幕设置" {
+			retry := rect(t, h, "重试弹幕")
+			if retry.Y+retry.H > panel.Y+panel.H || access(t, h, "显示弹幕").Role != gui.RoleSwitch {
+				t.Fatalf("danmaku settings or retry clipped: %v in %v", retry, panel)
+			}
+		}
+		h.ui.Key(0, gui.KeyEscape)
+	}
+}
+
 func TestPointerMuteThenSpaceControlsPlayback(t *testing.T) {
 	h := newRealHarness(t)
 	click(t, h, "静音")

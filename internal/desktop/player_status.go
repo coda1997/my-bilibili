@@ -17,6 +17,9 @@ func (v *View) status(frame playerPresentation, width float32) {
 		if state.Closing {
 			gui.Text(v.words("Closing…", "正在关闭播放…")).Key("closing-state").Style(messageStyle)
 		} else {
+			if v.actions != nil && (state.DetailPhase == app.DetailInitial || state.DetailPhase == app.DetailLoading) {
+				v.actions.openingPreview(width-36, style.RGB(245, 245, 248))
+			}
 			switch state.DetailPhase {
 			case app.DetailInitial:
 				gui.Text(v.words("Preparing video…", "正在准备视频…")).Key("detail-state").Style(messageStyle)
@@ -95,16 +98,26 @@ func (v *View) danmakuStatus(frame playerPresentation) {
 	default:
 		message += "。" + contentMessage(code)
 	}
-	gui.Column().Key("client-danmaku-status").Style(style.Width(240), style.PaddingTop(8), style.Gap(6)).Children(func() {
+	gui.Column().Key("client-danmaku-status").Style(style.Width(240), style.PaddingTop(2), style.Gap(8)).Children(func() {
 		gui.Divider()
-		gui.Text(message).Key(key).Style(style.Width(240), style.FontSize(12), style.TextColor(style.Palette.TextMuted))
-		gui.Button("重试弹幕").Key("client-retry-danmaku").Style(style.Size(90, 28)).Disabled(closed(frame.State) || !frame.retryDanmaku).OnClick(func() {
-			if v.RetryDanmaku != nil {
-				v.lastDanmakuError = contentCode(v.RetryDanmaku())
-				v.clearClick()
-				v.active()
-				v.Refresh()
-			}
+		gui.Row().Style(style.Width(240), style.Gap(10), style.Align(style.Center)).Children(func() {
+			gui.Text(message).Key(key).Style(style.Width(130), style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			gui.Box().Style(style.Grow(1))
+			retry := gui.ButtonBase().Key("client-retry-danmaku").Label("重试弹幕").Disabled(closed(frame.State) || !frame.retryDanmaku).
+				Style(style.Size(68, 28), style.Radius(14), style.Gap(5), style.Background(style.RGBA(255, 255, 255, .15)),
+					style.Hover(style.Background(style.RGBA(255, 255, 255, .22))), style.Pressed(style.Background(style.RGBA(255, 255, 255, .30))))
+			retry.Children(func() {
+				gui.Icon(refreshIcon).Style(style.Size(14), style.TextColor(style.Palette.Text))
+				gui.Text("重试").Style(style.FontSize(13), style.FontWeight(style.Medium))
+			})
+			retry.OnClick(func() {
+				if v.RetryDanmaku != nil {
+					v.lastDanmakuError = contentCode(v.RetryDanmaku())
+					v.clearClick()
+					v.active()
+					v.Refresh()
+				}
+			})
 		})
 	})
 }

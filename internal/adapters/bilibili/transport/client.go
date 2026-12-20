@@ -71,6 +71,7 @@ type Scope struct {
 	revision, epoch, expiredEpoch uint64
 	retired                       bool
 	displayName, displayFace      string
+	verifiedMID                   int64
 	session                       *sessiondata.Session
 	keys                          keyset
 	browser                       browserState
@@ -110,7 +111,15 @@ func (c *Client) Activate(epoch uint64, material account.Material) error {
 		return account.Closed
 	}
 	c.replace(epoch, session, 0)
-	c.current.setDisplayProfile(material.DisplayProfile())
+	profile := material.Profile()
+	c.current.setDisplayProfile(profile.Name, profile.Face)
+	if profile.MID > 0 {
+		c.current.verifiedMID = profile.MID
+	}
+	// Missing optional fields fall back to the regular scoped nav request.
+	if keys, err := keysFromURLs(profile.ImageURL, profile.SubURL, time.Now()); err == nil {
+		c.current.keys = keys
+	}
 	return nil
 }
 func (c *Client) Revoke(epoch uint64) {
@@ -133,6 +142,7 @@ func (c *Client) replace(epoch uint64, session *sessiondata.Session, expired uin
 }
 func (s *Scope) retire() {
 	s.retired = true
+	s.verifiedMID = 0
 	s.displayName, s.displayFace = "", ""
 	s.session = nil
 	s.keys = keyset{}
@@ -140,6 +150,11 @@ func (s *Scope) retire() {
 	s.preparing = nil
 	s.recommendationIdentity = anonymousIdentity{}
 	s.cancel()
+}
+func (s *Scope) VerifiedMID() int64 {
+	s.client.mu.Lock()
+	defer s.client.mu.Unlock()
+	return s.verifiedMID
 }
 func (c *Client) State() SessionState {
 	c.mu.Lock()

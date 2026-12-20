@@ -233,9 +233,14 @@ func waitRecommendationCover(t *testing.T, c *clientCore, ui *gui.Tester) {
 			return false
 		}
 		ui.Frame()
-		grid, visible := ui.Find("推荐视频列表")
-		cover, found := ui.Find("视频封面")
-		return visible && found && cover.W > 0 && cover.H > 0 && cover.Y < grid.Y+grid.H && cover.Y+cover.H > grid.Y
+		_, visible := ui.Find("推荐视频列表")
+		covers := 0
+		for _, label := range ui.Texts() {
+			if label == "视频封面" {
+				covers++
+			}
+		}
+		return visible && len(c.coverDemand) > 0 && covers >= len(c.coverDemand) && !c.group.covers.Busy()
 	})
 }
 
@@ -281,6 +286,7 @@ func checkRecommendationNavigation(t *testing.T, scene string) {
 			ui.Scroll(gui.Point{X: grid.X + 60, Y: grid.Y + 80}, 0, 350)
 			ui.Frame()
 			demand := slices.Clone(c.coverDemand)
+			waitCore(t, c, func() bool { ui.Frame(); return !c.group.covers.Busy() })
 			var label string
 			var before gui.Rect
 			var selected int
@@ -306,6 +312,7 @@ func checkRecommendationNavigation(t *testing.T, scene string) {
 			if !state.DesiredPlaying || state.Video.ID != catalog.VideoID(syntheticBV(selected)) || state.PlaybackPart != catalog.PartID(fmt.Sprint(selected*100+1)) {
 				t.Fatal("card activation did not autoplay the selected video and part")
 			}
+			waitCore(t, c, func() bool { ui.Frame(); return !c.group.covers.Busy() })
 			coverRequests := c.config.metrics.cover.snapshot().calls
 			if err := ui.Click("返回"); err != nil {
 				t.Fatal(err)
@@ -314,8 +321,9 @@ func checkRecommendationNavigation(t *testing.T, scene string) {
 			ui.Frame()
 			ui.Frame()
 			waitRecommendationCover(t, c, ui)
-			if c.config.metrics.cover.snapshot().calls <= coverRequests || c.group.scope.State() != scope {
-				t.Fatal("Back did not repopulate visible covers in the original scope")
+			waitCore(t, c, func() bool { ui.Frame(); return !c.group.covers.Busy() })
+			if c.config.metrics.cover.snapshot().calls != coverRequests || c.group.scope.State() != scope {
+				t.Fatal("Back re-fetched a warm image or changed scope")
 			}
 			after, found := ui.Find(label)
 			if !found || !ui.Focused(label) || before.Y-after.Y > 1 || after.Y-before.Y > 1 || !slices.Equal(demand, c.coverDemand) || c.group.feed.Metrics().Calls != 3 {

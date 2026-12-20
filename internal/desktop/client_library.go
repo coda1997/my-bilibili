@@ -9,6 +9,7 @@ import (
 	"my-bilibili/internal/account"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/desktop/controls"
+	"my-bilibili/internal/history"
 )
 
 type LibraryState struct {
@@ -30,6 +31,13 @@ type LibraryAction struct {
 type libraryView struct {
 	state     LibraryState
 	grid      recommendationGrid
+	localPage int
+	positions map[catalog.LibrarySection]libraryScroll
+}
+
+type libraryScroll struct {
+	page      *catalog.LibraryPage
+	scroll    *gui.ScrollState
 	localPage int
 }
 
@@ -55,13 +63,25 @@ func (v *Client) SetLibrary(state LibraryState) {
 		return
 	}
 	if l.state.Page != state.Page || l.state.Section != state.Section {
+		previous := l.state
+		if state.Section == 0 {
+			l.positions = nil
+		} else if previous.Section != state.Section && previous.Page != nil {
+			if l.positions == nil {
+				l.positions = make(map[catalog.LibrarySection]libraryScroll)
+			}
+			l.positions[previous.Section] = libraryScroll{previous.Page, l.grid.scroll, l.localPage}
+		}
 		if state.Section != catalog.WatchLater || l.state.Section != state.Section {
 			l.localPage = 0
 		} else if state.Page != nil {
 			l.localPage = min(l.localPage, max(0, len(state.Page.Videos)-1)/libraryPageSize)
 		}
-		previous := l.state
 		scroll := gui.NewScrollState()
+		if saved, ok := l.positions[state.Section]; ok && saved.page == state.Page {
+			scroll, l.localPage = saved.scroll, saved.localPage
+		}
+		delete(l.positions, state.Section)
 		if previous.Page != nil && state.Page != nil && previous.Section == state.Section && previous.Number == state.Number && previous.Page.Folder == state.Page.Folder {
 			scroll = l.grid.scroll
 		}
@@ -177,6 +197,7 @@ func (v *Client) renderLibrary(c *gui.Context, width, height float32, closing bo
 			return
 		}
 		g := &l.grid
+		g.wake = v.Wake
 		g.list = list
 		g.cards = nil
 		g.openCreator = v.OpenCreator
@@ -186,8 +207,11 @@ func (v *Client) renderLibrary(c *gui.Context, width, height float32, closing bo
 			g.actions = nil
 		}
 		g.progress = make(map[catalog.VideoID]controls.Progress)
+		var records []history.Record
 		if !list {
 			g.progress = v.localProgress()
+		} else if v.LocalHistory != nil {
+			records = v.LocalHistory()
 		}
 		for _, item := range videos {
 			g.cards = append(g.cards, item.Summary)
@@ -199,6 +223,7 @@ func (v *Client) renderLibrary(c *gui.Context, width, height float32, closing bo
 			if !list {
 				continue
 			}
+			item, local := history.ResumeTarget(item, records)
 			details := ""
 			if item.Completed {
 				details = "已看完 · 重新播放"
@@ -208,6 +233,9 @@ func (v *Client) renderLibrary(c *gui.Context, width, height float32, closing bo
 
 			if item.PartTitle != "" && item.PartTitle != item.Title {
 				details += " · " + item.PartTitle
+			}
+			if local {
+				details = "本机" + details
 			}
 			if item.WatchedAt > 0 {
 				details = time.Unix(item.WatchedAt, 0).Format("2006-01-02 15:04") + "  " + details

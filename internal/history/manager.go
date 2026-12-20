@@ -57,6 +57,13 @@ func New(store Store) (*Manager, error) {
 	}, nil
 }
 
+// Status is the UI-thread snapshot for callers that do not need the records.
+func (m *Manager) Status() State {
+	state := m.state
+	state.Records = nil
+	return state
+}
+
 func (m *Manager) State() State {
 	state := m.state
 	state.Records = slices.Clone(state.Records)
@@ -129,6 +136,7 @@ func (m *Manager) Observe(sample Sample) error {
 	record := sample.Record
 	record.Position = min(max(record.Position, 0), record.Duration)
 	record.Title, record.PartTitle = truncateTitle(record.Title), truncateTitle(record.PartTitle)
+	record.Creator = truncateTitle(record.Creator)
 	record.Completed = sample.Playback == playback.Ended
 	index := slices.IndexFunc(m.state.Records, func(r Record) bool { return r.Ref == record.Ref })
 	changed := transition || index < 0
@@ -144,7 +152,9 @@ func (m *Manager) Observe(sample Sample) error {
 		} else {
 			m.state.Records = append(m.state.Records, record)
 		}
-		m.orderRecords()
+		if index != 0 || len(m.state.Records) > 1 && !record.UpdatedAt.After(m.state.Records[1].UpdatedAt) {
+			m.orderRecords()
+		}
 		m.changed()
 	}
 	if transition || index < 0 || sample.Playback == playback.Ended || sample.Playback == playback.Paused {

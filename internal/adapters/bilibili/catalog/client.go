@@ -25,12 +25,21 @@ type Client struct {
 	cancel         context.CancelFunc
 	mu             sync.Mutex
 	closed         bool
+	details        []detailEntry
+	watch          *watchIndex
+	watchRevision  uint64
 	urls           map[string]string
+	coverIDs       map[string]string
+	avatarIDs      map[string]string
+	registryLimit  int
 	order          []string
 	avatarOrder    []string
 	accountAvatar  string
 	sequence       uint64
 	coverSlot      chan struct{}
+	imageCache     *ImageCache
+	retryReads     bool
+	loading        map[string]*imageLoad
 }
 
 // New only creates memory-owned state. Callers own/join their API and cover
@@ -44,7 +53,50 @@ func New(scope *transport.Scope, coverTransport http.RoundTripper) *Client {
 	if coverTransport == nil {
 		coverTransport = &http.Transport{Proxy: nil, DisableKeepAlives: true, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 10 * time.Second}
 	}
-	return &Client{scope: scope, coverTransport: coverTransport, ctx: ctx, cancel: cancel, urls: make(map[string]string), coverSlot: make(chan struct{}, 1)}
+	return &Client{
+		scope: scope, coverTransport: coverTransport, ctx: ctx, cancel: cancel,
+		urls: make(map[string]string), registryLimit: 1001,
+		coverIDs: make(map[string]string), avatarIDs: make(map[string]string),
+		loading: make(map[string]*imageLoad), coverSlot: make(chan struct{}, 1),
+	}
+}
+
+// NewInteractive opts into one bounded retry for transient browsing failures.
+// Fixed verification plans use New and retain their exact request budget.
+func NewInteractive(scope *transport.Scope, coverTransport http.RoundTripper, cache *ImageCache) *Client {
+	c := New(scope, coverTransport)
+	// The desktop keeps a search (1000), Watch Later (1000), local history
+	// (500) and additional library, feed and watch pages alive together.
+	c.registryLimit = 4096
+	c.imageCache, c.retryReads = cache, true
+	c.coverSlot = make(chan struct{}, domain.ImageWorkers)
+	return c
+}
+
+func (c *Client) retryRead(ctx context.Context, err error) bool {
+	if !c.retryReads || err == nil {
+		return false
+	}
+	switch domain.FailureCode(err) {
+	case domain.Network, domain.ServiceUnavailable, domain.Timeout:
+		timer := time.NewTimer(150 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return false
+		case <-timer.C:
+			return c.check(ctx) == nil
+		}
+	}
+	return false
+}
+
+func (c *Client) browseJSON(ctx context.Context, route transport.Route, params url.Values) ([]byte, error) {
+	body, err := c.scope.JSON(ctx, route, params)
+	if c.retryRead(ctx, err) {
+		return c.scope.JSON(ctx, route, params)
+	}
+	return body, err
 }
 
 func (*Client) Format(s fmt.State, _ rune)   { _, _ = io.WriteString(s, "[private catalog client]") }
@@ -101,7 +153,7 @@ func (c *Client) Search(parent context.Context, query string, page int) (domain.
 	}
 	ctx, finish := c.operation(parent)
 	defer finish()
-	body, err := c.scope.JSON(ctx, transport.Search, url.Values{"keyword": {query}, "page": {strconv.Itoa(page)}})
+	body, err := c.browseJSON(ctx, transport.Search, url.Values{"keyword": {query}, "page": {strconv.Itoa(page)}})
 	if err != nil {
 		return domain.Page{}, err
 	}
@@ -134,7 +186,7 @@ func (c *Client) Recommendations(parent context.Context, freshIdx uint64) ([]dom
 	ctx, finish := c.operation(parent)
 	defer finish()
 	index := strconv.FormatUint(freshIdx, 10)
-	body, err := c.scope.JSON(ctx, transport.Recommendations, url.Values{
+	body, err := c.browseJSON(ctx, transport.Recommendations, url.Values{
 		"ps": {"12"}, "fresh_type": {"4"}, "version": {"1"}, "fresh_idx": {index}, "fresh_idx_1h": {index},
 	})
 	if err != nil {
@@ -185,6 +237,12 @@ func (c *Client) Detail(parent context.Context, entry domain.Entry) (domain.Vide
 	if err := c.check(parent); err != nil {
 		return domain.Video{}, err
 	}
+	if c.scope.ExpireIfNeeded() {
+		return domain.Video{}, domain.SessionExpired
+	}
+	if hit, ok := c.cachedDetail(entry); ok {
+		return c.withImages(parent, hit.video, hit.images)
+	}
 	ctx, finish := c.operation(parent)
 	defer finish()
 	body, err := c.scope.JSON(ctx, transport.Detail, params)
@@ -198,6 +256,11 @@ func (c *Client) Detail(parent context.Context, entry domain.Entry) (domain.Vide
 	if err := c.check(ctx); err != nil {
 		return domain.Video{}, err
 	}
+	c.rememberDetail(video, images)
+	return c.withImages(ctx, video, images)
+}
+
+func (c *Client) withImages(ctx context.Context, video domain.Video, images cardImages) (domain.Video, error) {
 	video.CoverID = c.rememberCover(images.cover)
 	video.AvatarID = c.rememberAvatar(images.avatar)
 	if err := c.check(ctx); err != nil {
@@ -216,28 +279,37 @@ func (c *Client) rememberCover(location string) string {
 
 // Each route validates and normalizes its public HTTPS location before registration.
 func (c *Client) registerCover(location string) string {
-	return c.registerImage(location, &c.order)
+	return c.registerImage(location, false)
 }
 
 // A full watch-later list can have 1000 covers and as many distinct faces.
 // Keep separate eviction queues so avatars cannot displace video artwork.
-func (c *Client) registerImage(location string, order *[]string) string {
+func (c *Client) registerImage(location string, avatar bool) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed || c.ctx.Err() != nil {
 		return ""
 	}
-	for _, id := range *order {
-		if c.urls[id] == location {
-			return id
-		}
+	order, ids := &c.order, c.coverIDs
+	if avatar {
+		order, ids = &c.avatarOrder, c.avatarIDs
 	}
-	if len(*order) == 1001 {
-		delete(c.urls, (*order)[0])
+	if id := ids[location]; id != "" {
+		return id
+	}
+	if len(*order) == c.registryLimit {
+		delete(ids, c.urls[(*order)[0]])
+		if (*order)[0] != c.accountAvatar {
+			delete(c.urls, (*order)[0])
+		}
 		*order = (*order)[1:]
 	}
-	id := c.newImage(location)
+	id := c.accountAvatar
+	if !avatar || id == "" || c.urls[id] != location {
+		id = c.newImage(location)
+	}
 	*order = append(*order, id)
+	ids[location] = id
 	return id
 }
 
@@ -267,6 +339,8 @@ func (c *Client) Close() {
 		return
 	}
 	c.closed = true
+	c.details, c.watch = nil, nil
+	c.coverIDs, c.avatarIDs, c.accountAvatar = nil, nil, ""
 	c.urls, c.order, c.avatarOrder = nil, nil, nil
 	c.mu.Unlock()
 	c.cancel()

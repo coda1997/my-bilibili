@@ -55,6 +55,7 @@ const (
 // their controllers, performs I/O, or owns the native window. Show methods are
 // explicit transitions.
 type Client struct {
+	Wake                       func()
 	UseBrandAccent             func() bool
 	SaveAction                 SaveAction
 	save                       saveDialog
@@ -95,6 +96,8 @@ type Client struct {
 	scope, sequence         uint64
 	navigation              NavigationID
 	bookmark                returnBookmark
+	openingCard             catalog.Summary
+	openingImages           catalogview.CoverRenderer
 	openError               catalog.Code
 	canRetry, suspendFailed bool
 	feed                    recommendationGrid
@@ -224,7 +227,7 @@ func (v *Client) snapshot() clientPresentation {
 	case catalogTab:
 		pane.catalog = v.Catalog
 		pane.historyReady = status.HistoryPhase == history.Ready
-	case favoritesTab, followingTab:
+	case favoritesTab, followingTab, cloudTab, laterTab:
 		pane.historyReady = status.HistoryPhase == history.Ready
 	case feedTab:
 		pane.historyReady = status.HistoryPhase == history.Ready
@@ -243,6 +246,9 @@ func (v *Client) snapshot() clientPresentation {
 }
 
 func (v *Client) invalidate() {
+	if v.Wake != nil {
+		v.Wake()
+	}
 	if v.nextFrame != nil {
 		v.nextFrame.Start()
 	}
@@ -368,6 +374,7 @@ func (v *Client) renderPane(context *gui.Context, pane clientPane, width, height
 		v.renderDetail(context, pane, width, height, shortcuts)
 	case feedTab:
 		v.feed.progress = v.localProgress()
+		v.feed.wake = v.Wake
 		v.feed.openCreator = v.OpenCreator
 		if v.SaveAction != nil {
 			v.feed.actions = v
@@ -377,6 +384,7 @@ func (v *Client) renderPane(context *gui.Context, pane clientPane, width, height
 		v.renderLibrary(context, width, height, pane.closing)
 	default:
 		if pane.catalog != nil {
+			pane.catalog.Wake = v.Wake
 			pane.catalog.Progress = v.localProgress()
 			pane.catalog.Recent = v.recentSearches
 			pane.catalog.Author = v.searchAuthor

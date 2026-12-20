@@ -113,8 +113,8 @@ func validClientObservation(o ClientObservation) bool {
 		!clientCalls(o.FeedCalls, o.FeedActive, o.FeedPeak, 1) || !clientCount(o.FeedCount, 18) ||
 		!clientCalls(o.SearchCalls, o.SearchActive, o.SearchPeak, 1) ||
 		!clientCalls(o.APIRequests, o.APIActive, o.APIPeak, 4) ||
-		!clientCount(o.CoverRequests, math.MaxInt32) || !clientCount(o.CoverActive, 1) ||
-		o.CoverActive > o.CoverRequests || !clientCount(o.CoverRetained, 12) {
+		!clientCount(o.CoverRequests, math.MaxInt32) || !clientCount(o.CoverActive, catalog.ImageWorkers) ||
+		o.CoverActive > o.CoverRequests || !clientCount(o.CoverRetained, catalog.CoverCacheLimit) {
 		return false
 	}
 	if !clientCount(o.Segment, 1680) || !clientCount(o.CachedSegments, 2) ||

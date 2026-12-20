@@ -27,9 +27,9 @@ func TestBrowseFixtureColdCoverDemandAndAllNativeInputs(t *testing.T) {
 	if len(ids) == 0 || len(ids) >= browseCards || !slices.Contains(ids, "browse:1") {
 		t.Fatal("cold landing did not demand a bounded viewport", ids)
 	}
-	waitCore(t, core, func() bool { return core.group.covers.State().Cached > 0 })
-	if core.config.metrics.search.snapshot().calls != 0 || core.config.metrics.cover.snapshot().calls != 0 {
-		t.Fatal("fixture photos hit Search or transport on cold feed demand")
+	waitCore(t, core, func() bool { return core.group.covers.State().Cached >= len(ids) && !core.group.covers.Busy() })
+	if core.config.metrics.search.snapshot().calls != 0 || core.config.metrics.cover.snapshot().calls != 1 {
+		t.Fatal("only the signed-in avatar should use the image transport on cold feed demand")
 	}
 	for index, card := range core.config.feed {
 		number := index + 1

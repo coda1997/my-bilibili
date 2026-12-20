@@ -80,6 +80,7 @@ func (a *clientApplication) wireShell() {
 	if a.shell == nil {
 		a.shell = &desktop.Client{}
 	}
+	a.shell.Wake = a.wake
 	a.shell.KeepAccountAndClose = a.core.KeepAccountAndClose
 	a.shell.LocalHistory = func() []history.Record { return a.core.history.State().Records }
 	a.shell.Leave = a.leave
@@ -113,7 +114,7 @@ func (a *clientApplication) wireShell() {
 	a.core.onOpen = func(id desktop.NavigationID) {
 		a.suspension = nil
 		a.shell.SetScope(id.ScopeRevision)
-		a.shell.AcceptOpen(id)
+		a.shell.AcceptOpenEntry(id, a.core.lastRequest.entry)
 	}
 }
 

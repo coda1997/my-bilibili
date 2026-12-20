@@ -88,7 +88,7 @@ func TestClientObservationAcceptsExactBoundsWithoutTruncation(t *testing.T) {
 	o.Playback.Position, o.Playback.Duration, o.Playback.Rate, o.Playback.Volume = 7*24*time.Hour, 7*24*time.Hour, 3, 1
 	o.SourceCalls, o.SearchCalls, o.APIRequests, o.CoverRequests = math.MaxInt32, math.MaxInt32, math.MaxInt32, math.MaxInt32
 	o.FeedCalls, o.FeedActive, o.FeedPeak, o.FeedCount, o.FeedPhase = math.MaxInt32, 1, 1, 18, "ready"
-	o.SourceActive, o.SourcePeak, o.SearchActive, o.SearchPeak, o.APIActive, o.APIPeak, o.CoverActive, o.CoverRetained = 1, 1, 1, 1, 4, 4, 1, 12
+	o.SourceActive, o.SourcePeak, o.SearchActive, o.SearchPeak, o.APIActive, o.APIPeak, o.CoverActive, o.CoverRetained = 1, 1, 1, 1, 4, 4, catalog.ImageWorkers, catalog.CoverCacheLimit
 	o.Segment, o.CachedSegments, o.CachedEntries, o.CachedTextBytes = 1680, 2, 40000, 8<<20
 	o.DanmakuActiveRequests, o.VisibleComments, o.TextLayouts, o.HistoryCount = 1, 16, 16, 500
 	o.HistoryRevision, o.HistorySavedRevision = ^uint64(0), ^uint64(0)
@@ -196,9 +196,9 @@ func TestClientObservationRejectsBoundsAndUnacceptedIndexes(t *testing.T) {
 		"api-active":                func(o *ClientObservation) { o.APIRequests, o.APIActive, o.APIPeak = 5, 5, 5 },
 		"api-peak-cap":              func(o *ClientObservation) { o.APIRequests, o.APIPeak = 5, 5 },
 		"api-negative":              func(o *ClientObservation) { o.APIRequests = -1 },
-		"cover-active":              func(o *ClientObservation) { o.CoverRequests, o.CoverActive = 2, 2 },
+		"cover-active":              func(o *ClientObservation) { o.CoverRequests, o.CoverActive = 7, catalog.ImageWorkers+1 },
 		"cover-without-call":        func(o *ClientObservation) { o.CoverRequests, o.CoverActive = 0, 1 },
-		"cover-retention":           func(o *ClientObservation) { o.CoverRetained = 13 },
+		"cover-retention":           func(o *ClientObservation) { o.CoverRetained = catalog.CoverCacheLimit + 1 },
 		"segment-index":             func(o *ClientObservation) { o.Segment = 1681 },
 		"segment-missing":           func(o *ClientObservation) { o.Segment = 0 },
 		"segment-slots":             func(o *ClientObservation) { o.CachedSegments = 3 },

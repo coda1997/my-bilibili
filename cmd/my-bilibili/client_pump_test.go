@@ -6,6 +6,33 @@ import (
 	"time"
 )
 
+func TestIdlePumpWakesOnceForInput(t *testing.T) {
+	queued := make(chan func(), 2)
+	var pump *clientPump
+	pump = startClientPump(func(fn func()) { queued <- fn }, func() { pump.idle = true }, time.Millisecond)
+	defer pump.Stop()
+	(<-queued)()
+	select {
+	case <-queued:
+		t.Fatal("idle pump kept polling at the active rate")
+	case <-time.After(30 * time.Millisecond):
+	}
+	for range 10 {
+		pump.Wake()
+	}
+	select {
+	case next := <-queued:
+		next()
+	case <-time.After(250 * time.Millisecond):
+		t.Fatal("input waited for the idle timer")
+	}
+	select {
+	case <-queued:
+		t.Fatal("input burst was not coalesced")
+	case <-time.After(30 * time.Millisecond):
+	}
+}
+
 func TestClientPumpBoundsQueuedUpdatesAndRetiresWithoutPaint(t *testing.T) {
 	queued := make(chan func(), 16)
 	var ticks atomic.Int32

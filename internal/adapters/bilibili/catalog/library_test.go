@@ -23,6 +23,9 @@ func TestRefreshLibraryFoldersAfterRenameOrRemoval(t *testing.T) {
 			if len(folders) == 0 {
 				t.Error("tried to read a deleted folder")
 			}
+			if len(folders) == 1 && req.URL.Query().Get("pn") != "1" {
+				t.Error("carried a deleted folder's page number to its replacement")
+			}
 			return response(envelope(map[string]any{"medias": []any{}, "has_more": false})), nil
 		}
 		return nil, domain.Invalid
@@ -40,7 +43,7 @@ func TestRefreshLibraryFoldersAfterRenameOrRemoval(t *testing.T) {
 	t.Cleanup(c.Close)
 	for _, id := range []int64{2, 1, 0} {
 		folders = folders[:id]
-		page, err := c.Library(context.Background(), domain.LibraryRequest{Section: domain.Favorites, Folder: 2, ReloadFolders: true})
+		page, err := c.Library(context.Background(), domain.LibraryRequest{Section: domain.Favorites, Folder: 2, Page: 3, ReloadFolders: true})
 		if err != nil || page.Folder != id || len(page.Folders) != int(id) || id == 2 && page.Folders[1].Title != "新名称" {
 			t.Fatal(page, err)
 		}
@@ -75,6 +78,9 @@ func TestSavedMembershipRequiresUnambiguousResults(t *testing.T) {
 	}{
 		{domain.WatchLater, `{"list":[],"count":3}`},
 		{domain.WatchLater, `{"list":[],"has_more":true}`},
+		{domain.WatchLater, `{"list":[],"has_more":1}`},
+		{domain.WatchLater, `{"list":[],"count":"0"}`},
+		{domain.WatchLater, `{"list":[],"count":-1}`},
 		{domain.WatchLater, `{"list":[{"aid":2,"bvid":"BV0000000001"}]}`},
 		{domain.Favorites, `{"list":[{"id":1,"title":"默认收藏夹"}]}`},
 		{domain.Favorites, `{"list":[{"id":1,"title":"默认收藏夹","fav_state":2}]}`},

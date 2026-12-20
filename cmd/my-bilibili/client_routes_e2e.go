@@ -21,13 +21,13 @@ import (
 // No fallback transport exists: every response below is original synthetic
 // protocol data, including covers, with the actual adapters as consumers.
 type syntheticClientRoutes struct {
-	scene      string
-	gate       <-chan struct{}
-	cover      []byte
-	avatars    [][]byte
-	mu         sync.Mutex
-	failedPage bool
-	membership map[[2]int]bool
+	scene        string
+	gate         <-chan struct{}
+	cover        []byte
+	avatars      [][]byte
+	mu           sync.Mutex
+	pageFailures int
+	membership   map[[2]int]bool
 }
 
 func (s *syntheticClientRoutes) limit() int {
@@ -203,8 +203,9 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		}
 		if s.scene == "search" && page == "2" {
 			s.mu.Lock()
-			fail := !s.failedPage
-			s.failedPage = true
+			// Exhaust one automatic read retry so the native scene still tests manual recovery.
+			fail := s.pageFailures < 2
+			s.pageFailures++
 			s.mu.Unlock()
 			if fail {
 				r := syntheticResponse(nil)
@@ -271,7 +272,11 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		if n != browseCards {
 			pages = append(pages, map[string]any{"cid": n*100 + 2, "page": 2, "part": "第二部分", "duration": duration})
 		}
-		return syntheticEnvelope(map[string]any{"bvid": syntheticBV(n), "aid": n, "cid": n*100 + 1, "title": "原创测试视频" + strconv.Itoa(n), "owner": map[string]any{"name": "测试作者", "face": syntheticAvatar(n)}, "desc": "中文弹幕与续播验证", "pic": "https://cover.example.test/" + strconv.Itoa(n) + ".png",
+		picture := "https://cover.example.test/" + strconv.Itoa(n) + ".png"
+		if s.scene == "history" {
+			picture = fmt.Sprintf("https://i0.hdslb.com/bfs/archive/synthetic_%d.png", n)
+		}
+		return syntheticEnvelope(map[string]any{"bvid": syntheticBV(n), "aid": n, "cid": n*100 + 1, "title": "原创测试视频" + strconv.Itoa(n), "owner": map[string]any{"name": "测试作者", "face": syntheticAvatar(n)}, "desc": "中文弹幕与续播验证", "pic": picture,
 			"rights": map[string]any{"movie": 0, "pay": 0, "ugc_pay": 0, "is_stein_gate": 0, "ugc_pay_preview": 0, "arc_pay": 0}, "is_chargeable_season": false, "is_upower_exclusive": false, "is_upower_preview": false,
 			"pages": pages})
 	case "/x/player/wbi/playurl":

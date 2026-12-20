@@ -171,6 +171,37 @@ func TestFeedLayoutSwitchKeepsFirstVisibleVideo(t *testing.T) {
 	}
 }
 
+func TestLibraryTabRestoresScrollOnlyWithinScope(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	h.client.LibraryAction = func(LibraryState, LibraryAction) error { return nil }
+	page := &catalog.LibraryPage{Folder: 1}
+	for _, card := range liveGridCards(1) {
+		page.Videos = append(page.Videos, catalog.LibraryVideo{Summary: card})
+	}
+	favorites := func() {
+		h.client.show(favoritesTab)
+		h.client.SetLibrary(LibraryState{Section: catalog.Favorites, Page: page, Number: 1, Covers: shellCovers{}})
+		h.ui.Frame()
+	}
+	favorites()
+	grid := rect(t, h.harness, "推荐视频列表")
+	h.ui.Scroll(gui.Point{X: grid.X + 60, Y: grid.Y + 80}, 0, 620)
+	h.ui.Frame()
+	before := h.client.VisibleCoverIDs()[0]
+	h.client.show(laterTab)
+	h.client.SetLibrary(LibraryState{Section: catalog.WatchLater, Page: &catalog.LibraryPage{}, Number: 1})
+	h.ui.Frame()
+	favorites()
+	if before == "1" || h.client.VisibleCoverIDs()[0] != before {
+		t.Fatal("lost the favorites scroll offset")
+	}
+	h.client.SetLibrary(LibraryState{})
+	favorites()
+	if h.client.VisibleCoverIDs()[0] != "1" {
+		t.Fatal("restored scroll across account scopes")
+	}
+}
+
 func TestLibraryLoadingDoesNotMoveCurrentPage(t *testing.T) {
 	h := newClientHarness(t, 800, 600)
 	h.client.LibraryAction = func(LibraryState, LibraryAction) error { return nil }
@@ -369,14 +400,29 @@ func TestDurationFilterSurvivesEmptyRefresh(t *testing.T) {
 }
 
 func TestSidebarToggleHasStablePositionDuringPlayback(t *testing.T) {
+	const controlsRight = 80
 	for _, width := range []int{800, 1120} {
 		h := newClientHarness(t, width, 600)
-		h.ui.SetTitleBar(gui.TitleBar{Left: 80, Height: 60})
+		h.ui.SetTitleBar(gui.TitleBar{Left: controlsRight, Height: ToolbarHeight})
 		h.ui.Frame()
 		toggle := rect(t, h.harness, "切换侧栏")
 		h.openPlayer(h.view)
-		if r := rect(t, h.harness, "切换侧栏"); r != toggle || toggle.X+toggle.W > rect(t, h.harness, "返回").X {
-			t.Fatalf("sidebar toggle moved from %v to %v", toggle, r)
+		back := rect(t, h.harness, "返回")
+		history := rect(t, h.harness, "历史")
+		if gap := toggle.X - controlsRight; gap < 8 || gap > 16 {
+			t.Fatalf("%d pt window: gap after window controls = %g", width, gap)
+		}
+		if back.X-toggle.X-toggle.W != 8 || history.X-back.X-back.W != 8 || toggle.Y != back.Y || back.Y != history.Y {
+			t.Fatalf("%d pt window: uneven player controls %v %v %v", width, toggle, back, history)
+		}
+		for range 2 {
+			if r := rect(t, h.harness, "切换侧栏"); r != toggle || toggle.X+toggle.W > rect(t, h.harness, "返回").X {
+				t.Fatalf("sidebar toggle moved from %v to %v", toggle, r)
+			}
+			click(t, h.harness, "切换侧栏")
+		}
+		if rect(t, h.harness, "返回") != back || rect(t, h.harness, "历史") != history {
+			t.Fatalf("%d pt window: player controls shifted after collapsing sidebar", width)
 		}
 	}
 }

@@ -37,10 +37,20 @@ func (c *clientCore) observeHistory(v *clientVideo) {
 	}
 	if c.watchedNavigation != v.navigation.Sequence || c.watchedSequence != s.WatchSequence {
 		c.visit++
+		v.artwork = c.group.catalog.ArtworkKey(s.Video.CoverID)
 		c.watchedNavigation, c.watchedSequence = v.navigation.Sequence, s.WatchSequence
 	}
-	if c.history.State().Phase != history.Ready {
+	if c.history.Status().Phase != history.Ready {
 		return
+	}
+	// If history recovered only after selecting a part, don't jump during
+	// playback or let an unresumed visit replace a later saved position.
+	if v.lateHistory {
+		previous, ok := c.history.ResumeTarget(catalog.LibraryVideo{Summary: catalog.Summary{ID: s.Video.ID}})
+		if ok && s.WatchSequence == 1 && (previous.Part != s.PlaybackPart || previous.Completed || s.Playback.Position < previous.Position) {
+			return
+		}
+		v.lateHistory = false
 	}
 	for _, part := range s.Video.Parts {
 		if part.ID != s.PlaybackPart {
@@ -50,6 +60,8 @@ func (c *clientCore) observeHistory(v *clientVideo) {
 			Ref:       catalog.PartRef{Video: s.Video.ID, Part: part.ID},
 			Title:     s.Video.Title,
 			PartTitle: part.Title,
+			Creator:   s.Video.Creator,
+			Artwork:   v.artwork,
 			Position:  s.Playback.Position,
 			Duration:  s.Playback.Duration,
 		}

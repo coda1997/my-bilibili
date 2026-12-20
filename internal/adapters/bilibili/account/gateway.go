@@ -59,6 +59,9 @@ func (g *Gateway) request(ctx context.Context, endpoint string, cookies *session
 	}
 	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close()
+		if cookies != nil && resp.StatusCode >= 500 && resp.StatusCode < 600 {
+			return nil, nil, domain.Network
+		}
 		return nil, nil, domain.ServiceRejected
 	}
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, bodyLimit+1))
@@ -191,43 +194,48 @@ func (g *Gateway) decode(material domain.Material) (*sessiondata.Session, error)
 }
 
 func (g *Gateway) Verify(ctx context.Context, material domain.Material) error {
-	_, _, err := g.VerifyProfile(ctx, material)
+	_, err := g.VerifyProfile(ctx, material)
 	return err
 }
 
-func (g *Gateway) VerifyProfile(ctx context.Context, material domain.Material) (string, string, error) {
+func (g *Gateway) VerifyProfile(ctx context.Context, material domain.Material) (domain.VerifiedProfile, error) {
 	cookies, err := g.decode(material)
 	if err != nil {
-		return "", "", err
+		return domain.VerifiedProfile{}, err
 	}
 	body, _, err := g.request(ctx, "https://api.bilibili.com/x/web-interface/nav", cookies)
 	if err != nil {
-		return "", "", err
+		return domain.VerifiedProfile{}, err
 	}
 	code, data, err := envelope(body)
 	if err != nil {
-		return "", "", err
+		return domain.VerifiedProfile{}, err
 	}
 	if code == -101 {
-		return "", "", domain.ExpiredSession
+		return domain.VerifiedProfile{}, domain.ExpiredSession
 	}
 	if code != 0 {
-		return "", "", domain.ServiceRejected
+		return domain.VerifiedProfile{}, domain.ServiceRejected
 	}
 	var value struct {
 		IsLogin *bool `json:"isLogin"`
 	}
 	if json.Unmarshal(data, &value) != nil || value.IsLogin == nil {
-		return "", "", domain.Invalid
+		return domain.VerifiedProfile{}, domain.Invalid
 	}
 	if !*value.IsLogin {
-		return "", "", domain.ExpiredSession
+		return domain.VerifiedProfile{}, domain.ExpiredSession
 	}
 	var display struct {
-		Name string `json:"uname"`
-		Face string `json:"face"`
+		Name   string `json:"uname"`
+		Face   string `json:"face"`
+		MID    int64  `json:"mid"`
+		Images struct {
+			Image string `json:"img_url"`
+			Sub   string `json:"sub_url"`
+		} `json:"wbi_img"`
 	}
 	// A missing or malformed optional field must not invalidate the login.
 	_ = json.Unmarshal(data, &display)
-	return display.Name, display.Face, nil
+	return domain.VerifiedProfile{Name: display.Name, Face: display.Face, MID: display.MID, ImageURL: display.Images.Image, SubURL: display.Images.Sub}, nil
 }

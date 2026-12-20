@@ -24,6 +24,7 @@ type Manager struct {
 	material        Material
 	cancel          context.CancelFunc
 	restoreMaterial bool
+	fixedReads      bool
 	cancelPhase     Phase
 	now             func() time.Time
 	wait            func(context.Context, time.Duration) error
@@ -34,6 +35,13 @@ func New(gateway Gateway, store Store) *Manager {
 }
 func NewWithPublisher(gateway Gateway, store Store, publisher SessionPublisher) *Manager {
 	return &Manager{gateway: gateway, store: store, publisher: publisher, doneC: make(chan struct{}), state: State{Phase: Initial}, now: time.Now, wait: waitFor}
+}
+
+// NewSingleAttempt keeps login restoration within a fixed read-only verification budget.
+func NewSingleAttempt(gateway Gateway, store Store, publisher SessionPublisher) *Manager {
+	m := NewWithPublisher(gateway, store, publisher)
+	m.fixedReads = true
+	return m
 }
 func (m *Manager) Done() <-chan struct{}      { return m.doneC }
 func (*Manager) Format(s fmt.State, _ rune)   { _, _ = io.WriteString(s, "[private account manager]") }
@@ -185,7 +193,9 @@ func (m *Manager) restore(ctx context.Context, g uint64) {
 	}
 	m.state.Phase = Verifying
 	m.mu.Unlock()
-	m.verify(ctx, g)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	m.verifySession(ctx, g, !m.fixedReads)
 }
 func (m *Manager) Begin() error {
 	m.mu.Lock()
@@ -318,15 +328,24 @@ func (m *Manager) save(ctx context.Context, g uint64) {
 	m.mu.Unlock()
 	m.verify(ctx, g)
 }
-func (m *Manager) verify(ctx context.Context, g uint64) {
+func (m *Manager) verify(ctx context.Context, g uint64) { m.verifySession(ctx, g, false) }
+func (m *Manager) verifySession(ctx context.Context, g uint64, retry bool) {
 	m.mu.Lock()
 	material := m.material
 	m.mu.Unlock()
 	var err error
-	if gateway, ok := m.gateway.(ProfileGateway); ok {
-		material.name, material.face, err = gateway.VerifyProfile(ctx, material)
-	} else {
-		err = m.gateway.Verify(ctx, material)
+	for attempt := 0; ; attempt++ {
+		if gateway, ok := m.gateway.(ProfileGateway); ok {
+			material.profile, err = gateway.VerifyProfile(ctx, material)
+		} else {
+			err = m.gateway.Verify(ctx, material)
+		}
+		if !retry || attempt > 0 || !errors.Is(err, Network) && !errors.Is(err, Timeout) {
+			break
+		}
+		if err = m.wait(ctx, 200*time.Millisecond); err != nil {
+			break
+		}
 	}
 	if err == nil {
 		err = ctx.Err()

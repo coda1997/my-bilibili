@@ -121,6 +121,7 @@ func startNormalRecommendations(t *testing.T, rt *normalRecommendationRT) *clien
 	backend.config.store = store
 	backend.config.service = transport.New(rt)
 	backend.config.coverTransport = rt
+	backend.config.imageCache = nil
 	backend.config.closeGateway = nil
 	backend.config.historyStore = &coreHistoryStore{}
 	backend.config.opener = &coreOpener{}

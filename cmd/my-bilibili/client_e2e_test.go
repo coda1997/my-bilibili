@@ -10,10 +10,12 @@ import (
 	"testing"
 	"time"
 
+	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/account"
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/danmaku"
+	historyview "my-bilibili/internal/desktop/history"
 	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 )
@@ -160,11 +162,30 @@ func TestSyntheticClientRestartLoadsSameCanonicalHistoryAndFreshInput(t *testing
 	if err := backend.cleanup(); err != nil {
 		t.Fatal(err)
 	}
-	second, _, secondEngines := syntheticCore(t, "history", directory)
+	second, nextBackend, secondEngines := syntheticCore(t, "history", directory)
 	waitCore(t, second, func() bool { return second.history.State().Phase == history.Ready })
 	rows := second.history.State().Records
 	if len(rows) != 1 || rows[0].Ref.Part != "101" || rows[0].Position != 7*time.Second {
 		t.Fatal("saved history did not restore")
+	}
+	a := &clientApplication{core: second, backend: nextBackend}
+	a.wireShell()
+	view, err := historyview.New(second.history, historyview.Actions{Continue: second.Continue, Replay: second.Replay, RequestClose: a.requestClose})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.shell.History = view
+	a.syncViews()
+	a.shell.ShowHistory()
+	ui := gui.NewTester(a.testView, 1120, 760)
+	defer ui.Close()
+	waitCore(t, second, func() bool {
+		a.syncViews()
+		ui.Frame()
+		return ui.HasText("视频封面") && ui.HasText("测试作者")
+	})
+	if second.config.metrics.source.snapshot().calls != 0 {
+		t.Fatal("history loaded video details before play")
 	}
 	if err := second.Continue(rows[0]); err != nil {
 		t.Fatal(err)
@@ -217,5 +238,67 @@ func TestSyntheticSourceCannotReplaceAnUnacceptedResolution(t *testing.T) {
 	source := &syntheticNativeSource{Source: &coreSource{id: "original"}, fixture: &coreSource{id: "fixture"}}
 	if _, err := source.Resolve(context.Background(), app.ResolveRequest{Part: "unassigned"}); err == nil {
 		t.Fatal("unknown part selected a fixture file")
+	}
+}
+
+type initiallyLockedHistory struct {
+	history.Store
+	locked bool
+}
+
+func (s *initiallyLockedHistory) Acquire() error {
+	if s.locked {
+		s.locked = false
+		return history.InUse
+	}
+	return s.Store.Acquire()
+}
+
+func TestLateHistoryProtectsPreviousVisit(t *testing.T) {
+	t.Run("slow load", func(t *testing.T) { checkLateHistory(t, false) })
+	t.Run("lock recovery", func(t *testing.T) { checkLateHistory(t, true) })
+}
+
+func checkLateHistory(t *testing.T, locked bool) {
+	h := newCoreHarness(t, false)
+	c := h.core
+	const id = "BV0000000001"
+	h.historyStore.records = []history.Record{{Ref: catalog.PartRef{Video: id, Part: "101"}, Title: "Sample", PartTitle: "First", Position: 19 * time.Second, Duration: 30 * time.Second, UpdatedAt: time.Now().UTC()}}
+	gate := make(chan struct{})
+	defer func() {
+		if gate != nil {
+			close(gate)
+		}
+	}()
+	var err error
+	store := heldHistory{Store: h.historyStore, gate: gate}
+	c.history, err = history.New(&initiallyLockedHistory{Store: store, locked: locked})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	waitCore(t, c, func() bool { return !c.account.Snapshot().Busy && c.group != nil })
+	if err := c.OpenEntry(catalog.Entry{Kind: catalog.BVEntry, ID: id}); err != nil {
+		t.Fatal(err)
+	}
+	waitCore(t, c, func() bool {
+		return c.group.video != nil && c.group.video.session.State().Playback.State == playback.Playing
+	})
+	h.opener.engines[0].state.Position = 2 * time.Second
+	waitCore(t, c, func() bool { return c.group.video.session.State().Playback.Position == 2*time.Second })
+	close(gate)
+	gate = nil
+	waitCore(t, c, func() bool {
+		return c.history.State().Phase == history.Ready && !c.history.State().Busy && len(c.history.State().Records) > 0
+	})
+	if got := c.group.video.session.State().Playback.Position; got != 2*time.Second {
+		t.Fatalf("history recovery interrupted playback at %s", got)
+	}
+	c.RequestClose(false)
+	waitCore(t, c, func() bool { return c.closed })
+	if got := h.historyStore.snapshot()[0].Position; got != 19*time.Second {
+		t.Fatalf("late load overwrote progress with %s", got)
 	}
 }

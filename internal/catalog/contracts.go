@@ -90,6 +90,14 @@ type Cover struct {
 	RGBA          []byte
 }
 
+// Image loading limits apply independently to each account scope.
+const (
+	ImageWorkers     = 6
+	CoverCacheLimit  = 128
+	AvatarCacheLimit = 512
+)
+
+// CoverSource may be called concurrently for different visible images.
 type CoverSource interface {
 	Cover(context.Context, string) (Cover, error)
 }
