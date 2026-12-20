@@ -10,6 +10,7 @@ import (
 	"my-bilibili/internal/danmaku"
 	"my-bilibili/internal/desktop"
 	danmakuview "my-bilibili/internal/desktop/danmaku"
+	playerview "my-bilibili/internal/desktop/pages/player"
 	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 )
@@ -27,7 +28,7 @@ type clientVideo struct {
 	artwork           string
 	related, comments watchRead
 	session           *app.Session
-	player            *desktop.View
+	player            *playerview.View
 	expectedAudio     bool
 	navigation        desktop.NavigationID
 	deadline          time.Time
@@ -126,7 +127,7 @@ func (c *clientCore) Open(entry catalog.Entry, options app.Options) error {
 		_ = v.session.Close()
 		return catalog.Unavailable
 	}
-	v.player = &desktop.View{Player: v.session, Danmaku: v.overlay}
+	v.player = &playerview.View{Player: v.session, Danmaku: v.overlay}
 	c.cancelPendingVideo()
 	c.navigation++
 	v.navigation = desktop.NavigationID{ScopeRevision: g.scope.State().Revision, Sequence: c.navigation}

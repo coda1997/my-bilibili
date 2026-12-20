@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/catalog"
+	"my-bilibili/internal/desktop/design/basic"
 )
 
 const pendingLimit = 20
@@ -376,7 +377,7 @@ func (p *Presenter) Avatar(id, name string, size float32, fallback func()) {
 				fallback()
 				return
 			}
-			gui.Avatar(name+"的头像", bitmap).Style(style.Size(size), style.Radius(size/2))
+			basic.Avatar(name+"的头像", bitmap, size)
 		})
 	})
 }
@@ -397,17 +398,17 @@ func (p *Presenter) Render(_ *gui.Context, id string, width, height float32) {
 	}, func(state coverState) {
 		slot := style.Of(style.Width(width), style.Height(height))
 		if state.bitmap != nil {
-			gui.Image(state.bitmap).Fit(gui.Contain).Style(slot).Label("视频封面")
+			basic.Image(state.bitmap).Fit(gui.Contain).Style(slot).Label("视频封面")
 			return
 		}
 		if !state.missing {
-			gui.Box().Style(slot, style.Background(style.Palette.Surface))
+			gui.Box().Style(slot, basic.SubtleBackground)
 			return
 		}
-		gui.Box().Style(slot, style.Background(style.Palette.Surface),
+		gui.Box().Style(slot, basic.SubtleBackground,
 			style.Align(style.Center), style.Justify(style.Center)).Role(gui.RoleImage).Label("暂无封面").Children(func() {
 			if !p.closed {
-				gui.Text("暂无封面").Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+				basic.Text("暂无封面").Style(basic.Caption)
 			}
 		})
 	})

@@ -3,43 +3,12 @@ package desktop
 import (
 	"time"
 
-	"github.com/egoist/mygo/plugins/glass"
-	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/account"
-	"my-bilibili/internal/desktop/controls"
+	"my-bilibili/internal/desktop/components/feedback"
+	"my-bilibili/internal/desktop/design/basic"
 	"my-bilibili/internal/history"
 )
-
-var dismissToastIcon = glyph("M6 6 18 18 M6 18 18 6")
-
-func (v *Client) toastRow(t gui.ToastParts) {
-	ink := style.Palette.Text
-	t.Root.Key(t.ID).Material(glass.Glass{Tint: style.Palette.Surface.Alpha(.78)}).Style(controls.Fade, controls.Panel, style.Direction(style.Horizontal), style.Align(style.Center), style.Gap(12),
-		style.MaxWidth(520), style.Padding(10, 10, 10, 16), style.Radius(14),
-		style.TextColor(ink),
-		style.Shadow(style.BoxShadow{Y: 4, Blur: 16, Color: style.RGBA(0, 0, 0, .18)}))
-	gui.Column().Style(style.Gap(3)).Children(func() {
-		gui.Text(t.Title).Style(style.FontSize(14), style.FontWeight(style.Medium))
-		if t.Description != "" {
-			gui.Text(t.Description).Style(style.FontSize(13), style.TextColor(secondaryInk))
-		}
-	})
-	button := style.Of(style.Height(30), style.Shrink(0), style.Align(style.Center), style.Justify(style.Center), style.Radius(9),
-		style.Hover(style.Background(style.Palette.SurfaceHover)), style.Pressed(style.Background(style.Palette.SurfacePressed)))
-	if t.Action != "" {
-		action := t.ActionButton().Key(t.ID + "-action")
-		if t.ID == "toast-history" {
-			action.Disabled(func() bool { return v.presentation.Get().HistoryBusy })
-		}
-		action.Style(button, style.PaddingX(10), style.Background(controls.Selection)).Children(func() {
-			gui.Text(t.Action).Style(style.FontSize(13), style.FontWeight(style.Semibold), style.TextColor(style.Palette.Text))
-		})
-	}
-	t.CloseButton().Label("关闭提示").Key(t.ID+"-dismiss").Style(button, style.Width(30)).Children(func() {
-		gui.Icon(dismissToastIcon).Style(style.Size(16), style.TextColor(ink))
-	})
-}
 
 // Each explicit submission should get feedback, even for the same input.
 func navigationToast(err error) {
@@ -49,20 +18,20 @@ func navigationToast(err error) {
 		c.CloseToast(id)
 		return
 	}
-	c.AddToast(gui.Toast{ID: id, Title: contentMessage(contentCode(err))})
+	c.AddToast(gui.Toast{ID: id, Title: feedback.ContentMessage(feedback.ContentCode(err))})
 }
 
 // Follow state transitions once. A refresh, layout change or automatic retry
 // must not restart a dismissed toast or repeat its accessibility announcement.
 func (v *Client) setupToasts(c *gui.Context) {
-	gui.ToastViewportBase(func(column gui.Element) {
-		column.Style(style.AlignSelf(style.Center), style.Align(style.Center), style.MarginTop(style.AutoMargin), style.Dynamic(func() style.Attr {
-			if v.presentation.Get().pane.tab == playerTab {
-				return style.MarginBottom(140)
-			}
-			return style.MarginBottom(22)
-		}), style.Gap(8))
-	}, v.toastRow)
+	basic.ToastViewport(func() float32 {
+		if v.presentation.Get().pane.tab == playerTab {
+			return 140
+		}
+		return 22
+	}, func(t gui.ToastParts) {
+		basic.ToastRow(t, func() bool { return t.ID == "toast-history" && v.presentation.Get().HistoryBusy })
+	})
 	type notice struct {
 		text, description string
 		inline, retry     bool
@@ -86,7 +55,7 @@ func (v *Client) setupToasts(c *gui.Context) {
 		})
 	}
 	watch("toast-content", func(s clientPresentation) notice {
-		return notice{text: contentMessage(s.Error)}
+		return notice{text: feedback.ContentMessage(s.Error)}
 	})
 	watch("toast-account", func(s clientPresentation) notice {
 		if s.paneNotice {

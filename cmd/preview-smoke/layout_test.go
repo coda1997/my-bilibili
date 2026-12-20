@@ -8,7 +8,7 @@ import (
 
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/app"
-	"my-bilibili/internal/desktop"
+	playerview "my-bilibili/internal/desktop/pages/player"
 	"my-bilibili/internal/playback"
 )
 
@@ -29,7 +29,7 @@ func TestLayoutUsesActualAccessibleDesktopGeometry(t *testing.T) {
 			}
 			s := completeObservation(t).State
 			s.Playback.State = playback.Paused
-			view := &desktop.View{Player: layoutPlayer{state: s}, Fullscreen: func() bool { return false }, DoubleClickInterval: 500 * time.Millisecond}
+			view := &playerview.View{Player: layoutPlayer{state: s}, Fullscreen: func() bool { return false }, DoubleClickInterval: 500 * time.Millisecond}
 			ui := gui.NewTester(view.Render, float32(width), float32(height))
 			defer ui.Close()
 			var nodes []node

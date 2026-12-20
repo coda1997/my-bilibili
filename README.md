@@ -53,6 +53,29 @@ bundle always skips developer signing.
 The output path must not already exist. For the offline preview, quit the app
 and run `./my-bilibili.app/Contents/MacOS/my-bilibili --fixture`.
 
+## Preview desktop components
+
+Run `go run ./cmd/design-gallery` to open the offline gallery without starting
+the player or restoring an account. Try Tab, arrows, Escape, the volume slider,
+the quality menu and the retry action. Switch the system appearance and
+accessibility settings while the window is open to check live updates.
+
+For repeatable offline screenshots, point `BILI_GALLERY_DIR` at an existing
+directory outside the checkout. The MyGo tester renders 1120 × 760 and
+800 × 600 at 2× in light, dark, reduced transparency and high contrast with
+reduced motion. The test simulates preferences and overwrites its eight PNGs.
+
+```sh
+BILI_GALLERY_DIR=$(mktemp -d)
+export BILI_GALLERY_DIR
+go test -count=1 -run '^TestGallery$' ./internal/desktop/design/gallery
+open "$BILI_GALLERY_DIR"
+```
+
+See [desktop design system](docs/architecture.md#desktop-design-system) for
+component ownership and [performance acceptance](docs/performance.md) for
+the client benchmarks.
+
 ## Prerequisites
 
 Install Git and Go 1.27.3, the version pinned in `go.mod`, and put both on PATH.

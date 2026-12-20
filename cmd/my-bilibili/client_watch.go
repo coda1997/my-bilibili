@@ -3,7 +3,7 @@ package main
 import (
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
-	"my-bilibili/internal/desktop"
+	playerview "my-bilibili/internal/desktop/pages/player"
 )
 
 // A visit owns at most one read per panel. Only the UI thread publishes its
@@ -11,7 +11,7 @@ import (
 // both reads through the same context as the video and joins them before reuse.
 type watchRead struct {
 	done   chan struct{}
-	result *desktop.WatchResult
+	result *playerview.WatchResult
 }
 
 func (r *watchRead) finished() bool { return r.done == nil || channelDone(r.done) }
@@ -34,7 +34,7 @@ func (a *clientApplication) syncWatch(g *clientScope, v *clientVideo, state app.
 		video := state.Video
 		go func() {
 			defer close(read.done)
-			result := &desktop.WatchResult{}
+			result := &playerview.WatchResult{}
 			var err error
 			if comments {
 				result.Comments, err = g.catalog.Comments(v.ctx, video.ArchiveID)
@@ -53,11 +53,11 @@ func (a *clientApplication) syncWatch(g *clientScope, v *clientVideo, state app.
 	}
 }
 
-func (a *clientApplication) watchPanel(g *clientScope, v *clientVideo) *desktop.WatchPanel {
+func (a *clientApplication) watchPanel(g *clientScope, v *clientVideo) *playerview.WatchPanel {
 	if a.backend.verify != nil {
 		return nil
 	}
-	return &desktop.WatchPanel{
+	return &playerview.WatchPanel{
 		Covers: scopeCoverView{g},
 		Open: func(entry catalog.Entry) error {
 			if a.mounted != v || !a.shell.PlayerVisible() || !a.core.accepts(v.navigation) {

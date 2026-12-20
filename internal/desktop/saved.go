@@ -7,7 +7,9 @@ import (
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/account"
 	"my-bilibili/internal/catalog"
-	"my-bilibili/internal/desktop/controls"
+	"my-bilibili/internal/desktop/components/feedback"
+	"my-bilibili/internal/desktop/components/video"
+	"my-bilibili/internal/desktop/design/basic"
 )
 
 // A fresh target identifies one opening of the dialog, even for the same BV.
@@ -62,7 +64,7 @@ func (v *Client) submitSave(target *SaveTarget, from *SaveStatus, folder int64) 
 		previous = from
 	}
 	if err := v.SaveAction(target, previous, folder); err != nil {
-		v.SetSaveStatus(target, &SaveStatus{Error: contentCode(err)})
+		v.SetSaveStatus(target, &SaveStatus{Error: feedback.ContentCode(err)})
 		return
 	}
 	if from != nil {
@@ -82,58 +84,58 @@ func (v *Client) setupSave() {
 	d := saveDialog{target: gui.NewSignal[*SaveTarget](nil), status: gui.NewSignal[*SaveStatus](nil), busy: gui.NewSignal(false)}
 	v.save = d
 	gui.OnCleanup(func() { v.save = saveDialog{} })
-	gui.DialogFor(d.target, func(target *SaveTarget, panel gui.Element) {
+	basic.Dialog(d.target, func(target *SaveTarget, panel gui.Element) {
 		scroll := gui.NewScrollState()
 		heading := "收藏到"
 		if target.Section == catalog.WatchLater {
 			heading = "稍后再看"
 		}
-		panel.Key("save-dialog").Label(heading).Style(controls.Panel, style.Gap(12), style.Padding(18))
-		gui.Text(heading).Style(style.FontSize(17), style.FontWeight(style.Semibold), style.TextColor(style.Palette.Text))
-		gui.Text(target.Title).Style(style.Width(300), style.MaxLines(2), style.FontSize(13), style.TextColor(secondaryInk)).TooltipTruncated()
+		panel.Key("save-dialog").Label(heading)
+		basic.Text(heading).Style(basic.Title)
+		basic.Text(target.Title).Style(style.Width(300), style.MaxLines(2), basic.Secondary).TooltipTruncated()
 		gui.DynamicOn(d.status.Get, func(status *SaveStatus) {
 			switch {
 			case status == nil:
-				controls.LoadingLabel("正在核对…")
+				basic.LoadingLabel("正在核对…")
 			case status.Changing && status.Error == catalog.None && status.Message == "":
-				controls.LoadingLabel("正在保存更改…")
+				basic.LoadingLabel("正在保存更改…")
 			case status.Error == catalog.LoginRequired:
 				message, action := "登录 B 站后可以收藏或加入稍后再看", "前往登录"
 				if v.presentation.Peek().AccountPhase == account.SignedIn {
 					message, action = "当前登录无法保存，请退出账号后重新扫码登录。", "管理账号"
 				}
-				gui.Text(message).Style(style.Width(300), style.FontSize(13), style.TextColor(style.Palette.Text))
-				gui.PrimaryButton(action).Key("save-login").Style(style.Width(300), style.Height(34)).OnClick(func() {
+				basic.Text(message).Style(style.Width(300), basic.Body)
+				basic.Button(action, basic.Primary).Key("save-login").Style(style.Width(300), style.Height(34)).OnClick(func() {
 					if d.target.Peek() == target {
 						v.dismissSave()
 						v.temporary(SaveAccountPane)
 					}
 				})
 			case status.Error != catalog.None:
-				message := contentMessage(status.Error)
+				message := feedback.ContentMessage(status.Error)
 				if status.Error == catalog.Restricted {
 					message = "视频受限，暂时无法更改保存状态。"
 				} else if status.Changing {
 					message = "暂时无法确认更改。" + message
 				}
-				gui.Text(message).Style(style.Width(300), style.FontSize(13), style.TextColor(style.Palette.Danger))
-				gui.Button("重新核对").Key("save-reload").Style(style.Width(300), style.Height(34)).OnClick(func() { v.submitSave(target, status, 0) })
+				basic.Text(message).Style(style.Width(300), basic.Danger)
+				basic.Button("重新核对", basic.SecondaryAction).Key("save-reload").Style(style.Width(300), style.Height(34)).OnClick(func() { v.submitSave(target, status, 0) })
 			default:
 				v.saveChoices(target, status, scroll)
 			}
 		})
-		v.save.close = gui.Button("关闭").Key("save-close").AutoFocus().Style(style.Height(32), style.Width(300)).OnClick(v.dismissSave)
+		v.save.close = basic.Button("关闭", basic.SecondaryAction).Key("save-close").AutoFocus().Style(style.Width(300)).OnClick(v.dismissSave)
 	})
 }
 
 func (v *Client) saveChoices(target *SaveTarget, status *SaveStatus, scroll *gui.ScrollState) {
 	choices := status.Item.Destinations
 	if len(choices) == 0 {
-		gui.Text("还没有可用的收藏夹").Style(style.FontSize(13), style.TextColor(secondaryInk))
+		basic.Text("还没有可用的收藏夹").Style(basic.Secondary)
 		return
 	}
 	if status.Message != "" {
-		gui.Text(status.Message).Key("save-feedback").Style(style.Width(300), style.MaxLines(2), style.FontSize(13), style.TextColor(selectedInk)).TooltipTruncated()
+		basic.Text(status.Message).Key("save-feedback").Style(style.Width(300), style.MaxLines(2), basic.Body, basic.SelectedInk).TooltipTruncated()
 	}
 	gui.ScrollView().TrackScroll(scroll).Style(style.Width(300), style.Height(min(232, float32(len(choices)*46))), style.Gap(4)).Children(func() {
 		for i, destination := range choices {
@@ -151,44 +153,22 @@ func (v *Client) saveChoices(target *SaveTarget, status *SaveStatus, scroll *gui
 					title, label, action = "✓  已在稍后再看", "移出稍后再看", "移出"
 				}
 			}
-			button := gui.ButtonBase().Key(fmt.Sprintf("save-destination-%d", i)).Label(label).AccessSelected(destination.Saved).
-				Style(style.Width(292), style.Height(42), style.Shrink(0), style.PaddingX(10), style.Radius(9),
-					style.Align(style.Center), style.Background(style.Palette.Surface), controls.BrowseInteraction)
+			button := basic.Action(basic.Destination).Key(fmt.Sprintf("save-destination-%d", i)).Label(label).AccessSelected(destination.Saved).
+				Style(style.Width(292), style.Height(42), style.Shrink(0))
 			button.Children(func() {
-				gui.Text(title).Style(style.Width(0), style.Grow(1), style.SingleLine(true), style.FontSize(14), style.TextColor(style.Palette.Text)).TooltipTruncated()
-				gui.Text(action).Style(style.FontSize(13), style.TextColor(selectedInk))
+				basic.Text(title).Style(style.Width(0), style.Grow(1), style.SingleLine(true), basic.Reading).TooltipTruncated()
+				basic.Text(action).Style(basic.Body, basic.SelectedInk)
 			})
 			button.OnClick(func() { v.submitSave(target, status, destination.ID) })
 		}
 	})
 }
 
-// Keep the card and its actions as siblings so each can be reached by
-// keyboard and exposed as a distinct button to assistive technology.
-func cardWithSave(v *Client, video catalog.Summary, width, height, thumb float32, render func()) {
-	if v == nil {
-		render()
-		return
+func (v *Client) cardActions() *video.Actions {
+	if v.SaveAction == nil {
+		return nil
 	}
-	hovered := gui.NewSignal(false)
-	open := gui.NewSignal(false)
-	v.trackPopup(open)
-	menu := v.videoMenu(video)
-	card := gui.Box().Style(style.Width(width), style.Height(height), style.Shrink(0)).OnHover(hovered.Set).ContextMenu(menu)
-	card.Children(func() {
-		render()
-		gui.Box().Style(style.Position(style.Absolute), style.Width(98), style.Height(30), style.Top(6), style.Left(thumb-104), style.Dynamic(func() style.Attr {
-			if hovered.Get() || card.FocusWithin() || open.Get() {
-				return style.Opacity(1)
-			}
-			return style.Opacity(0)
-		}), style.Direction(style.Horizontal), style.Gap(4)).Children(func() {
-			v.saveButtons(video.ID, video.Title, true)
-			more := gui.ButtonBase().Key("more-"+string(video.ID)).Label("更多 · "+video.Title).Tooltip("更多").Disabled(func() bool { return v.presentation.Get().Closing }).Style(style.Size(30), style.Radius(15), style.Background(style.RGBA(10, 10, 14, .72)), style.Align(style.Center), style.Justify(style.Center), style.Hover(style.Background(style.Hex("#ac2554"))))
-			more.Children(func() { gui.Icon(moreIcon).Style(style.Size(17), style.TextColor(style.Hex("#ffffff"))) })
-			more.PopoverMenuButton(menu, gui.PopoverMenuButtonOptions{Open: open, Panel: controls.Panel})
-		})
-	})
+	return &video.Actions{TrackPopup: v.trackPopup, Menu: v.videoMenu, SaveButtons: v.saveButtons, Closing: func() bool { return v.presentation.Get().Closing }}
 }
 
 // The same pair is used on a cover, next to a related video and by the player.
@@ -203,29 +183,15 @@ func (v *Client) saveButtons(video catalog.VideoID, title string, overlay bool) 
 		name, key string
 		icon      *gui.SVG
 	}{
-		{catalog.Favorites, "收藏", "favorite", favoriteIcon}, {catalog.WatchLater, "稍后再看", "later", laterIcon},
+		{catalog.Favorites, "收藏", "favorite", basic.FavoriteIcon}, {catalog.WatchLater, "稍后再看", "later", basic.LaterIcon},
 	}
 	row.Children(func() {
 		for _, option := range options {
-			button := gui.ButtonBase().Key("save-"+option.key+"-"+string(video)).Label(option.name+" · "+title).Tooltip(option.name).
-				Disabled(func() bool { return v.presentation.Get().Closing || v.save.busy.Get() }).
-				Style(style.Height(30), style.Radius(15), style.Align(style.Center), style.Justify(style.Center), style.Gap(5))
+			button := basic.LabeledIconButton(option.name, option.icon, overlay).Key("save-" + option.key + "-" + string(video)).Label(option.name + " · " + title).Tooltip(option.name).
+				Disabled(func() bool { return v.presentation.Get().Closing || v.save.busy.Get() })
 			if v.tab == playerTab && v.player != nil {
-				v.player.playbackButton(button)
+				v.player.PlaybackButton(button)
 			}
-			ink := style.Palette.Text
-			if overlay {
-				ink = style.Hex("#ffffff")
-				button.Style(style.Width(30), style.Background(style.RGBA(10, 10, 14, .68)), style.Hover(style.Background(brand)))
-			} else {
-				button.Style(style.PaddingX(10), style.Background(style.Palette.Surface), controls.BrowseInteraction)
-			}
-			button.Children(func() {
-				gui.Icon(option.icon).Style(style.Size(17), style.TextColor(ink))
-				if !overlay {
-					gui.Text(option.name).Style(style.FontSize(13), style.TextColor(ink))
-				}
-			})
 			button.OnClick(func() { v.beginSave(scope, option.section, video, title) })
 		}
 	})

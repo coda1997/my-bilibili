@@ -6,7 +6,7 @@ import (
 
 	"my-bilibili/internal/account"
 	"my-bilibili/internal/catalog"
-	"my-bilibili/internal/desktop"
+	"my-bilibili/internal/desktop/pages/browse"
 )
 
 // Keep one accepted page per section, but only one reader across the scope.
@@ -87,7 +87,7 @@ func (a *clientApplication) syncLibrary(g *clientScope) {
 		if l.joined() {
 			l.pending = nil
 		}
-		a.shell.SetLibrary(desktop.LibraryState{})
+		a.shell.SetLibrary(browse.State{})
 		return
 	}
 	if section == 0 || l.section != section {
@@ -128,7 +128,7 @@ func (a *clientApplication) syncLibrary(g *clientScope) {
 	if l.pending == nil && l.page == nil && l.failed == nil {
 		l.load(g, catalog.LibraryRequest{Section: section}, 0)
 	}
-	state := desktop.LibraryState{Section: section, Page: l.page, Number: len(l.previous) + 1, Loading: l.pending != nil, Covers: scopeCoverView{g}}
+	state := browse.State{Section: section, Page: l.page, Number: len(l.previous) + 1, Loading: l.pending != nil, Covers: scopeCoverView{g}}
 	if l.failed != nil {
 		state.Error = l.failed.code
 	}
@@ -170,7 +170,7 @@ func (l *clientLibrary) accept(r *libraryRead) {
 	l.accepted = time.Now()
 }
 
-func (a *clientApplication) libraryAction(state desktop.LibraryState, action desktop.LibraryAction) error {
+func (a *clientApplication) libraryAction(state browse.State, action browse.Action) error {
 	g := a.core.group
 	if !a.libraryEligible(g) {
 		a.syncLibrary(g)

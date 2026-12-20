@@ -1,0 +1,51 @@
+package basic
+
+import (
+	"github.com/egoist/mygo/style"
+	gui "github.com/egoist/mygo/ui"
+	f "my-bilibili/internal/desktop/design/internal/foundation"
+)
+
+const (
+	ControlGap   = f.ControlGap
+	Content      = f.Content
+	Sidebar      = f.Sidebar
+	Toolbar      = f.Toolbar
+	Floating     = f.Floating
+	MediaOverlay = f.MediaOverlay
+	MediaPopover = f.MediaPopover
+	Toast        = f.Toast
+	Modal        = f.Modal
+)
+
+var (
+	Fade                 = f.Fade
+	ContentBackground    = f.ContentBackground
+	ClearBackground      = style.Background(style.Transparent)
+	SubtleBackground     = style.Background(style.Palette.Surface)
+	MediaBackground      = style.Background(f.Media.Alpha(.92))
+	MediaErrorBackground = style.Background(f.MediaErrorSurface)
+	VideoBackground      = style.Background(style.RGB(0, 0, 0))
+	CodeBackground       = style.Background(f.White)
+	RoundedClip          = style.Of(style.Radius(f.ItemRadius), style.Overflow(style.Clip))
+	VideoClip            = style.Of(style.Radius(13), style.Overflow(style.Clip))
+	GroupPanel           = style.Of(style.Radius(13), SubtleBackground)
+)
+
+func FollowAppearance(c *gui.Context, brand func() bool) { f.FollowAppearance(c, brand) }
+
+func Surface(el gui.Element, kind f.Surface) gui.Element { return f.Apply(el, kind) }
+
+func SidebarBackground(c *gui.Context) style.Attr { return f.SidebarBackground(c) }
+
+func ScrollEdge(el gui.Element) { f.ScrollEdge(el) }
+
+func Row() gui.Element { return gui.Row().Style(style.Align(style.Center), style.Gap(ControlGap)) }
+
+func Column() gui.Element { return gui.Column().Style(style.Gap(ControlGap)) }
+
+func Spacer() gui.Element { return gui.Box().Style(style.Grow(1)) }
+
+func ToolbarGroup() gui.Element {
+	return Surface(gui.Row().FocusGroup(gui.Horizontal).Style(style.Height(f.GroupHeight), style.Padding(3), style.Align(style.Center), style.Shrink(0)), Toolbar)
+}

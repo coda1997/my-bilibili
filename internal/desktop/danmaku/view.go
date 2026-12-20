@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/danmaku"
+	"my-bilibili/internal/desktop/design/basic"
 	"my-bilibili/internal/playback"
 )
 
@@ -339,8 +340,8 @@ func (v *View) Render(c *gui.Context, snapshot playback.Snapshot, width, height 
 		v.draw(mount.frame)(painter, bounds)
 	})
 	gui.Show(mount.failed, func() {
-		gui.Text("Danmaku unavailable").Key("danmaku-error").Style(style.Position(style.Absolute), style.Left(8), style.Top(8),
-			style.FontSize(13), style.TextColor(style.RGB(255, 230, 238))).PassThrough(true)
+		basic.Text("Danmaku unavailable").Key("danmaku-error").Style(style.Position(style.Absolute), style.Left(8), style.Top(8),
+			basic.MediaError).PassThrough(true)
 	})
 	gui.OnCleanup(func() {
 		mount.frame = preparedFrame{}

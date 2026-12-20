@@ -1,26 +1,26 @@
 package desktop
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 
-	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/account"
 	"my-bilibili/internal/catalog"
-	accountview "my-bilibili/internal/desktop/account"
-	catalogview "my-bilibili/internal/desktop/catalog"
-	"my-bilibili/internal/desktop/controls"
-	historyview "my-bilibili/internal/desktop/history"
+	"my-bilibili/internal/desktop/components/video"
+	"my-bilibili/internal/desktop/design/basic"
+	accountview "my-bilibili/internal/desktop/pages/account"
+	"my-bilibili/internal/desktop/pages/browse"
+	catalogview "my-bilibili/internal/desktop/pages/catalog"
+	historyview "my-bilibili/internal/desktop/pages/history"
+	playerview "my-bilibili/internal/desktop/pages/player"
 	"my-bilibili/internal/history"
-	"my-bilibili/internal/playback"
 )
 
 type AccountProfile struct {
 	Name, AvatarID string
-	Covers         cardRenderer
+	Covers         video.Images
 }
 
 // ClientStatus contains presentation state only. Composition owns all account,
@@ -71,14 +71,14 @@ type Client struct {
 	RetryOpen                  func(NavigationID) error
 	Suspend                    func(NavigationID, TemporaryPane)
 	RecommendationRouteChanged func(bool)
-	LibraryAction              func(LibraryState, LibraryAction) error
+	LibraryAction              func(browse.State, browse.Action) error
 	LibraryRouteChanged        func()
 
 	tab, accountOrigin           clientRoute
-	player                       *View
+	player                       *playerview.View
 	sidebarHidden, playerSidebar bool
 	mountedFullscreen            bool
-	mounted                      *View
+	mounted                      *playerview.View
 	paneEpoch                    uint64
 	paneNotice                   bool
 	query                        *gui.Signal[string]
@@ -97,18 +97,18 @@ type Client struct {
 	navigation              NavigationID
 	bookmark                returnBookmark
 	openingCard             catalog.Summary
-	openingImages           catalogview.CoverRenderer
+	openingImages           video.Covers
 	openError               catalog.Code
 	canRetry, suspendFailed bool
-	feed                    recommendationGrid
-	library                 libraryView
+	feed                    browse.Feed
+	library                 browse.Library
 }
 
 type clientPane struct {
 	historyReady                         bool
 	tab                                  clientRoute
 	navigation                           NavigationID
-	player                               *View
+	player                               *playerview.View
 	epoch                                uint64
 	catalog                              *catalogview.View
 	history                              *historyview.View
@@ -152,9 +152,9 @@ func (v *Client) show(tab clientRoute) {
 			pane.Hide()
 		}
 	case feedTab:
-		v.feed.hide()
+		v.feed.Hide()
 	case followingTab, cloudTab, laterTab, favoritesTab:
-		v.library.grid.hide()
+		v.library.Hide()
 	case historyTab:
 		if pane := v.History; pane != nil {
 			pane.Hide()
@@ -188,10 +188,7 @@ func (v *Client) show(tab clientRoute) {
 
 func (v *Client) detachPlayer() {
 	if player := v.player; player != nil {
-		player.retireInput()
-		if player.Fullscreen() && player.SetFullscreen != nil {
-			player.SetFullscreen(false)
-		}
+		player.Detach()
 	}
 	v.paneEpoch++
 	v.mounted = nil
@@ -212,7 +209,7 @@ func (v *Client) snapshot() clientPresentation {
 	pane := clientPane{
 		tab: v.tab, navigation: v.navigation, player: v.player, epoch: v.paneEpoch,
 		openError: v.openError, canRetry: v.canRetry && v.RetryOpen != nil,
-		closing: status.Closing, hideSidebar: v.sidebarHidden && v.tab != playerTab, playerSidebar: v.playerSidebar, recommendations: v.feed.available,
+		closing: status.Closing, hideSidebar: v.sidebarHidden && v.tab != playerTab, playerSidebar: v.playerSidebar, recommendations: v.feed.Available(),
 	}
 	switch v.tab {
 	case accountTab:
@@ -221,8 +218,8 @@ func (v *Client) snapshot() clientPresentation {
 		pane.history = v.History
 	case playerTab:
 		pane.full = v.player != nil && v.player.Fullscreen()
-		if v.player != nil && v.player.mount != nil && v.player.Theater() {
-			watchTitle = v.player.mount.current.Peek().Video.Title
+		if v.player != nil {
+			watchTitle = v.player.TheaterTitle()
 		}
 	case catalogTab:
 		pane.catalog = v.Catalog
@@ -232,7 +229,7 @@ func (v *Client) snapshot() clientPresentation {
 	case feedTab:
 		pane.historyReady = status.HistoryPhase == history.Ready
 		// The feed already explains how to sign in again in place of the cards.
-		if v.feed.live && !v.feed.eligible && v.feed.notice != "" && status.AccountError == account.ExpiredSession {
+		if v.feed.ShowsAccountNotice() && status.AccountError == account.ExpiredSession {
 			status.AccountError = account.None
 		}
 	}
@@ -281,14 +278,14 @@ func (v *Client) Refresh() {
 			v.Catalog.Refresh()
 		}
 	case feedTab:
-		v.feed.publish()
+		v.feed.Publish()
 	}
 }
 
 func (v *Client) Render(status func() ClientStatus) {
 	context := gui.Current()
-	controls.FollowAppearance(context, v.UseBrandAccent)
-	context.Root().Style(style.Background(style.Transparent))
+	basic.FollowAppearance(context, v.UseBrandAccent)
+	context.Root().Style(basic.ClearBackground)
 	v.status = status
 	v.context = context
 	// MyGo emits KeyBack for a committed macOS swipe or a mouse back button.
@@ -299,8 +296,8 @@ func (v *Client) Render(status func() ClientStatus) {
 	})
 	v.query = gui.NewSignal("")
 	v.recent = gui.NewSignalFunc([]string(nil), slices.Equal[[]string])
-	v.feed.frame = gui.NewSignal(v.feed.snapshot())
-	gui.OnCleanup(func() { v.feed.frame = nil; v.recent = nil; v.query = nil })
+	v.feed.Mount()
+	gui.OnCleanup(func() { v.recent = nil; v.query = nil })
 	v.presentation = gui.NewSignal(v.snapshot())
 	v.setupSave()
 	v.setupToasts(context)
@@ -334,14 +331,14 @@ func (v *Client) Render(status func() ClientStatus) {
 				gui.Row().Key("client-body").Style(style.Width(body.width), style.Height(body.height)).Children(func() {
 					sidebar, sidebarWidth := v.sidebar(body.clientPane, body.height)
 					width := max(body.width-sidebarWidth, 1)
-					v.contentFocus = gui.Box().Focusable().TabStop(false).Style(style.Width(width), style.Height(body.height), style.Background(style.Palette.Background))
+					v.contentFocus = gui.Box().Focusable().TabStop(false).Style(style.Width(width), style.Height(body.height), basic.ContentBackground)
 					v.contentFocus.Children(func() {
 						v.renderPane(context, body.clientPane, width, body.height, func() bool {
 							return !context.FocusTakesText() && !toolbar.FocusWithin() && !sidebar.FocusWithin() && (v.popup == nil || !v.popup.Peek())
 						})
 						if body.tab != playerTab {
 							gui.Show(func() bool { return !context.Preferences().ReduceTransparency }, func() {
-								gui.Box().PassThrough(true).Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Width(width), style.Height(8)).Material(glass.ScrollEdge{})
+								basic.ScrollEdge(gui.Box().PassThrough(true).Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Width(width), style.Height(8)))
 							})
 						}
 					})
@@ -349,7 +346,7 @@ func (v *Client) Render(status func() ClientStatus) {
 			})
 			// A blocking close decision must remain available until resolved.
 			gui.Show(func() bool { return v.presentation.Get().keep }, func() {
-				gui.Button("保留登录并关闭").Key("client-keep-account-close").Style(style.Position(style.Absolute), style.Right(22), style.Bottom(22), style.Height(34)).OnClick(func() {
+				basic.Button("保留登录并关闭", basic.SecondaryAction).Key("client-keep-account-close").Style(style.Position(style.Absolute), style.Right(22), style.Bottom(22), style.Height(34)).OnClick(func() {
 					if v.snapshot().keep {
 						v.KeepAccountAndClose()
 						v.invalidate()
@@ -373,21 +370,17 @@ func (v *Client) renderPane(context *gui.Context, pane clientPane, width, height
 	case playerTab:
 		v.renderDetail(context, pane, width, height, shortcuts)
 	case feedTab:
-		v.feed.progress = v.localProgress()
-		v.feed.wake = v.Wake
-		v.feed.openCreator = v.OpenCreator
-		if v.SaveAction != nil {
-			v.feed.actions = v
-		}
-		v.feed.render(context, width, height, pane.closing)
+		options := v.cardOptions()
+		options.Progress = v.localProgress()
+		v.feed.Render(width, height, pane.closing, options)
 	case followingTab, laterTab, favoritesTab:
-		v.renderLibrary(context, width, height, pane.closing)
+		v.renderLibrary(width, height, pane.closing)
 	default:
 		if pane.catalog != nil {
 			pane.catalog.Wake = v.Wake
 			pane.catalog.Progress = v.localProgress()
 			pane.catalog.Recent = v.recentSearches
-			pane.catalog.Author = v.searchAuthor
+			pane.catalog.OpenCreator = v.OpenCreator
 			pane.catalog.SetQuery = func(query string) { v.query.Set(query); v.rememberSearch(query) }
 			pane.catalog.Render(context, width, height)
 		} else {
@@ -396,7 +389,7 @@ func (v *Client) renderPane(context *gui.Context, pane clientPane, width, height
 	}
 }
 
-func (v *Client) paintPlayer(c *gui.Context, player *View, width, height float32, full bool, shortcuts func() bool) {
+func (v *Client) paintPlayer(c *gui.Context, player *playerview.View, width, height float32, full bool, shortcuts func() bool) {
 	if player == nil || player != v.player || v.tab != playerTab {
 		return
 	}
@@ -405,11 +398,10 @@ func (v *Client) paintPlayer(c *gui.Context, player *View, width, height float32
 	// by view identity as well, while retaining the public child control keys.
 	gui.Box().Key(fmt.Sprintf("client-player-mount-%d", v.paneEpoch)).Style(style.Width(width), style.Height(height)).Children(func() {
 		id := v.navigation
-		player.back = func() { v.leavePlayer(id) }
-		if v.SaveAction != nil {
-			player.actions = v
-		}
-		player.render(c, max(width, 1), max(height, 1), shortcuts)
+		player.RenderEmbedded(c, width, height, playerview.Host{
+			Back: func() { v.leavePlayer(id) }, Shortcuts: shortcuts,
+			Actions: v.cardActions(), OpeningPreview: v.openingPreview,
+		})
 	})
 	if player == v.player && tab == v.tab && player.Fullscreen() == full {
 		v.mounted, v.mountedFullscreen = player, full
@@ -418,7 +410,7 @@ func (v *Client) paintPlayer(c *gui.Context, player *View, width, height float32
 
 func clientPlaceholder(width, height float32, text string) {
 	gui.Column().Style(style.Width(width), style.Height(height), style.Padding(24)).Children(func() {
-		gui.Text(text).Style(style.Width(max(width-48, 1)), style.FontSize(15), style.TextColor(style.Palette.TextMuted))
+		basic.Text(text).Style(style.Width(max(width-48, 1)), basic.Status, basic.SecondaryInk)
 	})
 }
 
@@ -440,69 +432,6 @@ func accountLabel(s ClientStatus) string {
 			return "已保存登录"
 		}
 		return "待确认"
-	}
-}
-
-func contentCode(err error) catalog.Code {
-	if err == nil {
-		return catalog.None
-	}
-	var code catalog.Code
-	if errors.As(err, &code) && code != catalog.None {
-		return code
-	}
-	return catalog.Unavailable
-}
-
-func contentMessage(code catalog.Code) string {
-	switch code {
-	case catalog.None:
-		return ""
-	case catalog.Invalid:
-		return "输入内容不符合要求，请检查后重试。"
-	case catalog.Unsupported:
-		return "暂不支持此类内容或链接。"
-	case catalog.Canceled:
-		return "请求已取消。"
-	case catalog.Timeout:
-		return "请求超时，请重试。"
-	case catalog.Network:
-		return "网络暂时不可用，请重试。"
-	case catalog.Restricted:
-		return "当前内容受限，暂时无法播放。"
-	case catalog.LoginRequired:
-		return "需要登录后才能查看此内容。"
-	case catalog.SessionExpired:
-		return "登录已失效，请重新登录。"
-	case catalog.VerificationRequired:
-		return "服务需要进一步验证。"
-	case catalog.RateLimited:
-		return "请求过于频繁，请稍后重试。"
-	case catalog.ServiceUnavailable:
-		return "服务暂时不可用，请稍后重试。"
-	case catalog.Closed:
-		return "当前内容会话已关闭。"
-	case catalog.QualityUnavailable:
-		return "所选画质暂不可用。"
-	default:
-		return "当前内容暂不可用，请重试。"
-	}
-}
-
-func playbackMessage(code playback.ErrorCode) string {
-	switch code {
-	case playback.Invalid:
-		return "当前无法执行此播放操作。"
-	case playback.Unsupported:
-		return "暂不支持当前媒体格式。"
-	case playback.Canceled:
-		return "播放操作已取消。"
-	case playback.Timeout:
-		return "播放加载超时，请重试。"
-	case playback.IsClosed:
-		return "播放已关闭。"
-	default:
-		return "播放暂时不可用，请重试。"
 	}
 }
 

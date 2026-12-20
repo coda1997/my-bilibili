@@ -2,7 +2,8 @@ package desktop
 
 import (
 	gui "github.com/egoist/mygo/ui"
-	"my-bilibili/internal/catalog"
+	"my-bilibili/internal/desktop/pages/browse"
+	playerview "my-bilibili/internal/desktop/pages/player"
 )
 
 // The native menu and keyboard navigation use the same targets as the
@@ -32,7 +33,7 @@ func (v *Client) CommandState(command Command) CommandState {
 	player := v.player
 	onPlayer := v.tab == playerTab && player != nil && v.PlayerVisible()
 	blocked := frame.Closing || v.save.target != nil && v.save.target.Peek() != nil || v.popup != nil && v.popup.Peek()
-	if onPlayer && (player.menuOpen() || player.seek.pressed || player.volume.pressed) {
+	if onPlayer && player.BlocksCommands() {
 		blocked = true
 	}
 	if command == Search {
@@ -53,14 +54,13 @@ func (v *Client) commandState(command Command, frame clientPresentation, onPlaye
 	case Sidebar:
 		return CommandState{Enabled: !frame.pane.full, Checked: sidebarWidth(frame.pane, v.context.Size().Peek().Width) > 0}
 	case Grid, List:
-		return CommandState{Enabled: v.tab == feedTab && (len(v.feed.cards) > 0 || v.feed.filter != 0), Checked: v.tab == feedTab && v.feed.list == (command == List)}
+		return CommandState{Enabled: v.tab == feedTab && v.feed.CanChangeLayout(), Checked: v.tab == feedTab && v.feed.List() == (command == List)}
 	case Refresh:
 		if v.tab == feedTab {
-			f := v.feed.snapshot()
-			return CommandState{Enabled: f.live && f.eligible && f.canRefresh && !f.pending && (f.phase == catalog.RecommendationReady || f.phase == catalog.RecommendationEmpty)}
+			return CommandState{Enabled: v.feed.CanRefresh()}
 		}
 		section := v.LibrarySection()
-		return CommandState{Enabled: section != 0 && v.library.state.Section == section && !v.library.state.Loading && v.LibraryAction != nil}
+		return CommandState{Enabled: section != 0 && v.library.State().Section == section && !v.library.State().Loading && v.LibraryAction != nil}
 	}
 	if !onPlayer {
 		return CommandState{}
@@ -68,13 +68,13 @@ func (v *Client) commandState(command Command, frame clientPresentation, onPlaye
 	state := player.Player.State()
 	switch command {
 	case PlayPause:
-		return CommandState{Enabled: usable(state), Checked: state.DesiredPlaying}
+		return CommandState{Enabled: playerview.Usable(state), Checked: state.DesiredPlaying}
 	case Mute:
-		return CommandState{Enabled: usable(state), Checked: state.Volume == 0}
+		return CommandState{Enabled: playerview.Usable(state), Checked: state.Volume == 0}
 	case Theater:
-		return CommandState{Enabled: player.RealContent && !frame.pane.full && !closed(state), Checked: player.theater}
+		return CommandState{Enabled: player.RealContent && !frame.pane.full && !playerview.Closed(state), Checked: player.Theater()}
 	case Danmaku:
-		return CommandState{Enabled: player.Danmaku != nil && !closed(state), Checked: player.Danmaku != nil && player.Danmaku.Settings().Visible}
+		return CommandState{Enabled: player.Danmaku != nil && !playerview.Closed(state), Checked: player.Danmaku != nil && player.Danmaku.Settings().Visible}
 	}
 	return CommandState{}
 }
@@ -98,21 +98,21 @@ func (v *Client) Perform(command Command) {
 	case Sidebar:
 		v.toggleSidebar()
 	case Grid, List:
-		v.feed.setList(command == List)
+		v.feed.SetList(command == List)
 	case Refresh:
 		if v.tab == feedTab {
-			v.feed.requestRefresh(v.feed.snapshot())
+			v.feed.Refresh()
 		} else {
-			v.doLibrary(v.library.state, LibraryAction{Refresh: true})
+			v.doLibrary(v.library.State(), browse.Action{Refresh: true})
 		}
 	case PlayPause:
-		v.player.action(v.player.Player.Toggle)
+		v.player.TogglePlayback()
 	case Mute:
-		v.player.action(v.player.Player.ToggleMute)
+		v.player.ToggleMute()
 	case Theater:
-		v.player.toggleTheater()
+		v.player.ToggleTheater()
 	case Danmaku:
-		v.player.toggleDanmaku()
+		v.player.ToggleDanmaku()
 	}
 	v.invalidate()
 }

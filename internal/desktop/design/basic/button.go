@@ -1,0 +1,141 @@
+package basic
+
+import (
+	"github.com/egoist/mygo/style"
+	gui "github.com/egoist/mygo/ui"
+	f "my-bilibili/internal/desktop/design/internal/foundation"
+)
+
+type ButtonRole uint8
+
+const (
+	SecondaryAction ButtonRole = iota
+	Primary
+	Destructive
+)
+
+func Button[V gui.StringValue](label V, role ButtonRole) gui.Element {
+	var button gui.Element
+	switch role {
+	case Primary:
+		button = gui.PrimaryButton(label)
+	case Destructive:
+		button = gui.Button(label).Style(Danger)
+	default:
+		button = gui.Button(label)
+	}
+	return button.Style(style.Height(f.ControlHeight), style.Radius(f.PanelRadius), style.BorderWidth(0), f.Emphasis, f.Highlight)
+}
+
+// Action is the focusable, keyboard-activatable base for composite buttons.
+// A variant determines the whole hit area and interaction feedback.
+type ActionKind uint8
+
+const (
+	Inline ActionKind = iota
+	Card
+	Pill
+	Chip
+	ToolbarAction
+	MediaAction
+	MediaIcon
+	MediaRetry
+	OverlayAction
+	Destination
+	SidebarAction
+	AccountAction
+)
+
+func Action(kind ActionKind) gui.Element {
+	el := gui.ButtonBase().Style(style.Align(style.Center), style.Justify(style.Center))
+	switch kind {
+	case MediaAction, MediaIcon, MediaRetry:
+		el.Style(style.Height(f.ControlHeight), style.Radius(14), f.Highlight, style.Hover(style.Background(f.White.Alpha(.16))), style.Pressed(style.Background(f.White.Alpha(.25))))
+		switch kind {
+		case MediaIcon:
+			el.Style(style.Width(f.ControlHeight))
+		case MediaRetry:
+			el.Style(style.Size(68, f.SmallHeight), style.Gap(5), style.Background(f.White.Alpha(.15)), style.Hover(style.Background(f.White.Alpha(.22))), style.Pressed(style.Background(f.White.Alpha(.30))))
+		default:
+			el.Style(style.PaddingX(4), style.MinWidth(28))
+		}
+	case OverlayAction:
+		el.Style(style.Size(30), style.Radius(15), f.Highlight, style.Background(f.Media.Alpha(.72)), style.Hover(style.Background(f.OverlayHover)), style.Pressed(style.Background(f.OverlayPressed)))
+	case Card:
+		el.Style(style.Justify(style.Start), style.Radius(f.ItemRadius), f.Interaction)
+	case Destination:
+		el.Style(style.Justify(style.Start), style.Radius(f.ItemRadius), style.PaddingX(10), SubtleBackground, f.Interaction)
+	case Pill:
+		el.Style(style.Height(f.ControlHeight), style.Radius(f.PanelRadius), style.PaddingX(12), style.Gap(f.ControlGap), SubtleBackground, f.Interaction)
+	case Chip:
+		el.Style(style.Height(30), style.PaddingX(10), style.Radius(15), f.Interaction)
+	case ToolbarAction:
+		el.Style(style.Size(f.GroupHeight), style.Radius(f.GroupHeight/2), SubtleBackground, f.Interaction)
+	case SidebarAction:
+		el.Style(style.Height(f.ControlHeight), style.Radius(f.ItemRadius), style.PaddingX(12), style.Justify(style.Start), style.Gap(10), f.Interaction)
+	case AccountAction:
+		el.Style(style.Height(36), style.PaddingX(5), style.Gap(9), style.Radius(12), f.Interaction)
+	default:
+		el.Style(style.Cursor(style.CursorPointer), style.Radius(6), f.Interaction)
+	}
+	return el
+}
+
+func IconButton(key, label string, icon *gui.SVG) gui.Element {
+	b := Action(Inline).Key(key).Label(label).Tooltip(label).Style(style.Size(f.ControlHeight), style.Radius(f.PanelRadius))
+	b.Children(func() { Icon(icon, f.IconSize, PrimaryInk) })
+	return b
+}
+
+func MediaIconButton(key string, label func() string, icon func() *gui.SVG) gui.Element {
+	button := Action(MediaIcon).Key(key).Label(label)
+	button.Children(func() { Icon(icon, f.IconSize, OnMedia) })
+	return button
+}
+
+func MediaButton(key string, label func() string) gui.Element {
+	button := Action(MediaAction).Key(key).Label(label)
+	button.Children(func() { Text(label, Emphasis, OnMedia) })
+	return button
+}
+
+func Segment(selected func() bool) gui.Element {
+	return gui.ButtonBase().AccessSelected(selected).Style(style.Height(f.SmallHeight), style.Radius(f.SmallHeight/2), style.Align(style.Center), style.Justify(style.Center), f.Highlight,
+		style.Dynamic(func() style.Attr {
+			if selected() {
+				return style.Of(style.Background(f.Selection), style.FontWeight(style.Semibold))
+			}
+			return f.Interaction
+		}))
+}
+
+func SidebarButton(active bool) gui.Element {
+	b := Action(SidebarAction).Role(gui.RoleTab).AccessSelected(active)
+	if active {
+		b.Style(style.Background(f.RailSelection), style.FontWeight(style.Semibold))
+	}
+	return b
+}
+
+func Selectable(selected func() bool) style.Attr {
+	return style.Dynamic(func() style.Attr {
+		if selected() {
+			return style.Of(style.Background(f.Selection), PrimaryInk, style.FontWeight(style.Semibold))
+		}
+		return PrimaryInk
+	})
+}
+
+func LabeledIconButton(label string, icon *gui.SVG, overlay bool) gui.Element {
+	if overlay {
+		button := Action(OverlayAction).Label(label)
+		button.Children(func() { Icon(icon, 17, OnMedia) })
+		return button
+	}
+	button := Action(Pill).Label(label).Style(style.Height(30), style.PaddingX(10), style.Gap(5))
+	button.Children(func() {
+		Icon(icon, 17, PrimaryInk)
+		Text(label)
+	})
+	return button
+}

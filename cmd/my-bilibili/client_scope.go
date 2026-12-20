@@ -8,8 +8,8 @@ import (
 	"my-bilibili/internal/adapters/bilibili/transport"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/desktop"
-	catalogview "my-bilibili/internal/desktop/catalog"
 	"my-bilibili/internal/desktop/covers"
+	catalogview "my-bilibili/internal/desktop/pages/catalog"
 )
 
 type clientScope struct {
