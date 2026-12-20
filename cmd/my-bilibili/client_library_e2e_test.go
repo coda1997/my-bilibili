@@ -156,7 +156,15 @@ func TestSaveFromRecommendationsAndPlayer(t *testing.T) {
 	click("从周末片单移除")
 	visible("已从「周末片单」移除")
 	closeMenu()
-	click("稍后再看 · 原创测试视频 02")
+	// Related videos load independently of the current video's save menu.
+	const watchLater = "稍后再看 · 原创测试视频 02"
+	waitCore(t, c, func() bool {
+		a.syncViews()
+		ui.Frame()
+		_, ready := ui.Find(watchLater)
+		return ready
+	})
+	click(watchLater)
 	visible("已在稍后再看")
 	click("移出稍后再看")
 	visible("已移出稍后再看")

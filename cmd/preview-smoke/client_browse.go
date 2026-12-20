@@ -66,6 +66,23 @@ func restoredBrowse(before, after browseViewport, card string) bool {
 	return after.focus == card && after.anchor == before.anchor && math.Abs(before.offset-after.offset) <= 1
 }
 
+func (c *client) clientWindowUntil(ctx context.Context, id int, width, height float64) (window, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	for {
+		w, err := c.identify(ctx)
+		if err != nil {
+			return window{}, err
+		}
+		if w.ID == id && math.Abs(w.ContentBounds.Width-width) <= 1 && math.Abs(w.ContentBounds.Height-height) <= 1 {
+			return w, nil
+		}
+		if err = wait(ctx, 25*time.Millisecond); err != nil {
+			return window{}, err
+		}
+	}
+}
+
 func (c *client) browseTreeUntil(ctx context.Context, matched func(treeResult) bool) (treeResult, error) {
 	return c.clientTreeUntil(ctx, 5*time.Second, matched)
 }

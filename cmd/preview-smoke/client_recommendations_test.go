@@ -184,7 +184,7 @@ func TestRecommendationsWindowUntilWaitsForTargetBoundsAndIdentity(t *testing.T)
 				c.window, c.clientMode = 1, true
 				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 				defer cancel()
-				w, err := c.recommendationsWindowUntil(ctx, 1, target.width, target.height)
+				w, err := c.clientWindowUntil(ctx, 1, target.width, target.height)
 				want := samples[len(samples)-1].ContentBounds
 				if err != nil || w.ID != 1 || w.ContentBounds.Width != want.Width || w.ContentBounds.Height != want.Height {
 					t.Fatal("resize did not return the settled original window", w, err)
@@ -207,7 +207,7 @@ func TestRecommendationsWindowUntilHonorsParentDeadline(t *testing.T) {
 			c.window, c.clientMode = 1, true
 			ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
 			defer cancel()
-			if _, err := c.recommendationsWindowUntil(ctx, 1, target[0], target[1]); !errors.Is(err, context.DeadlineExceeded) {
+			if _, err := c.clientWindowUntil(ctx, 1, target[0], target[1]); !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatal("unsettled resize escaped parent deadline", err)
 			}
 			if trace.count("windows", "") == 0 {
@@ -230,7 +230,7 @@ func TestRecommendationsWindowUntilUsesOneFiveSecondBudget(t *testing.T) {
 	conn := &noticeDeadlineConn{Conn: c.conn}
 	c.conn, c.callLimit, c.clientMode = conn, 10*time.Second, true
 	start := time.Now()
-	if _, err := c.recommendationsWindowUntil(context.Background(), 1, 1120, 760); err == nil || err.Error() != "automation windows rejected (failed)" {
+	if _, err := c.clientWindowUntil(context.Background(), 1, 1120, 760); err == nil || err.Error() != "automation windows rejected (failed)" {
 		t.Fatal("controlled identify failure was hidden", err)
 	}
 	if len(conn.deadlines) != 2 {
@@ -249,7 +249,7 @@ func TestRecommendationsWindowUntilPropagatesIdentifyError(t *testing.T) {
 	c, trace := popupClient(t, func(request popupRequest) map[string]any {
 		return map[string]any{"error": map[string]any{"code": "failed"}}
 	})
-	if _, err := c.recommendationsWindowUntil(context.Background(), 1, 1120, 760); err == nil || err.Error() != "automation windows rejected (failed)" {
+	if _, err := c.clientWindowUntil(context.Background(), 1, 1120, 760); err == nil || err.Error() != "automation windows rejected (failed)" {
 		t.Fatal("identify error was hidden", err)
 	}
 	if trace.count("windows", "") != 1 {

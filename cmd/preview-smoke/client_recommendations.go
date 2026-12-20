@@ -224,23 +224,6 @@ func recommendationsClosed(o clientObserved) bool {
 	return o.Closed && o.PendingOwners == 0 && o.FeedPhase == "closed" && o.FeedActive == 0 && o.FeedCalls == 2 && o.SearchCalls == 0
 }
 
-func (c *client) recommendationsWindowUntil(ctx context.Context, id int, width, height float64) (window, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	for {
-		w, err := c.identify(ctx)
-		if err != nil {
-			return window{}, err
-		}
-		if w.ID == id && math.Abs(w.ContentBounds.Width-width) <= 1 && math.Abs(w.ContentBounds.Height-height) <= 1 {
-			return w, nil
-		}
-		if err = wait(ctx, 25*time.Millisecond); err != nil {
-			return window{}, err
-		}
-	}
-}
-
 func recommendationsWideLayout(tree treeResult, w window) bool {
 	bar, barErr := uniqueNode(tree.Nodes, "client-toolbar")
 	grid, gridErr := uniqueNode(tree.Nodes, browseGridKey)
@@ -280,7 +263,7 @@ func (c *client) clientRecommendationsScene(ctx context.Context, dir string, r *
 	if err = c.act(ctx, "e2e-wide"); err != nil {
 		return err
 	}
-	w, err := c.recommendationsWindowUntil(ctx, c.window, 1120, 760)
+	w, err := c.clientWindowUntil(ctx, c.window, 1120, 760)
 	if err != nil {
 		return fmt.Errorf("recommendations wide native window unavailable: %w", err)
 	}
@@ -395,7 +378,7 @@ func (c *client) clientRecommendationsScene(ctx context.Context, dir string, r *
 	if err = c.act(ctx, "e2e-narrow"); err != nil {
 		return err
 	}
-	compact, err := c.recommendationsWindowUntil(ctx, w.ID, 800, 600)
+	compact, err := c.clientWindowUntil(ctx, w.ID, 800, 600)
 	if err != nil {
 		return fmt.Errorf("recommendation resize changed owned window or missed 800x600: %w", err)
 	}

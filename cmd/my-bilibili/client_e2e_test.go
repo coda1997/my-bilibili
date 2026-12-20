@@ -255,15 +255,30 @@ func (s *initiallyLockedHistory) Acquire() error {
 }
 
 func TestLateHistoryProtectsPreviousVisit(t *testing.T) {
-	t.Run("slow load", func(t *testing.T) { checkLateHistory(t, false) })
-	t.Run("lock recovery", func(t *testing.T) { checkLateHistory(t, true) })
+	t.Run("slow load", func(t *testing.T) { checkLateHistory(t, false, catalog.LibraryVideo{}, "101") })
+	t.Run("lock recovery", func(t *testing.T) { checkLateHistory(t, true, catalog.LibraryVideo{}, "101") })
+	for _, tc := range []struct {
+		name      string
+		watchedAt int64
+		wantPart  catalog.PartID
+	}{
+		{"newer cloud visit", 101, "102"},
+		{"newer device visit", 99, "101"},
+		{"same timestamp", 100, "101"},
+		{"watch later", 0, "101"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			item := catalog.LibraryVideo{Part: "102", Position: time.Second, WatchedAt: tc.watchedAt}
+			checkLateHistory(t, false, item, tc.wantPart)
+		})
+	}
 }
 
-func checkLateHistory(t *testing.T, locked bool) {
+func checkLateHistory(t *testing.T, locked bool, item catalog.LibraryVideo, wantPart catalog.PartID) {
 	h := newCoreHarness(t, false)
 	c := h.core
 	const id = "BV0000000001"
-	h.historyStore.records = []history.Record{{Ref: catalog.PartRef{Video: id, Part: "101"}, Title: "Sample", PartTitle: "First", Position: 19 * time.Second, Duration: 30 * time.Second, UpdatedAt: time.Now().UTC()}}
+	h.historyStore.records = []history.Record{{Ref: catalog.PartRef{Video: id, Part: "101"}, Title: "Sample", PartTitle: "First", Position: 19 * time.Second, Duration: 30 * time.Second, UpdatedAt: time.Unix(100, 0).UTC()}}
 	gate := make(chan struct{})
 	defer func() {
 		if gate != nil {
@@ -280,12 +295,21 @@ func checkLateHistory(t *testing.T, locked bool) {
 		t.Fatal(err)
 	}
 	waitCore(t, c, func() bool { return !c.account.Snapshot().Busy && c.group != nil })
-	if err := c.OpenEntry(catalog.Entry{Kind: catalog.BVEntry, ID: id}); err != nil {
+	entry := catalog.Entry{Kind: catalog.BVEntry, ID: id}
+	if item.Part == "" {
+		err = c.OpenEntry(entry)
+	} else {
+		err = c.openWithProgress(entry, item)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	waitCore(t, c, func() bool {
 		return c.group.video != nil && c.group.video.session.State().Playback.State == playback.Playing
 	})
+	if state := c.group.video.session.State(); item.Part != "" && (state.PlaybackPart != item.Part || state.Playback.Position != item.Position) {
+		t.Fatalf("opened part %s at %s, want %s at %s", state.PlaybackPart, state.Playback.Position, item.Part, item.Position)
+	}
 	h.opener.engines[0].state.Position = 2 * time.Second
 	waitCore(t, c, func() bool { return c.group.video.session.State().Playback.Position == 2*time.Second })
 	close(gate)
@@ -298,7 +322,14 @@ func checkLateHistory(t *testing.T, locked bool) {
 	}
 	c.RequestClose(false)
 	waitCore(t, c, func() bool { return c.closed })
-	if got := h.historyStore.snapshot()[0].Position; got != 19*time.Second {
-		t.Fatalf("late load overwrote progress with %s", got)
+	got := h.historyStore.snapshot()
+	if wantPart == "102" {
+		if len(got) != 2 || got[0].Ref.Part != "102" || got[0].Position != 2*time.Second {
+			t.Fatalf("newer cloud visit did not save progress after recovery: %+v", got)
+		}
+		got = got[1:]
+	}
+	if len(got) != 1 || got[0].Ref.Part != "101" || got[0].Position != 19*time.Second {
+		t.Fatalf("late load overwrote the previous visit: %+v", got)
 	}
 }

@@ -43,11 +43,14 @@ func (c *clientCore) observeHistory(v *clientVideo) {
 	if c.history.Status().Phase != history.Ready {
 		return
 	}
-	// If history recovered only after selecting a part, don't jump during
-	// playback or let an unresumed visit replace a later saved position.
+	// A late load must use the same device vs. cloud ordering as initial
+	// selection. Only protect device progress if it would have won there.
 	if v.lateHistory {
-		previous, ok := c.history.ResumeTarget(catalog.LibraryVideo{Summary: catalog.Summary{ID: s.Video.ID}})
-		if ok && s.WatchSequence == 1 && (previous.Part != s.PlaybackPart || previous.Completed || s.Playback.Position < previous.Position) {
+		previous, local := c.history.ResumeTarget(catalog.LibraryVideo{
+			Summary:   catalog.Summary{ID: s.Video.ID},
+			WatchedAt: v.cloudWatchedAt,
+		})
+		if local && s.WatchSequence == 1 && (previous.Part != s.PlaybackPart || previous.Completed || s.Playback.Position < previous.Position) {
 			return
 		}
 		v.lateHistory = false
