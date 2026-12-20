@@ -234,7 +234,7 @@ func (v *View) danmakuMenu(current *gui.Signal[playerPresentation], closing func
 				v.Refresh()
 			})
 			if v.RealContent {
-				gui.Dynamic(func() { v.danmakuStatus(current.Get()) })
+				gui.Dynamic(func() { v.danmakuStatus(current.Get(), danmakuview.ControlsWidth(compact)) })
 			}
 		})
 	})

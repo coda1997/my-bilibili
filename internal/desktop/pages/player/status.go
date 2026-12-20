@@ -81,7 +81,7 @@ func (v *View) status(frame playerPresentation, width float32) {
 	})
 }
 
-func (v *View) danmakuStatus(frame playerPresentation) {
+func (v *View) danmakuStatus(frame playerPresentation, width float32) {
 	if frame.danmakuError == catalog.None && frame.prefetchError == catalog.None {
 		return
 	}
@@ -100,9 +100,9 @@ func (v *View) danmakuStatus(frame playerPresentation) {
 	default:
 		message += "。" + feedback.ContentMessage(code)
 	}
-	gui.Column().Key("client-danmaku-status").Style(style.Width(240), style.PaddingTop(2), style.Gap(8)).Children(func() {
+	gui.Column().Key("client-danmaku-status").Style(style.Width(width), style.PaddingTop(2), style.Gap(6)).Children(func() {
 		basic.Divider()
-		gui.Row().Style(style.Width(240), style.Gap(10), style.Align(style.Center)).Children(func() {
+		gui.Row().Style(style.Width(width), style.Gap(10), style.Align(style.Center)).Children(func() {
 			basic.Text(message).Key(key).Style(style.Width(0), style.Grow(1), basic.Caption)
 			retry := basic.Action(basic.MediaRetry).Key("client-retry-danmaku").Label("重试弹幕").Disabled(Closed(frame.State) || !frame.retryDanmaku)
 			retry.Children(func() {

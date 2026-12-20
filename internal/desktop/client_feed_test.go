@@ -329,7 +329,7 @@ func TestDanmakuErrorPopupFitsBetweenToolbarAndSeekBar(t *testing.T) {
 		if panel.Y < video.Y || panel.Y+panel.H > seek.Y {
 			t.Fatalf("%d: popup %+v outside video top %v and seek %v", width, panel, video.Y, seek.Y)
 		}
-		for _, label := range []string{"显示弹幕", "弹幕不透明度", "弹幕字号", "弹幕滚动速度", "重试弹幕"} {
+		for _, label := range []string{"显示弹幕", "弹幕不透明度", "弹幕字号", "弹幕滚动速度", "当前弹幕加载未完成。网络暂时不可用，请重试。", "重试弹幕"} {
 			control := rect(t, h.harness, label)
 			if control.Y < panel.Y || control.Y+control.H > panel.Y+panel.H || control.X < panel.X || control.X+control.W > panel.X+panel.W {
 				t.Fatalf("%s clipped: %+v inside %+v", label, control, panel)
