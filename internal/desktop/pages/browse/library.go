@@ -127,7 +127,7 @@ func (l *Library) Render(width, height float32, closing bool, opts LibraryOption
 		const header = 44
 		gui.Row().Style(style.Width(width), style.Height(header), style.PaddingX(video.Padding), style.Align(style.Center), style.Gap(8)).Children(func() {
 			if state.Section == catalog.CloudHistory {
-				basic.Text("B 站历史 · 只读").Style(basic.Secondary)
+				basic.Text(opts.Title + " · 只读").Style(basic.Secondary)
 			}
 			if page != nil && len(page.Folders) > 0 {
 				opts.folderMenu(state, width, busy)
@@ -224,7 +224,7 @@ func (l *Library) Render(width, height float32, closing bool, opts LibraryOption
 		g.open = func(entry catalog.Entry) error {
 			return opts.Do(state, Action{Video: catalog.VideoID(entry.ID)})
 		}
-		g.renderGrid(width, max(1, remaining), busy, opts.CardOptions, nil)
+		g.renderGrid(opts.Title+"列表", width, max(1, remaining), busy, opts.CardOptions, nil)
 	})
 }
 

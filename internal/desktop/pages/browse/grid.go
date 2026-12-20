@@ -118,7 +118,7 @@ func (g *grid) VisibleCoverIDs() []string {
 	return ids
 }
 
-func (g *grid) renderGrid(width, height float32, closing bool, options CardOptions, onError func(catalog.Code)) {
+func (g *grid) renderGrid(label string, width, height float32, closing bool, options CardOptions, onError func(catalog.Code)) {
 	columns, cardWidth, cardHeight, coverHeight := video.Dimensions(width, g.list)
 	pitch := cardHeight + video.Gap
 	if g.scroll == nil {
@@ -153,7 +153,7 @@ func (g *grid) renderGrid(width, height float32, closing bool, options CardOptio
 		}
 	}
 	grid := gui.ScrollView().Key("client-recommendation-grid").Style(style.Width(width), style.Height(height), style.Padding(video.GridTop, video.Padding, video.Padding, video.Padding),
-		style.Gap(video.Gap)).TrackScroll(g.scroll).Label("推荐视频列表")
+		style.Gap(video.Gap)).TrackScroll(g.scroll).Label(label)
 	if g.focusFallback {
 		g.focusFallback = false
 		grid.AutoFocus()

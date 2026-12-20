@@ -126,10 +126,10 @@ func (c *clientCore) feedNotice() string {
 		return "正在关闭客户端。"
 	}
 	if s.Busy {
-		return "账号操作正在进行，推荐暂不可用。你仍可前往「发现」搜索或打开视频。"
+		return "账号操作正在进行，推荐暂不可用。你仍可在「视频搜索」中输入关键词或粘贴链接。"
 	}
 	if s.Unsaved || s.Error == account.Storage {
-		return "登录存储操作尚未完成，请先在账号页处理。你仍可前往「发现」搜索视频。"
+		return "登录存储操作尚未完成，请先在账号页处理。你仍可使用「视频搜索」。"
 	}
 	if s.Phase == account.VerifyFailed {
 		return "暂时无法确认登录状态，请重试。"
@@ -140,7 +140,7 @@ func (c *clientCore) feedNotice() string {
 	if s.Phase == account.SignedIn {
 		return "正在切换账号，请稍候。"
 	}
-	return "推荐暂不可用，请在账号页确认登录状态，或前往「发现」搜索视频。"
+	return "推荐暂不可用，请在账号页确认登录状态，或使用「视频搜索」。"
 }
 
 func (c *clientCore) collectFeedMetrics() {

@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-Install Git and the exact Go version in `go.mod` (currently 1.27.3), and make
+Install Git and the exact Go version in `go.mod` (currently 1.27.5), and make
 both available on PATH. Installation/global shell changes require the user's
 permission. Do not silently download a different toolchain to make a check pass.
 
@@ -33,10 +33,9 @@ git status --short --branch
 git rev-parse HEAD
 ```
 
-The original macOS checkout has an optional, ignored, checksum-verified
-`.agent/toolchains/go1.27.3/bin/go`. If it exists on that machine, a temporary
-`export PATH="$PWD/.agent/toolchains/go1.27.3/bin:$PATH"` enables it. A fresh
-clone or worktree does not contain it; do not copy this macOS binary to Windows.
+If `go version` reports an older release, check which `go` comes first on
+PATH. The original macOS bootstrap under `.agent/toolchains/` predates the
+current pin. Use `/opt/homebrew/bin/go` on the development Mac.
 If tooling is absent, report the prerequisite and stop rather than inventing
 test results. `gh` is needed only for GitHub operations, not local Go checks.
 

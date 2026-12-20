@@ -216,7 +216,7 @@ func (g *Feed) Render(width, height float32, closing bool, options CardOptions) 
 			if view.notice {
 				gridHeight -= 40
 			}
-			g.renderGrid(width, max(1, gridHeight), closing, options, func(code catalog.Code) {
+			g.renderGrid("推荐视频列表", width, max(1, gridHeight), closing, options, func(code catalog.Code) {
 				g.error = code
 				g.Publish()
 			})

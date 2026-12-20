@@ -175,8 +175,10 @@ func TestHistorySourcesShareNavigationAndReturnToPlayer(t *testing.T) {
 	h.client.LibraryAction = func(browse.State, browse.Action) error { return nil }
 	h.client.SetRecommendations(liveGridCards(1), shellCovers{}, nil)
 	h.ui.Frame()
-	if _, exists := h.ui.Find("云历史"); exists {
-		t.Fatal("duplicate history item in the sidebar")
+	for _, label := range []string{"云历史", "B 站历史"} {
+		if _, exists := h.ui.Find(label); exists {
+			t.Fatal("duplicate history item in the sidebar", label)
+		}
 	}
 	h.openPlayer(h.view)
 	click(t, h.harness, "历史")
