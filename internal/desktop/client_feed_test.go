@@ -63,8 +63,9 @@ func TestLiveRecommendationStatesAvailabilityAndControls(t *testing.T) {
 			t.Fatal("blocked control shown", label)
 		}
 	}
-	set(false, "已登录账号的推荐暂未开放，请前往发现。")
-	if len(h.client.VisibleCoverIDs()) != 0 || !h.ui.HasText("已登录账号的推荐暂未开放") {
+	const notice = "正在切换账号，请稍候。"
+	set(false, notice)
+	if len(h.client.VisibleCoverIDs()) != 0 || !h.ui.HasText(notice) {
 		t.Fatal("ineligible notice/cover isolation")
 	}
 	if !access(t, h.harness, "推荐").Selected {
@@ -174,6 +175,29 @@ func TestFeedLayoutSwitchKeepsFirstVisibleVideo(t *testing.T) {
 	}
 }
 
+func TestLibraryListAccessibleNameFollowsSection(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	h.client.LibraryAction = func(browse.State, browse.Action) error { return nil }
+	page := &catalog.LibraryPage{Videos: []catalog.LibraryVideo{{Summary: liveGridCards(1)[0]}}}
+	for _, tc := range []struct {
+		tab     clientRoute
+		section catalog.LibrarySection
+		label   string
+	}{
+		{followingTab, catalog.Following, "关注动态列表"},
+		{favoritesTab, catalog.Favorites, "我的收藏列表"},
+		{laterTab, catalog.WatchLater, "稍后再看列表"},
+		{cloudTab, catalog.CloudHistory, "B 站历史列表"},
+	} {
+		h.client.show(tc.tab)
+		h.client.SetLibrary(browse.State{Section: tc.section, Page: page, Number: 1, Covers: shellCovers{}})
+		h.ui.Frame()
+		if list, ok := h.ui.AccessNamed(tc.label); !ok || list.Offscreen {
+			t.Errorf("missing visible list named %q", tc.label)
+		}
+	}
+}
+
 func TestLibraryTabRestoresScrollOnlyWithinScope(t *testing.T) {
 	h := newClientHarness(t, 800, 600)
 	h.client.LibraryAction = func(browse.State, browse.Action) error { return nil }
@@ -187,7 +211,7 @@ func TestLibraryTabRestoresScrollOnlyWithinScope(t *testing.T) {
 		h.ui.Frame()
 	}
 	favorites()
-	grid := rect(t, h.harness, "推荐视频列表")
+	grid := rect(t, h.harness, "我的收藏列表")
 	h.ui.Scroll(gui.Point{X: grid.X + 60, Y: grid.Y + 80}, 0, 620)
 	h.ui.Frame()
 	before := h.client.VisibleCoverIDs()[0]

@@ -4,13 +4,10 @@ A Go desktop Bilibili client with macOS as the required platform and Windows
 as P2 / nice-to-have, and an experiment in
 spec-driven, independently reviewed agent development.
 
-The macOS developer app restores a saved Bilibili account from Keychain. Search
-for an ordinary user-uploaded video or open its BV/av identifier or canonical
-link, choose a part and an available quality, and watch with Chinese danmaku.
-Local history lets you continue the same part after restarting the app. The
-[real playback report](reports/0039-p0-real-client.md) covers the earlier
-account run; the [repair report](reports/0040-p0-focused-repair.md) records
-the offline checks and native fixture results for the corrected build.
+Browse recommendations, search for user-uploaded videos and watch with Chinese
+danmaku. Choose a part and quality, then resume from local history after restarting
+the app. Sign in to browse followed creators' videos, manage favorites and
+Watch Later, and view your Bilibili watch history.
 
 ## Start here
 
@@ -25,13 +22,17 @@ the offline checks and native fixture results for the corrected build.
 
 ## Run the macOS developer app
 
-On the development Mac, unzip the verified developer bundle and open
-`my-bilibili.app`. The normal app uses the real service. If it already has a
-saved session it restores it automatically; otherwise sign in from the account
-pane. Use **发现** to search or open a video and **历史** to continue watching.
-History lives on this Mac; searches and playback do not post anything to Bilibili.
-If you change quality while a saved position is being restored, the new
-quality resumes from that same position.
+On the development Mac, open `my-bilibili.app` to connect to Bilibili. The app
+restores a saved session from Keychain. To sign in by QR code, open **账号**.
+
+- Use **视频搜索** or the toolbar search field to enter keywords, a BV/av
+  identifier or a canonical video link.
+- Open **历史** and choose **本机** for progress saved on this Mac or **B 站**
+  for read-only cloud history. The app saves playback progress on this Mac
+  only. When resuming from Bilibili history, it uses the more recent visit.
+  Changing quality during resume keeps the saved position.
+- Use **我的收藏** and **稍后再看** to find saved videos. Adding or removing
+  a video from either list updates your Bilibili account.
 
 The bundle needs the existing development libmpv installation described in
 [the runtime boundary](internal/previewbundle/bundle.go). It is not a portable
@@ -39,7 +40,9 @@ installer. To build a fresh bundle on that Mac from the repository root:
 
 ```sh
 export GOTOOLCHAIN=local GOWORK=off
-go run ./cmd/package-preview -output "$PWD/my-bilibili.app" && open ./my-bilibili.app
+mkdir -p dist &&
+  go run ./cmd/package-preview -output "$PWD/dist/my-bilibili.app" &&
+  open ./dist/my-bilibili.app
 ```
 
 The packager signs and verifies the app with the Mac's Apple Development
@@ -50,8 +53,9 @@ and pass the same `-sign <SHA-1 fingerprint>` on each build. For a temporary
 build without a developer certificate, pass `-sign -`. The `-e2e` automation
 bundle always skips developer signing.
 
-The output path must not already exist. For the offline preview, quit the app
-and run `./my-bilibili.app/Contents/MacOS/my-bilibili --fixture`.
+The packager requires a fresh output path. For another build, choose a new
+`.app` name under `dist/`. To run the offline preview, quit the app and run
+`./dist/my-bilibili.app/Contents/MacOS/my-bilibili --fixture`.
 
 ## Preview desktop components
 
@@ -78,14 +82,14 @@ the client benchmarks.
 
 ## Prerequisites
 
-Install Git and Go 1.27.3, the version pinned in `go.mod`, and put both on PATH.
+Install Git and Go 1.27.5, the version pinned in `go.mod`, and put both on PATH.
 The module name remains local (`my-bilibili`); it is not a published library
-import path. The desktop client and playback experiments share the mygo 1.0
+import path. The desktop client and playback experiments share the MyGo 1.0
 beta pinned in `go.mod`/`go.sum`. The development check also uses Goldmark and
 YAML v3 to validate the repository's agent Markdown
 and skill frontmatter; product packages do not import those parsers. Initial module
-download needs network access. The current macOS checkout uses the owner's global
-Homebrew Go at `/opt/homebrew/bin/go`; its local toolchain is only a backup.
+download needs network access. On the development Mac, use Homebrew Go at
+`/opt/homebrew/bin/go`. Check `go version` before running the commands below.
 See [testing](docs/testing.md#prerequisites) for Windows and fresh-clone setup.
 Explicit native experiment commands are in
 [the experiment guide](experiments/playback/cmd/README.md); ordinary Go tests
@@ -104,17 +108,6 @@ this is a testing requirement, not a production cgo dependency.
 
 General agent workflows use the `pstack` plugin enabled in `.claude/settings.json`.
 In a fresh environment, install `pstack` and run `/pstack:setup-pstack` once.
-
-The initial macOS bootstrap also preserves a checksum-verified local toolchain
-under the ignored `.agent/toolchains/go1.27.3/` directory. It is not included in
-fresh clones and is not portable to other OSes. If it exists on this checkout,
-enable it for the current shell without changing system configuration:
-
-```sh
-export PATH="$PWD/.agent/toolchains/go1.27.3/bin:$PATH"
-```
-
-Local toolchain provenance is recorded in `.agent/environment.json`.
 
 ## Start or resume recorded work
 

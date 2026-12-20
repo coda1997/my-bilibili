@@ -17,9 +17,11 @@ type buildTarget struct {
 }
 
 var ciBuildTargets = []buildTarget{
+	{"darwin", "amd64", "0"},
 	{"darwin", "arm64", "0"}, {"darwin", "arm64", "1"},
 	{"linux", "amd64", "0"}, {"linux", "amd64", "1"},
 	{"windows", "amd64", "0"}, {"windows", "amd64", "1"},
+	{"windows", "arm64", "0"},
 }
 
 type listedPackage struct {
@@ -111,7 +113,6 @@ func listPackagesJSON(t *testing.T, target buildTarget, args ...string) []listed
 
 // Inspect the complete dependency graph (including test files), so a business
 // package cannot hide a native/UI/transport dependency behind a helper or test.
-// Evaluate each CI target's build tags with and without cgo.
 func TestBusinessDependencyBoundary(t *testing.T) {
 	roots := []string{
 		"my-bilibili/internal/catalog",

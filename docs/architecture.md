@@ -28,11 +28,14 @@ Do not create empty packages for every imagined future feature.
 
 Business modules must not import UI types, platform handles, database drivers,
 or Bilibili transport DTOs. Cross-module dependencies must be explicit.
-`internal/architecture` checks the plain business boundary across `catalog`,
-`app`, `playback`, `danmaku`, and `history` (including test files) on all six
-CI build targets, prevents `internal/account` and its tests from depending on
-`net/http/...` or nonstandard packages, and prevents product packages and tests
-from depending on `experiments/`.
+[Dependency tests](../internal/architecture/imports_test.go) check the plain
+business boundary across `catalog`, `app`, `playback`, `danmaku` and `history`,
+including their tests. They also keep `experiments/` out of product imports.
+The [account check](../internal/architecture/account_imports_test.go) rejects
+`net/http`, its subpackages and nonstandard packages. These checks cover all
+four [CI cross-build targets](testing.md#desktop-and-platform-checks) with
+cgo disabled, Linux amd64 with cgo off and on, and the cgo-enabled builds
+for Darwin arm64 and Windows amd64.
 
 ## Packages
 

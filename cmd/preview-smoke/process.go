@@ -46,9 +46,6 @@ func childEnvironment(in []string, socket, scenario string) []string {
 	}
 	return env
 }
-func startOwned(app, cwd, socket, scenario string) (*ownedProcess, error) {
-	return startScenario(app, cwd, socket, scenario, "", "", false)
-}
 
 func startScenario(app, cwd, socket, scenario, clientScenario, historyDir string, foreground bool) (*ownedProcess, error) {
 	env, err := scenarioEnvironment(os.Environ(), socket, scenario, clientScenario, historyDir, foreground)

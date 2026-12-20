@@ -64,7 +64,7 @@ func libraryTitle(tab clientRoute) string {
 	case followingTab:
 		return "关注动态"
 	case cloudTab:
-		return "云历史"
+		return "B 站历史"
 	case laterTab:
 		return "稍后再看"
 	case favoritesTab:

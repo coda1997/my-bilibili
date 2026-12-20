@@ -347,6 +347,9 @@ func TestClientFeedReturnBeforeNextTickHidesSignedOutCards(t *testing.T) {
 	if !controller.Snapshot().Busy || !client.shell.RecommendationsVisible() || !ui.HasText(harness.core.feedNotice()) {
 		t.Fatal("return during login did not show the pending account notice")
 	}
+	if _, found := ui.Find("视频搜索"); !found || !ui.HasText("「视频搜索」") {
+		t.Fatal("pending account notice did not name the available search destination")
+	}
 	if ui.HasText("合成推荐") || ui.HasText("换一换") || len(client.shell.VisibleCoverIDs()) != 0 {
 		t.Fatal("return to recommendations displayed the guest feed before the next tick")
 	}
@@ -446,6 +449,9 @@ func TestClientFeedUnresolvedAccountPhasesMakeNoRequests(t *testing.T) {
 			}
 			if _, shown := ui.Find("换一换"); shown {
 				t.Fatal("ineligible account exposed actions")
+			}
+			if phase == account.Failed && !ui.HasText("「视频搜索」") {
+				t.Fatal("storage error did not offer video search")
 			}
 		})
 	}
