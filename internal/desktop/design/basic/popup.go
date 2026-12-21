@@ -6,7 +6,7 @@ import (
 	f "my-bilibili/internal/desktop/design/internal/foundation"
 )
 
-var menuItem = style.Of(style.Height(30), style.Radius(f.ItemRadius))
+var menuItem = style.Of(f.Highlight, style.Height(30), style.Radius(f.ItemRadius))
 
 func ContextMenu(anchor gui.Element, build func(*gui.Menu)) {
 	anchor.ContextMenu(func(menu *gui.Menu) {
@@ -71,7 +71,7 @@ func MediaMenuRow(width float32, checked func() bool) gui.Element {
 }
 
 func menuRow(width float32, selected func() bool, fill, hover, pressed style.Color) gui.Element {
-	button := gui.ButtonBase().Style(style.Width(width), style.Height(f.ControlHeight), style.Radius(f.ItemRadius), style.PaddingX(10), style.Gap(6),
+	button := gui.ButtonBase().Style(f.Highlight, style.Width(width), style.Height(f.ControlHeight), style.Radius(f.ItemRadius), style.PaddingX(10), style.Gap(6),
 		style.Align(style.Center), style.Justify(style.Start), style.Dynamic(func() style.Attr {
 			if selected() {
 				return style.Background(fill)

@@ -29,8 +29,8 @@ func (v *Client) setupToasts(c *gui.Context) {
 			return 140
 		}
 		return 22
-	}, func(t gui.ToastParts) {
-		basic.ToastRow(t, func() bool { return t.ID == "toast-history" && v.presentation.Get().HistoryBusy })
+	}, func(id string) bool {
+		return id == "toast-history" && v.presentation.Get().HistoryBusy
 	})
 	type notice struct {
 		text, description string

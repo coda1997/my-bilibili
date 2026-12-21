@@ -63,7 +63,7 @@ var mediaPressed = style.Background(f.White.Alpha(.25))
 func MediaPress(pressed *gui.Signal[bool]) style.Attr {
 	return style.Dynamic(func() style.Attr {
 		if pressed.Get() {
-			return mediaPressed
+			return style.Of(mediaPressed, f.Press)
 		}
 		return style.Of()
 	})

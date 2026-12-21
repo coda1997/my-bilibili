@@ -78,6 +78,16 @@ func TestGallery(t *testing.T) {
 			if ui.HasText("1080P") {
 				t.Fatal("menu remained open")
 			}
+			click("控制栏")
+			if _, ok := ui.AccessNamed("画质"); ok {
+				t.Fatal("hidden quality control still available")
+			}
+			click("控制栏")
+			click("画质")
+			if !ui.HasText("1080P") {
+				t.Fatal("quality control unavailable during reveal")
+			}
+			ui.Key(0, gui.KeyEscape)
 			click("对话框")
 			click("关闭")
 			click("显示提示")

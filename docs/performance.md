@@ -133,3 +133,42 @@ pump. Three 60-second intervals used 0.067%, 0.100% and 0.117% CPU, with a
 median of 0.100%. The 21 image and two API requests stayed constant throughout
 the idle period. After opening a video, the counters reached 22 and seven.
 Returning to the home grid kept both counters at those values.
+
+## Component motion (#127)
+
+Run `go run ./cmd/design-gallery` for the offline demo. Focus the search
+field and type, press and release a button, repeat 显示提示 during dismissal,
+and toggle 控制栏 twice before the fade finishes. Try 画质 during re-entry.
+The [shared styles](../internal/desktop/design/internal/foundation/motion.go)
+use the destination state to choose timing. Input and commands take effect
+immediately. Reversals resume at the displayed value.
+
+| Component | Regular motion | Reduce Motion |
+| --- | --- | --- |
+| Buttons, menu rows and search outline | Ease out over 80 ms into a press and 110 ms into hover, focus or rest. Search width stays fixed on focus. | Same color feedback and focus ring. |
+| Player controls | Fade in over 120 ms with ease-out. Fade out over 100 ms with ease-in-out. Remove hit targets at the start of exit. | Same in-place fade. |
+| Toast | Same fade, with a 4 pt lift on entry. Stacked messages reflow immediately to keep actions visible. | Fade in place. A preference change stops a lift in progress. |
+
+December 21, 2026, local changes over `8adeb94`, macOS 27.3 (26C62),
+Apple M5, 32 GiB, Go 1.27.5 darwin/arm64, MyGo beta.14.
+
+- **Simulated layout.** The [component tests](../internal/desktop/design/basic/motion_test.go)
+  and `TestControlsReverseDuringAutoHide` sample pixels at 16 ms intervals.
+  Reopen after 1, 3 and 5 exit frames. In a separate 800 × 600 tester run,
+  auto-hide and immediately reveal the playing controls 100 times, changing
+  playback generation every fourth cycle. Cumulative nodes created fell from
+  3,812 to 1,038 and arrangements from 2,638 to 938. After the final hide
+  and 200 ms to settle, both runs had zero timers and no frame requested.
+  Across 20 runs of `BenchmarkPerfBrowse/Back` the p95 was 2.26 ms for
+  initial feedback and 3.96 ms for warm Back, with zero repeat image reads.
+- **Native background window.** A temporary fixture control changed MyGo's
+  per-window motion setting at 1120 × 760. During entry the retry button's
+  Y coordinate moved from 699.1 to 697 pt. With reduced motion at startup
+  all samples were 697 pt. Switching mid-entry reached 697 by the next
+  sample and switching back restored travel. The search editor stayed at
+  172 × 34 pt through Command-F and Escape. System Settings delivery was
+  outside this check.
+- **Idle CPU.** The standard signed-in fixture at 1120 × 760 used 0.150%,
+  0.150% and 0.150% of one core over three 60-second intervals. The 21 image
+  requests and two API requests stayed constant. After idle, the driver saw
+  the video title and playback toggle within 22.4 ms of pressing the card.

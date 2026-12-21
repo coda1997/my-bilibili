@@ -481,6 +481,39 @@ func TestSliderCaptureSamplesAndReplacement(t *testing.T) {
 	}
 }
 
+func TestControlsReverseDuringAutoHide(t *testing.T) {
+	h := newRealHarness(t)
+	h.player.Current.Playback.State = playback.Playing
+	h.player.Current.DesiredPlaying = true
+	h.view.active()
+	h.refresh()
+	h.ui.Advance(200 * time.Millisecond)
+	button := rect(t, h, "暂停")
+	// Sample the left stroke of the white pause icon over the dark video.
+	level := func() uint8 { return h.ui.Image().RGBAAt(int(button.Center().X-3), int(button.Center().Y)).R }
+	full := level()
+	for _, frames := range []int{1, 3, 5} {
+		h.ui.Advance(overlayDelay)
+		h.refresh()
+		for i := 1; i < frames; i++ {
+			h.ui.Frame()
+		}
+		if _, ok := h.ui.AccessNamed("暂停"); ok {
+			t.Fatal("exiting controls still accessible")
+		}
+		before := level()
+		h.ui.MoveTo(gui.Point{X: 40 + float32(frames), Y: 40})
+		if after := level(); before == full || after < before || after > full {
+			t.Errorf("reveal after %d frames: %d -> %d (full %d)", frames, before, after, full)
+		}
+		rect(t, h, "暂停")
+		if frames == 5 {
+			h.ui.Key(0, gui.KeySpace)
+			wantCalls(t, h, playertest.Call{Name: "toggle"})
+		}
+	}
+}
+
 func TestOverlayClockAndState(t *testing.T) {
 	for _, state := range []playback.State{playback.Playing, playback.Paused, playback.Loading, playback.Failed, playback.Ended} {
 		t.Run(string(state), func(t *testing.T) {

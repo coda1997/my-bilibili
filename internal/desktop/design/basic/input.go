@@ -45,7 +45,12 @@ func SearchField(value *gui.Signal[string], options SearchOptions) *gui.TextInpu
 		input = combo.Input.Placeholder(options.Label).MaxLength(2048)
 		input.AutoComplete(gui.AutoCompleteList)
 		width := style.Dynamic(func() style.Attr { return style.Width(options.Width()) })
-		box.Style(width).Draw(func(p *gui.Painter, r gui.Rect) {
+		box.Style(width, f.Highlight, style.Dynamic(func() style.Attr {
+			if input.Focused() {
+				return style.BorderColor(style.Palette.Accent)
+			}
+			return style.BorderColor(style.Palette.Border)
+		})).Draw(func(p *gui.Painter, r gui.Rect) {
 			if input.FocusVisible() {
 				p.FocusRing(r, f.GroupHeight/2)
 			}
@@ -63,7 +68,7 @@ func SearchField(value *gui.Signal[string], options SearchOptions) *gui.TextInpu
 				return append([]string{typed}, matches...)
 			}
 			gui.For(suggestions, func(s string) string { return s }, func(q string) {
-				option := combo.Item(q).Label(q).Tooltip(q).Style(style.Height(30), style.Radius(f.ItemRadius), style.Align(style.Center), style.PaddingX(9), style.Checked(style.Background(f.Selection)))
+				option := combo.Item(q).Label(q).Tooltip(q).Style(f.Highlight, style.Height(30), style.Radius(f.ItemRadius), style.Align(style.Center), style.PaddingX(9), style.Checked(style.Background(f.Selection)))
 				option.Children(func() { Text(q).Style(style.SingleLine(true), style.MaxWidth(148)) })
 				option.OnClick(options.Submit)
 			})

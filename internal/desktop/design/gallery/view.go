@@ -38,6 +38,7 @@ func Render() {
 	message := gui.NewSignal("等待操作")
 	dialog := gui.NewSignal(false)
 	popup := gui.NewSignal(false)
+	controls := gui.NewSignal(true)
 	basic.Surface(gui.ScrollView(), basic.Content).Style(style.Size(style.Fill), style.Padding(24), style.Gap(18)).Children(func() {
 		basic.Text("组件预览", basic.LargeTitle)
 		basic.Column().Children(func() {
@@ -95,20 +96,22 @@ func Render() {
 		gui.Box().Style(style.Width(style.Fill), style.Height(108), basic.RoundedClip).Children(func() {
 			basic.Image(imageSample).Fit(gui.Cover).Style(style.Size(style.Fill))
 			basic.Text("02:15", basic.Badge).Style(style.Position(style.Absolute), style.Top(8), style.Right(12))
-			bar := gui.Row().Style(style.Position(style.Absolute), style.Bottom(12), style.Left(12), style.Right(12), style.Align(style.Center), style.Padding(8, 12), style.Gap(10))
-			basic.Surface(bar, basic.MediaOverlay).Children(func() {
-				basic.Icon(basic.VolumeIcon, 18, basic.OnMedia)
-				basic.Slider(volume, 0, 1, .05).Label("音量").Style(style.Grow(1))
-				basic.Text(func() string { return fmt.Sprintf("%.0f%%", volume.Get()*100) }, basic.MediaCaption).Style(style.Width(44))
-				trigger := basic.MediaButton("quality", func() string { return "画质" }).OnClick(func() { popup.Set(!popup.Peek()) })
-				basic.Popover(trigger, popup, basic.PopupOptions{Media: true, Menu: true, Placement: gui.Placement{Side: gui.SideTop}}, func() {
-					basic.Column().Children(func() {
-						for i, name := range []string{"1080P", "720P"} {
-							selected := func() bool { return quality.Get() == i }
-							row := basic.MediaMenuRow(132, selected).Label(name).AccessSelected(selected)
-							row.Children(func() { basic.Text(name) })
-							row.OnClick(func() { quality.Set(i); popup.Set(false) })
-						}
+			basic.MediaControls(controls, func(bar gui.Element) {
+				bar.Style(style.Direction(style.Horizontal), style.Bottom(12), style.Left(12), style.Right(12), style.Align(style.Center), style.Padding(8, 12), style.Gap(10))
+				basic.Surface(bar, basic.MediaOverlay).Children(func() {
+					basic.Icon(basic.VolumeIcon, 18, basic.OnMedia)
+					basic.Slider(volume, 0, 1, .05).Label("音量").Style(style.Grow(1))
+					basic.Text(func() string { return fmt.Sprintf("%.0f%%", volume.Get()*100) }, basic.MediaCaption).Style(style.Width(44))
+					trigger := basic.MediaButton("quality", func() string { return "画质" }).OnClick(func() { popup.Set(!popup.Peek()) })
+					basic.Popover(trigger, popup, basic.PopupOptions{Media: true, Menu: true, Placement: gui.Placement{Side: gui.SideTop}}, func() {
+						basic.Column().Children(func() {
+							for i, name := range []string{"1080P", "720P"} {
+								selected := func() bool { return quality.Get() == i }
+								row := basic.MediaMenuRow(132, selected).Label(name).AccessSelected(selected)
+								row.Children(func() { basic.Text(name) })
+								row.OnClick(func() { quality.Set(i); popup.Set(false) })
+							}
+						})
 					})
 				})
 			})
@@ -116,6 +119,7 @@ func Render() {
 		basic.Column().Children(func() {
 			basic.Text("弹层与反馈", basic.Title)
 			basic.Row().Style(style.Wrap(true)).Children(func() {
+				basic.Switch(controls, "控制栏").Style(style.Width(108))
 				basic.Menu(basic.Button("更多", basic.SecondaryAction), nil, func(m *gui.Menu) { m.Item("复制").OnClick(func() { message.Set("已选择复制") }) })
 				basic.Button("对话框", basic.SecondaryAction).OnClick(func() { dialog.Set(true) })
 				basic.Button("显示提示", basic.SecondaryAction).OnClick(func() {
@@ -132,5 +136,5 @@ func Render() {
 		basic.Text("关闭这个对话框？", basic.Headline)
 		basic.Button("关闭", basic.SecondaryAction).AutoFocus().OnClick(func() { dialog.Set(false) })
 	})
-	basic.ToastViewport(func() float32 { return 16 }, func(parts gui.ToastParts) { basic.ToastRow(parts, nil) })
+	basic.ToastViewport(func() float32 { return 16 }, nil)
 }
