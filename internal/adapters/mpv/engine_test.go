@@ -6,6 +6,7 @@ import (
 	"image"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unsafe"
 
@@ -226,6 +227,57 @@ func TestSaturatedQueueCannotSuppressShutdownAndRenderIsFreedFirst(t *testing.T)
 	if Owned() != (Resources{}) {
 		t.Fatal(Owned())
 	}
+}
+
+func TestTransportDispatchDoesNotWaitForNextPoll(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := fake()
+		e := openFake(t, f)
+		f.events <- &event{ID: 5, Reply: 1}
+		time.Sleep(playback.PollInterval)
+		synctest.Wait()
+		for i, cmd := range []playback.Command{{Kind: playback.Play}, {Kind: playback.Pause}} {
+			if err := e.Command(cmd); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			select {
+			case id := <-f.sent:
+				if id != uint64(i+2) {
+					t.Fatalf("unexpected command ID %d", id)
+				}
+				f.events <- &event{ID: 5, Reply: id}
+			default:
+				t.Fatalf("%v still waiting for a polling tick", cmd.Kind)
+			}
+			time.Sleep(playback.PollInterval)
+			synctest.Wait()
+		}
+	})
+}
+
+func TestStopDuringPollDiscardsQueuedPlay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := fake()
+		wait := f.a.wait
+		var player *engine
+		f.a.wait = func(core uintptr, timeout float64) unsafe.Pointer {
+			p := wait(core, timeout)
+			if ev := (*event)(p); ev.ID == 5 && ev.Reply == 1 {
+				player.requestStop()
+			}
+			return p
+		}
+		player = openFake(t, f)
+		if err := player.Command(playback.Command{Kind: playback.Play}); err != nil {
+			t.Fatal(err)
+		}
+		f.events <- &event{ID: 5, Reply: 1}
+		<-player.done
+		if len(f.sent) != 1 || <-f.sent != 0 {
+			t.Fatal("expected only quit after stop")
+		}
+	})
 }
 
 func TestAsyncOrderingAndNativeFailureDisposal(t *testing.T) {

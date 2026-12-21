@@ -33,7 +33,6 @@ var (
 	MediaErrorSurface = style.RGB(44, 30, 38)
 	Fade              = style.Of(style.Enter(style.Opacity(0)), style.Exit(style.Opacity(0)), gui.Animate(&gui.Transition{Opacity: true, Animation: gui.Animation{Duration: 120 * time.Millisecond}, ExitDuration: 90 * time.Millisecond}))
 	Highlight         = gui.Animate(&gui.Transition{Colors: true, Animation: gui.Animation{Duration: 110 * time.Millisecond}})
-	Expand            = gui.Animate(&gui.Transition{Width: true, Animation: gui.Animation{Duration: 130 * time.Millisecond}})
 	Interaction       = style.Of(style.Hover(style.Background(style.Palette.SurfaceHover)), style.Pressed(style.Background(style.Palette.SurfacePressed)), Highlight)
 )
 

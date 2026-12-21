@@ -182,6 +182,36 @@ func TestControlsMenusAndErrors(t *testing.T) {
 }
 
 func TestSingleAndDoubleVideoClicks(t *testing.T) {
+	t.Run("press time counts toward recognition", func(t *testing.T) {
+		h := newHarness()
+		defer h.ui.Close()
+		point := rect(t, h, "Video surface").Center()
+		h.ui.Press(point, 0)
+		h.ui.Advance(200 * time.Millisecond)
+		h.ui.Release(point)
+		h.ui.Advance(180 * time.Millisecond)
+		wantCalls(t, h)
+		h.ui.Advance(100 * time.Millisecond)
+		wantCalls(t, h, playertest.Call{Name: "toggle"})
+	})
+	t.Run("space supersedes pending click", func(t *testing.T) {
+		h := newHarness()
+		defer h.ui.Close()
+		videoClick(t, h)
+		h.ui.Key(0, gui.KeySpace)
+		h.ui.Advance(time.Second)
+		wantCalls(t, h, playertest.Call{Name: "toggle"})
+	})
+	t.Run("new selection cancels click before generation changes", func(t *testing.T) {
+		h := newHarness()
+		defer h.ui.Close()
+		videoClick(t, h)
+		h.player.Current.SelectedPart = "part-2"
+		h.player.Current.ResolvingPart = "part-2"
+		h.refresh()
+		h.ui.Advance(time.Second)
+		wantCalls(t, h)
+	})
 	t.Run("single delayed", func(t *testing.T) {
 		h := newHarness()
 		start := h.view.now()
@@ -249,6 +279,31 @@ func TestSingleAndDoubleVideoClicks(t *testing.T) {
 			t.Fatal("popup remains open")
 		}
 	})
+}
+
+func TestVideoPressHighlightsTransportUntilDoubleClick(t *testing.T) {
+	h := newRealHarness(t)
+	h.ui.SetReduceMotion(true)
+	h.player.Current.Playback.State = playback.Playing
+	h.player.Current.DesiredPlaying = true
+	h.refresh()
+	point := rect(t, h, "视频画面").Center()
+	button := rect(t, h, "暂停")
+	x, y := int(button.X+5), int(button.Center().Y)
+	before := h.ui.Image().RGBAAt(x, y)
+	h.ui.Press(point, 0)
+	pressed := h.ui.Image().RGBAAt(x, y)
+	h.ui.Release(point)
+	h.ui.Advance(350 * time.Millisecond)
+	if pressed == before || h.ui.Image().RGBAAt(x, y) == before || h.ui.HasText("P1 · 第一集 · 已暂停") {
+		t.Errorf("missing press feedback or premature pause: %v -> %v", before, pressed)
+	}
+	h.ui.ClickCount(point, 2)
+	h.ui.Advance(time.Second)
+	wantCalls(t, h)
+	if !h.full || h.fullscreenCalls != 1 {
+		t.Fatalf("fullscreen toggled %d times", h.fullscreenCalls)
+	}
 }
 
 func TestKeyboardRoutingAndPopupEscape(t *testing.T) {

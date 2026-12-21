@@ -13,7 +13,7 @@ func TestLongSearchLinkStaysBetweenButtons(t *testing.T) {
 	value := gui.NewSignal("")
 	ui := gui.NewTester(func() {
 		basic.SearchField(value, basic.SearchOptions{
-			Key: "query", Label: "查找", Width: func(bool) float32 { return 184 },
+			Key: "query", Label: "查找", Width: func() float32 { return 184 },
 			Disabled: func() bool { return false }, Suggestions: func(string) []string { return nil },
 			Submit: func() {},
 		})
@@ -40,7 +40,7 @@ func TestSearchWaitsForIMECommit(t *testing.T) {
 	var submitted []string
 	ui := gui.NewTester(func() {
 		basic.SearchField(value, basic.SearchOptions{
-			Key: "query", Label: "查找", Width: func(bool) float32 { return 240 },
+			Key: "query", Label: "查找", Width: func() float32 { return 240 },
 			Disabled: func() bool { return false }, Suggestions: func(string) []string { return []string{"音乐", "动画"} },
 			Submit: func() { submitted = append(submitted, value.Peek()) },
 		})

@@ -56,6 +56,33 @@ func TestClientSearchWaitsForCompactLayoutBeforeTyping(t *testing.T) {
 	}
 }
 
+func TestHeldCloseWaitsForRestoredSearchField(t *testing.T) {
+	tree := recommendationsTestTree(t, 1, 0, "grid", signedInRecommendationsSample(1))
+	tree.Nodes = append(tree.Nodes, node{Key: "client-search-text", Bounds: rectangle{Width: 220, Height: 30}})
+	frames := 0
+	c, trace := popupClient(t, func(req popupRequest) map[string]any {
+		switch req.Method {
+		case "tree":
+			frames++
+			if frames == 4 {
+				tree.Nodes = append(tree.Nodes, node{Key: "e2e-restored-search", Label: "ready"})
+			}
+			return map[string]any{"result": tree}
+		case "act":
+			if frames < 4 {
+				t.Error("typed into the outgoing search field")
+			}
+			return nil // Stop at the first edit.
+		}
+		return popupOK()
+	})
+	c.clientMode, c.window = true, 1
+	err := c.clientHeldCloseScene(context.Background(), nil, &report{})
+	if trace.count("act", "client-search-text") != 1 {
+		t.Fatalf("expected one edit after the restored field mounted, got %v", err)
+	}
+}
+
 func TestClientProgressCannotUseAnotherGenerationNavigationOrMissingPaint(t *testing.T) {
 	before := completeClientObservation()
 	after := before

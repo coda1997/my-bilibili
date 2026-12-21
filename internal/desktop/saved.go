@@ -87,45 +87,54 @@ func (v *Client) setupSave() {
 	basic.Dialog(d.target, func(target *SaveTarget, panel gui.Element) {
 		scroll := gui.NewScrollState()
 		heading := "收藏到"
+		bodyHeight := float32(138) // Three folder rows, or two plus confirmation.
 		if target.Section == catalog.WatchLater {
 			heading = "稍后再看"
+			bodyHeight = 92
 		}
 		panel.Key("save-dialog").Label(heading)
 		basic.Text(heading).Style(basic.Title)
 		basic.Text(target.Title).Style(style.Width(300), style.MaxLines(2), basic.Secondary).TooltipTruncated()
-		gui.DynamicOn(d.status.Get, func(status *SaveStatus) {
-			switch {
-			case status == nil:
-				basic.LoadingLabel("正在核对…")
-			case status.Changing && status.Error == catalog.None && status.Message == "":
-				basic.LoadingLabel("正在保存更改…")
-			case status.Error == catalog.LoginRequired:
-				message, action := "登录 B 站后可以收藏或加入稍后再看", "前往登录"
-				if v.presentation.Peek().AccountPhase == account.SignedIn {
-					message, action = "当前登录无法保存，请退出账号后重新扫码登录。", "管理账号"
-				}
-				basic.Text(message).Style(style.Width(300), basic.Body)
-				basic.Button(action, basic.Primary).Key("save-login").Style(style.Width(300), style.Height(34)).OnClick(func() {
-					if d.target.Peek() == target {
-						v.dismissSave()
-						v.temporary(SaveAccountPane)
-					}
-				})
-			case status.Error != catalog.None:
-				message := feedback.ContentMessage(status.Error)
-				if status.Error == catalog.Restricted {
-					message = "视频受限，暂时无法更改保存状态。"
-				} else if status.Changing {
-					message = "暂时无法确认更改。" + message
-				}
-				basic.Text(message).Style(style.Width(300), basic.Danger)
-				basic.Button("重新核对", basic.SecondaryAction).Key("save-reload").Style(style.Width(300), style.Height(34)).OnClick(func() { v.submitSave(target, status, 0) })
-			default:
-				v.saveChoices(target, status, scroll)
-			}
+		// A response must never move a destination under the pointer over Close.
+		gui.Column().Style(style.Width(300), style.Height(bodyHeight), style.Gap(10)).Children(func() {
+			gui.DynamicOn(d.status.Get, func(status *SaveStatus) {
+				v.saveBody(target, status, scroll)
+			})
 		})
 		v.save.close = basic.Button("关闭", basic.SecondaryAction).Key("save-close").AutoFocus().Style(style.Width(300)).OnClick(v.dismissSave)
 	})
+}
+
+func (v *Client) saveBody(target *SaveTarget, status *SaveStatus, scroll *gui.ScrollState) {
+	switch {
+	case status == nil:
+		basic.LoadingLabel("正在核对…")
+	case status.Changing && status.Error == catalog.None && status.Message == "":
+		basic.LoadingLabel("正在保存更改…")
+	case status.Error == catalog.LoginRequired:
+		message, action := "登录 B 站后可以收藏或加入稍后再看", "前往登录"
+		if v.presentation.Peek().AccountPhase == account.SignedIn {
+			message, action = "当前登录无法保存，请退出账号后重新扫码登录。", "管理账号"
+		}
+		basic.Text(message).Style(style.Width(300), basic.Body)
+		basic.Button(action, basic.Primary).Key("save-login").Style(style.Width(300), style.Height(34)).OnClick(func() {
+			if v.save.target.Peek() == target {
+				v.dismissSave()
+				v.temporary(SaveAccountPane)
+			}
+		})
+	case status.Error != catalog.None:
+		message := feedback.ContentMessage(status.Error)
+		if status.Error == catalog.Restricted {
+			message = "视频受限，暂时无法更改保存状态。"
+		} else if status.Changing {
+			message = "暂时无法确认更改。" + message
+		}
+		basic.Text(message).Style(style.Width(300), basic.Danger)
+		basic.Button("重新核对", basic.SecondaryAction).Key("save-reload").Style(style.Width(300), style.Height(34)).OnClick(func() { v.submitSave(target, status, 0) })
+	default:
+		v.saveChoices(target, status, scroll)
+	}
 }
 
 func (v *Client) saveChoices(target *SaveTarget, status *SaveStatus, scroll *gui.ScrollState) {
@@ -134,10 +143,7 @@ func (v *Client) saveChoices(target *SaveTarget, status *SaveStatus, scroll *gui
 		basic.Text("还没有可用的收藏夹").Style(basic.Secondary)
 		return
 	}
-	if status.Message != "" {
-		basic.Text(status.Message).Key("save-feedback").Style(style.Width(300), style.MaxLines(2), basic.Body, basic.SelectedInk).TooltipTruncated()
-	}
-	gui.ScrollView().TrackScroll(scroll).Style(style.Width(300), style.Height(min(232, float32(len(choices)*46))), style.Gap(4)).Children(func() {
+	gui.ScrollView().TrackScroll(scroll).Style(style.Width(300), style.Height(0), style.Grow(1), style.Gap(4)).Children(func() {
 		for i, destination := range choices {
 			label := "收藏到" + destination.Title
 			title := destination.Title
@@ -162,6 +168,9 @@ func (v *Client) saveChoices(target *SaveTarget, status *SaveStatus, scroll *gui
 			button.OnClick(func() { v.submitSave(target, status, destination.ID) })
 		}
 	})
+	if status.Message != "" {
+		basic.Text(status.Message).Key("save-feedback").Style(style.Width(300), style.MaxLines(2), basic.Body, basic.SelectedInk).TooltipTruncated()
+	}
 }
 
 func (v *Client) cardActions() *video.Actions {
@@ -188,11 +197,18 @@ func (v *Client) saveButtons(video catalog.VideoID, title string, overlay bool) 
 	row.Children(func() {
 		for _, option := range options {
 			button := basic.LabeledIconButton(option.name, option.icon, overlay).Key("save-" + option.key + "-" + string(video)).Label(option.name + " · " + title).Tooltip(option.name).
-				Disabled(func() bool { return v.presentation.Get().Closing || v.save.busy.Get() })
+				Disabled(func() bool { return v.presentation.Get().Closing })
+			basic.Busy(button, v.save.busy)
 			if v.tab == playerTab && v.player != nil {
 				v.player.PlaybackButton(button)
 			}
-			button.OnClick(func() { v.beginSave(scope, option.section, video, title) })
+			button.OnClick(func() {
+				// An accessibility press can activate the button without focusing it.
+				if !button.Focused() {
+					button.Focus(gui.FocusOptions{PreventScroll: true})
+				}
+				v.beginSave(scope, option.section, video, title)
+			})
 		}
 	})
 }

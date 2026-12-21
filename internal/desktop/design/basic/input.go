@@ -29,7 +29,7 @@ func fieldStyle() style.Attr {
 type SearchOptions struct {
 	Key, Label     string
 	Suggestions    func(string) []string
-	Width          func(focused bool) float32
+	Width          func() float32
 	Disabled       func() bool
 	Submit, Escape func()
 	ContextMenu    func(*gui.Menu)
@@ -44,8 +44,8 @@ func SearchField(value *gui.Signal[string], options SearchOptions) *gui.TextInpu
 		combo := gui.ComboboxBase(value)
 		input = combo.Input.Placeholder(options.Label).MaxLength(2048)
 		input.AutoComplete(gui.AutoCompleteList)
-		width := style.Dynamic(func() style.Attr { return style.Width(options.Width(input.Focused())) })
-		box.Style(f.Expand, width).Draw(func(p *gui.Painter, r gui.Rect) {
+		width := style.Dynamic(func() style.Attr { return style.Width(options.Width()) })
+		box.Style(width).Draw(func(p *gui.Painter, r gui.Rect) {
 			if input.FocusVisible() {
 				p.FocusRing(r, f.GroupHeight/2)
 			}

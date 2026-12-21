@@ -14,6 +14,17 @@ const (
 	Destructive
 )
 
+// Busy buttons retain focus so a dialog can return to its trigger while a
+// request finishes. The action owner must also guard against repeated input.
+func Busy(button gui.Element, busy *gui.Signal[bool]) gui.Element {
+	return button.AccessDisabled(busy).Style(style.Dynamic(func() style.Attr {
+		if busy.Get() {
+			return style.Opacity(.5)
+		}
+		return style.Opacity(1)
+	}))
+}
+
 func Button[V gui.StringValue](label V, role ButtonRole) gui.Element {
 	var button gui.Element
 	switch role {
@@ -46,11 +57,23 @@ const (
 	AccountAction
 )
 
+var mediaPressed = style.Background(f.White.Alpha(.25))
+
+// MediaPress mirrors a press on the video surface on its transport button.
+func MediaPress(pressed *gui.Signal[bool]) style.Attr {
+	return style.Dynamic(func() style.Attr {
+		if pressed.Get() {
+			return mediaPressed
+		}
+		return style.Of()
+	})
+}
+
 func Action(kind ActionKind) gui.Element {
 	el := gui.ButtonBase().Style(style.Align(style.Center), style.Justify(style.Center))
 	switch kind {
 	case MediaAction, MediaIcon, MediaRetry:
-		el.Style(style.Height(f.ControlHeight), style.Radius(14), f.Highlight, style.Hover(style.Background(f.White.Alpha(.16))), style.Pressed(style.Background(f.White.Alpha(.25))))
+		el.Style(style.Height(f.ControlHeight), style.Radius(14), f.Highlight, style.Hover(style.Background(f.White.Alpha(.16))), style.Pressed(mediaPressed))
 		switch kind {
 		case MediaIcon:
 			el.Style(style.Width(f.ControlHeight))
