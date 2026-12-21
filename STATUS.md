@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-20.
+Updated 2026-12-21.
 
 ## Product
 
@@ -66,8 +66,6 @@ untested. Release and distribution are outside the project scope.
 ## Follow-ups
 
 - Investigate the reported local search resize and slider setup failures.
-- Add [expiry tests](specs/0024-playback-promotion/spec.md) for `Toggle` from
-  Ended and reselecting the current part.
 - Evaluate [GPU batching](https://github.com/coda1997/my-bilibili/issues/31)
   and [native danmaku animation](https://github.com/coda1997/my-bilibili/issues/32).
 

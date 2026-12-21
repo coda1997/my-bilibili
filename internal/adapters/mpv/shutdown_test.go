@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unsafe"
 
@@ -15,6 +16,21 @@ import (
 // cannot acknowledge completion until the render owner consumes its last frame.
 // An unrelated command reply must not release that ownership barrier.
 func TestCloseServicesPendingFrameBeforeRenderFree(t *testing.T) {
+	checkPendingFrameShutdown(t, 0, 0)
+}
+
+func TestCloseServicesSlowFrameWithinReplyDeadline(t *testing.T) {
+	for _, delay := range []time.Duration{0, time.Millisecond} {
+		t.Run(delay.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				// Enough time for the final frame, but not for an extra 30 Hz poll.
+				checkPendingFrameShutdown(t, delay, 75*time.Millisecond)
+			})
+		})
+	}
+}
+
+func checkPendingFrameShutdown(t *testing.T, delay, frameCost time.Duration) {
 	f := fake()
 	var disabling, consumed, acknowledged atomic.Bool
 	command, render, wait, free := f.a.command, f.a.render, f.a.wait, f.a.renderFree
@@ -25,7 +41,11 @@ func TestCloseServicesPendingFrameBeforeRenderFree(t *testing.T) {
 				t.Errorf("shutdown must reserve a reply ID distinct from playback commands: %d", id)
 			}
 			f.events <- &event{ID: 5, Reply: 999}
-			disabling.Store(true)
+			if delay == 0 {
+				disabling.Store(true)
+			} else {
+				time.AfterFunc(delay, func() { disabling.Store(true) })
+			}
 			return 0
 		}
 		return command(core, id, p)
@@ -37,8 +57,12 @@ func TestCloseServicesPendingFrameBeforeRenderFree(t *testing.T) {
 		return 0
 	}
 	f.a.render = func(handle uintptr, p unsafe.Pointer) int32 {
+		time.Sleep(frameCost)
 		result := render(handle, p)
-		if disabling.Load() && consumed.CompareAndSwap(false, true) {
+		if frameCost > 0 {
+			checkShutdownSkip(t, p)
+		}
+		if result >= 0 && disabling.Load() && consumed.CompareAndSwap(false, true) {
 			f.events <- &event{ID: 5, Reply: 0}
 		}
 		return result
@@ -138,6 +162,14 @@ func TestShutdownFailureStillDisposesInOrder(t *testing.T) {
 	}
 }
 
+func checkShutdownSkip(t *testing.T, p unsafe.Pointer) {
+	t.Helper()
+	params := unsafe.Slice((*renderParam)(p), 3)
+	if params[0].Kind != 13 || *(*int32)(params[0].Data) != 1 || params[1].Kind != 12 || *(*int32)(params[1].Data) != 0 || params[2].Kind != 0 {
+		t.Error("shutdown skip must neither use a surface nor wait for presentation")
+	}
+}
+
 func TestRenderFailureServicesShutdownWithoutTargetPixels(t *testing.T) {
 	f := fake()
 	var disabling, skipped atomic.Bool
@@ -154,10 +186,7 @@ func TestRenderFailureServicesShutdownWithoutTargetPixels(t *testing.T) {
 		if (*renderParam)(p).Kind != 13 {
 			return -1 // A failed target leaves the native frame unconsumed.
 		}
-		params := unsafe.Slice((*renderParam)(p), 3)
-		if *(*int32)(params[0].Data) != 1 || params[1].Kind != 12 || *(*int32)(params[1].Data) != 0 || params[2].Kind != 0 {
-			t.Error("shutdown skip must neither use a surface nor wait for presentation")
-		}
+		checkShutdownSkip(t, p)
 		if disabling.Load() && skipped.CompareAndSwap(false, true) {
 			f.events <- &event{ID: 5, Reply: 0}
 		}
