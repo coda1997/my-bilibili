@@ -310,27 +310,29 @@ func (v *View) player(width, height float32, fullscreen, partsMenu bool) {
 				})
 			})
 		})
-		gui.Show(mount.visible, func() {
-			gui.DynamicOn(func() uint64 { return mount.current.Get().Playback.Generation }, func(generation uint64) {
-				bar := gui.Column().Key(fmt.Sprintf("player-controls-%d", generation)).Style(style.Position(style.Absolute),
-					style.Left(0), style.Bottom(0), style.Width(width), style.Padding(12), style.Gap(7), basic.MediaBackground)
-				innerWidth := width - 24
-				if v.RealContent {
-					innerWidth -= 2 * playerBarInset
-					bar.Style(basic.Fade, style.Left(playerBarInset), style.Bottom(playerBarInset), style.Width(width-2*playerBarInset), style.Padding(playerBarTop, 12, 8, 12), style.Gap(playerBarGap))
-					basic.Surface(bar, basic.MediaOverlay)
-				}
-				bar.Children(func() { v.transport(max(float32(1), innerWidth), partsMenu) })
-				mount.controls = bar
-				var hovered, focused bool
-				bar.OnHover(func(inside bool) {
-					hovered = inside
-					v.controlsHeld = hovered || focused
+		basic.MediaControls(mount.visible, func(bar gui.Element) {
+			bar.Style(style.Left(0), style.Bottom(0), style.Width(width), style.Padding(12), style.Gap(7), basic.MediaBackground)
+			innerWidth := width - 24
+			if v.RealContent {
+				innerWidth -= 2 * playerBarInset
+				bar.Style(style.Left(playerBarInset), style.Bottom(playerBarInset), style.Width(width-2*playerBarInset), style.Padding(playerBarTop, 12, 8, 12), style.Gap(playerBarGap))
+				basic.Surface(bar, basic.MediaOverlay)
+			}
+			bar.Children(func() {
+				gui.DynamicOn(func() uint64 { return mount.current.Get().Playback.Generation }, func(generation uint64) {
+					bar.Key(fmt.Sprintf("player-controls-%d", generation))
+					v.transport(max(float32(1), innerWidth), partsMenu)
 				})
-				gui.Watch(bar.FocusWithin, func(inside, _ bool) {
-					focused = inside
-					v.controlsHeld = hovered || focused
-				})
+			})
+			mount.controls = bar
+			var hovered, focused bool
+			bar.OnHover(func(inside bool) {
+				hovered = inside
+				v.controlsHeld = hovered || focused
+			})
+			gui.Watch(bar.FocusWithin, func(inside, _ bool) {
+				focused = inside
+				v.controlsHeld = hovered || focused
 			})
 		})
 		gui.Dynamic(func() { v.status(mount.current.Get(), width) })

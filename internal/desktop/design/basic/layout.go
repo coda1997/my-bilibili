@@ -36,6 +36,20 @@ func FollowAppearance(c *gui.Context, brand func() bool) { f.FollowAppearance(c,
 
 func Surface(el gui.Element, kind f.Surface) gui.Element { return f.Apply(el, kind) }
 
+// MediaControls keeps one visual identity through a quick hide and reveal.
+// A keyed row leaves hit testing and focus immediately, but MyGo can reverse
+// its exit until the last frame. The enclosing player owns its lifetime.
+func MediaControls(visible *gui.Signal[bool], build func(bar gui.Element)) {
+	gui.For(func() []bool {
+		if visible.Get() {
+			return []bool{true}
+		}
+		return nil
+	}, func(shown bool) bool { return shown }, func(bool) {
+		build(gui.Column().Style(Fade, style.Position(style.Absolute)))
+	})
+}
+
 func SidebarBackground(c *gui.Context) style.Attr { return f.SidebarBackground(c) }
 
 func ScrollEdge(el gui.Element) { f.ScrollEdge(el) }

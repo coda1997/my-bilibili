@@ -3,8 +3,6 @@
 package foundation
 
 import (
-	"time"
-
 	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 )
@@ -31,12 +29,8 @@ var (
 	MediaMuted        = style.RGB(187, 196, 210)
 	MediaDanger       = style.RGB(255, 230, 238)
 	MediaErrorSurface = style.RGB(44, 30, 38)
-	Fade              = style.Of(style.Enter(style.Opacity(0)), style.Exit(style.Opacity(0)), gui.Animate(&gui.Transition{Opacity: true, Animation: gui.Animation{Duration: 120 * time.Millisecond}, ExitDuration: 90 * time.Millisecond}))
-	Highlight         = gui.Animate(&gui.Transition{Colors: true, Animation: gui.Animation{Duration: 110 * time.Millisecond}})
-	Interaction       = style.Of(style.Hover(style.Background(style.Palette.SurfaceHover)), style.Pressed(style.Background(style.Palette.SurfacePressed)), Highlight)
 )
 
-// The MyGo animation engine observes ReduceMotion, including in-flight changes.
 func FollowAppearance(c *gui.Context, useBrand func() bool) {
 	light := gui.LightTheme().WithAccent(style.Hex("#c62560"))
 	dark := gui.DarkTheme().WithAccent(style.Hex("#ff81a9"))
