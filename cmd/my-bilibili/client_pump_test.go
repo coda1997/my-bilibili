@@ -3,8 +3,47 @@ package main
 import (
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"my-bilibili/internal/catalog"
 )
+
+func TestOpeningVideoBrieflyAdvancesClientBeforeNormalPoll(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newCoreHarness(t, false)
+		startCore(t, h)
+		a := shellForCore(h)
+		queued := make(chan func(), 1)
+		const every = 40 * time.Millisecond
+		a.pump = startClientPump(func(fn func()) { queued <- fn }, a.tick, every)
+		defer a.pump.Stop()
+		(<-queued)()
+		if !a.pump.idle {
+			t.Fatal("expected an idle browsing window")
+		}
+		if err := h.core.OpenEntry(catalog.Entry{Kind: catalog.BVEntry, ID: "BV0000000001"}); err != nil {
+			t.Fatal(err)
+		}
+		(<-queued)()
+		for i := range 3 {
+			synctest.Wait()
+			last := time.Now()
+			(<-queued)()
+			if elapsed := time.Since(last); elapsed != time.Second/60 {
+				t.Fatalf("opening interval %d took %v", i+1, elapsed)
+			}
+			if i == 0 && (a.mounted == nil || a.mounted.session.State().Video.Title == "") {
+				t.Fatal("ready title waited for the regular poll")
+			}
+		}
+		last := time.Now()
+		(<-queued)()
+		if elapsed := time.Since(last); elapsed != every {
+			t.Fatal("regular playback cadence was not restored", elapsed)
+		}
+	})
+}
 
 func TestIdlePumpWakesOnceForInput(t *testing.T) {
 	queued := make(chan func(), 2)

@@ -144,8 +144,10 @@ creator or public archive key. Earlier clients require version 1. Replaying
 an old item fills its missing metadata.
 
 The normal client mounts a retained mygo view once. The [client pump](../cmd/my-bilibili/client_pump.go)
-dispatches one acknowledged UI-thread update at a time. It runs every 40 ms
-while active and backs off to 500 ms on idle browsing screens. Navigation,
+dispatches one acknowledged UI-thread update at a time. It normally runs every
+40 ms. After the first update for an accepted video open, it schedules up to
+three updates about 16.7 ms apart to show ready details and playback state.
+Idle browsing immediately restores the 500 ms interval. Navigation,
 scrolling and new requests can wake it early. The [performance checks](performance.md)
 exercise the same pump with offline fixtures.
 The [window controller](../cmd/my-bilibili/client_runtime.go) samples visible

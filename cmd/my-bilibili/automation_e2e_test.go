@@ -4,12 +4,38 @@ package main
 
 import (
 	"context"
-	"my-bilibili/internal/app"
-	"my-bilibili/internal/fixture"
 	"net/http"
 	"testing"
 	"time"
+
+	gui "github.com/egoist/mygo/ui"
+	"my-bilibili/internal/app"
+	"my-bilibili/internal/fixture"
 )
+
+func TestObservationUpdatesWithoutTextLayout(t *testing.T) {
+	var value string
+	var update func()
+	ui := gui.NewTester(func() {
+		update = observationLabel("e2e-observation", func() string { return value })
+	}, 1120, 760)
+	defer ui.Close()
+	for _, value = range []string{`{"ready":false}`, `{"ready":true}`, ""} {
+		update()
+		ui.Frame()
+		nodes := ui.Access().Nodes
+		if value == "" {
+			if len(nodes) != 0 {
+				t.Fatal("empty observation retained a node", nodes)
+			}
+		} else if len(nodes) != 1 || nodes[0].Role != gui.RoleText || nodes[0].Label != value {
+			t.Fatal("automation did not receive the current observation", nodes)
+		}
+		if shaped := ui.Stats().Shaped; shaped != 0 {
+			t.Fatalf("shaped offscreen observation text %d times", shaped)
+		}
+	}
+}
 
 func TestControlledDelayedRequestIsObservedAndCanceled(t *testing.T) {
 	t.Setenv("MY_BILIBILI_E2E_SCENARIO", "delayed")
