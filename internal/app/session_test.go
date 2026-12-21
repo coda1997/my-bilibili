@@ -837,6 +837,84 @@ func TestExpiringResolutionIsReusedUntilMarginThenResolvedAgain(t *testing.T) {
 	}
 }
 
+func TestReplayResolutionExpiry(t *testing.T) {
+	reselect := func(s *Session) error { return s.SelectPart("p2") }
+	for _, action := range []struct {
+		name   string
+		state  playback.State
+		replay func(*Session) error
+	}{
+		{"toggle-ended", playback.Ended, (*Session).Toggle},
+		{"reselect-ended", playback.Ended, reselect},
+		{"reselect-failed", playback.Failed, reselect},
+	} {
+		for _, timing := range []struct {
+			name         string
+			untilExpiry  time.Duration
+			reuse, retry bool
+		}{
+			{"valid", ResolutionMargin + time.Nanosecond, true, false},
+			{"at-margin", ResolutionMargin, false, false},
+			{"expired", -time.Nanosecond, false, false},
+			{"expired-retry", -time.Nanosecond, false, true},
+		} {
+			t.Run(action.name+"/"+timing.name, func(t *testing.T) {
+				h := newHarness(t)
+				h.start(t)
+				expires := h.now.Add(10 * time.Minute)
+				original := playback.Input{URL: "http://127.0.0.1:1/second"}
+				fresh := playback.Input{URL: "http://127.0.0.1:1/second-refreshed"}
+				h.source.edit(func(src *fakeSource) { src.inputs["p2"], src.expires["p2"] = original, expires })
+				requireError(t, h.s.SelectPart("p2"), nil)
+				h.settle(t)
+				h.tick(playback.Ready)
+				h.tick(action.state)
+				old := h.s.Engine()
+				h.now = expires.Add(-timing.untilExpiry)
+				h.source.edit(func(src *fakeSource) {
+					src.inputs["p2"], src.expires["p2"] = fresh, h.now.Add(10*time.Minute)
+					if timing.retry {
+						src.errors["p2"] = errors.New("refresh failed")
+					}
+				})
+				requireError(t, action.replay(h.s), nil)
+				h.settle(t)
+				wantCalls := []catalog.PartID{"p1", "p2"}
+				wantInput := original
+				if !timing.reuse {
+					wantCalls = append(wantCalls, "p2")
+					wantInput = fresh
+				}
+				if timing.retry {
+					state := h.s.State()
+					requireError(t, state.SelectionError, catalog.Unavailable)
+					if state.SelectedPart != "p2" || state.PlaybackPart != "p2" || h.s.Engine() != old || len(h.opener.inputs) != 2 {
+						t.Fatal("failed refresh replaced playback", state, h.opener.inputs)
+					}
+					h.source.edit(func(src *fakeSource) { delete(src.errors, "p2") })
+					requireError(t, h.s.RetrySelection(), nil)
+					h.settle(t)
+					wantCalls = append(wantCalls, "p2")
+				}
+				if calls, _ := h.source.history(); !slices.Equal(calls, wantCalls) {
+					t.Fatalf("resolved %v, want %v", calls, wantCalls)
+				}
+				if inputs := h.opener.inputs; len(inputs) != 3 || !reflect.DeepEqual(inputs[2], wantInput) {
+					t.Fatalf("opened %v, want replay with %v", inputs, wantInput)
+				}
+				state := h.s.State()
+				if state.SelectedPart != "p2" || state.PlaybackPart != "p2" || !state.DesiredPlaying || state.SelectionError != catalog.None {
+					t.Fatal("lost replay target or intent", state)
+				}
+				h.tick(playback.Ready)
+				if countKind(h.engine(), playback.Play) != 1 {
+					t.Fatal("expected one play on ready", h.engine().commands)
+				}
+			})
+		}
+	}
+}
+
 func TestResolutionAlreadyInsideMarginIsRejectedWithoutOpening(t *testing.T) {
 	h := newHarness(t)
 	h.start(t)

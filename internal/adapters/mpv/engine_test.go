@@ -68,6 +68,9 @@ func fake() *fakeNative {
 		renderCreate: func(result *uintptr, _ uintptr, _ unsafe.Pointer) int32 { *result = 2; return 0 },
 		renderUpdate: func(uintptr) uint64 { return 1 },
 		render: func(_ uintptr, p unsafe.Pointer) int32 {
+			if (*renderParam)(p).Kind == 13 {
+				return 0 // MPV_RENDER_PARAM_SKIP_RENDERING has no target pixels.
+			}
 			params := unsafe.Slice((*renderParam)(p), 6)
 			pixels := unsafe.Slice((*byte)(params[3].Data), width*height*4)
 			for i := range pixels {

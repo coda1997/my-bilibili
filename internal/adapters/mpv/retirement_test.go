@@ -3,10 +3,47 @@ package mpv
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"my-bilibili/internal/playback"
 )
+
+func TestReplacementWaitsOutsideNativeOwnership(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var retiring Retirements
+		f := fake()
+		release := make(chan struct{})
+		f.release = release
+		opener := Opener{Retiring: &retiring, loader: func(string) (*nativeAPI, error) { return f.a, nil }}
+		open := func() playback.Engine {
+			e, err := opener.Open(context.Background(), playback.Input{FilePath: "synthetic.mp4"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return e
+		}
+		first := open()
+		<-f.sent
+		retiring.Retire(first)
+		synctest.Wait()
+		next := fake()
+		opener.loader = func(string) (*nativeAPI, error) { return next.a, nil }
+		second := open()
+		synctest.Wait()
+		if got := Owned(); got != (Resources{Cores: 1, Renderers: 1, Workers: 2}) || second.Snapshot().State != playback.Loading {
+			t.Error("replacement acquired native ownership during render teardown", got, second.Snapshot())
+		}
+		close(release)
+		<-next.sent
+		_ = second.Close()
+		<-first.(*engine).done
+		retiring.Tick()
+		if retiring.Busy() || Owned() != (Resources{}) {
+			t.Fatal("replacement left owners behind", Owned())
+		}
+	})
+}
 
 func TestRetireWithoutBlockingAndJoinBeforeNextNativeLoad(t *testing.T) {
 	var retiring Retirements

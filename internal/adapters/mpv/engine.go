@@ -22,8 +22,8 @@ const width, height = 640, 360
 
 var cores, renderers, workers atomic.Int64
 
-// Resources counts owned native objects and workers, not all OS allocations.
-// Counts decrease only after the actual native destructor/worker returns.
+// Resources counts native objects and their control and render workers.
+// Queued opens own no native resources. Their lifetime is tracked by engine.done.
 type Resources struct{ Cores, Renderers, Workers int64 }
 
 func Owned() Resources { return Resources{cores.Load(), renderers.Load(), workers.Load()} }
@@ -213,9 +213,7 @@ func (e *engine) dequeue() queuedCommand {
 }
 
 func (e *engine) run(ctx context.Context, in playback.Input, path string, loader func(string) (*nativeAPI, error)) {
-	workers.Add(1)
 	defer func() {
-		workers.Add(-1)
 		e.mu.Lock()
 		e.closed = true
 		if e.failure != playback.NoError {
@@ -239,6 +237,10 @@ func (e *engine) run(ctx context.Context, in playback.Input, path string, loader
 			return
 		}
 	}
+	// Count only the admitted owner, through teardown and before the next
+	// worker can acquire the native slot.
+	workers.Add(1)
+	defer workers.Add(-1)
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if ctx.Err() != nil {
@@ -310,7 +312,7 @@ func (e *engine) run(ctx context.Context, in playback.Input, path string, loader
 		e.mu.Unlock()
 		// Keep the render owner servicing frames while vid=no destroys the VO.
 		// Sending quit alone does not acknowledge that native video has stopped.
-		if video.worker != nil && !a.stopVideo(core) {
+		if video.worker != nil && !a.stopVideo(core, video.worker) {
 			e.fail(playback.Media)
 		}
 		if a.send(core, 0, []string{"quit"}) < 0 {

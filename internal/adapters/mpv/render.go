@@ -30,12 +30,13 @@ type renderContext struct {
 
 type renderWorker struct {
 	stop, done chan struct{}
+	drain      chan struct{}
 	hasFrame   atomic.Bool
 	fallback   atomic.Bool
 }
 
 func (e *engine) startRenderer(a *nativeAPI, core uintptr, preferGPU bool) *renderWorker {
-	w := &renderWorker{stop: make(chan struct{}), done: make(chan struct{})}
+	w := &renderWorker{stop: make(chan struct{}), done: make(chan struct{}), drain: make(chan struct{}, 1)}
 	created := make(chan bool, 1)
 	go func() {
 		workers.Add(1)
@@ -83,6 +84,7 @@ func (e *engine) renderLoop(a *nativeAPI, render *renderContext, w *renderWorker
 	var rendered image.Point
 	var busySince time.Time
 	discard := false
+	draining := false
 	for {
 		fromPaint := false
 		select {
@@ -90,6 +92,11 @@ func (e *engine) renderLoop(a *nativeAPI, render *renderContext, w *renderWorker
 			return
 		case <-painted:
 			fromPaint = true
+		case <-w.drain:
+			// The asynchronous disable command can queue a final frame even
+			// while paused. Poll at the playing cadence until the reply.
+			draining = true
+			painted = nil
 		case <-ticker.C:
 		}
 		snapshot := e.Snapshot()
@@ -100,7 +107,7 @@ func (e *engine) renderLoop(a *nativeAPI, render *renderContext, w *renderWorker
 		// An active GPU window sets the pace. Give it two display ticks
 		// before resuming polling for an occluded or unmounted surface.
 		next := time.Second / 30
-		if !fromPaint && snapshot.State == playback.Playing {
+		if draining || !fromPaint && snapshot.State == playback.Playing {
 			next = time.Second / 60
 		}
 		if fromPaint || next != interval {
@@ -112,8 +119,8 @@ func (e *engine) renderLoop(a *nativeAPI, render *renderContext, w *renderWorker
 		paused := snapshot.State == playback.Ready || snapshot.State == playback.Paused
 		resize := paused && rendered != (image.Point{}) && rendered != size
 		pending := a.renderUpdate(render.handle)&1 != 0
-		if discard {
-			// Continue servicing the VO until the control thread disables video.
+		if discard || draining {
+			// Consume the VO's last frame without writing a retired surface.
 			if pending && !a.skipFrame(render.handle) {
 				e.fail(playback.Media)
 			}
