@@ -16,6 +16,7 @@ import (
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/adapters/mpv"
 	"my-bilibili/internal/app"
+	"my-bilibili/internal/desktop/design/basic"
 	"my-bilibili/internal/playback"
 	"my-bilibili/internal/previewbundle"
 )
@@ -82,7 +83,9 @@ var automationPosition = style.Of(style.Position(style.Absolute), style.Left(-20
 func observationLabel(key string, read func() string) func() {
 	text := gui.NewSignal(read())
 	gui.Show(func() bool { return text.Get() != "" }, func() {
-		gui.Text(text).Key(key).Style(automationPosition, style.Size(1))
+		// Automation reads the accessibility label. Laying out a JSON snapshot
+		// as one-pixel-wide text delays the very frames the driver measures.
+		basic.AccessibleText(text).Key(key).Style(automationPosition, style.Size(1))
 	})
 	return func() { text.Set(read()) }
 }

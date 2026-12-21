@@ -114,7 +114,11 @@ func (a *clientApplication) wireShell() {
 	a.core.onOpen = func(id desktop.NavigationID) {
 		a.suspension = nil
 		a.shell.SetScope(id.ScopeRevision)
-		a.shell.AcceptOpenEntry(id, a.core.lastRequest.entry)
+		if a.shell.AcceptOpenEntry(id, a.core.lastRequest.entry) && a.pump != nil {
+			// Give detail, media resolution and initial playback a frame each
+			// to publish ready results before resuming the normal poll rate.
+			a.pump.openingTicks = 3
+		}
 	}
 }
 

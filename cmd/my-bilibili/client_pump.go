@@ -10,8 +10,11 @@ import (
 type clientPump struct {
 	stop, done chan struct{}
 	wake       chan struct{}
-	idle       bool // UI thread only
 	once       sync.Once
+
+	// UI thread only.
+	idle         bool
+	openingTicks int
 }
 
 func startClientPump(dispatch func(func()), tick func(), every time.Duration) *clientPump {
@@ -28,7 +31,7 @@ func startClientPump(dispatch func(func()), tick func(), every time.Duration) *c
 			case <-p.wake:
 			}
 			started := time.Now()
-			ack := make(chan bool, 1)
+			ack := make(chan time.Duration, 1)
 			dispatch(func() {
 				select {
 				case <-p.stop:
@@ -36,22 +39,30 @@ func startClientPump(dispatch func(func()), tick func(), every time.Duration) *c
 				default:
 					p.idle = false
 					tick()
-					ack <- p.idle
+					ack <- p.nextDelay(started, every)
 				}
 			})
 			select {
 			case <-p.stop:
 				return
-			case idle := <-ack:
-				if idle {
-					timer.Reset(500 * time.Millisecond)
-				} else {
-					timer.Reset(every - time.Since(started))
-				}
+			case delay := <-ack:
+				timer.Reset(delay)
 			}
 		}
 	}()
 	return p
+}
+
+func (p *clientPump) nextDelay(started time.Time, every time.Duration) time.Duration {
+	if p.idle {
+		p.openingTicks = 0
+		return 500 * time.Millisecond
+	}
+	if p.openingTicks > 0 {
+		p.openingTicks--
+		every = min(every, time.Second/60)
+	}
+	return every - time.Since(started)
 }
 
 // Wake only interrupts idle waits. Coalesce input while a dispatch is queued.

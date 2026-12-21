@@ -43,4 +43,9 @@ func Text[V gui.StringValue](value V, roles ...style.Attr) gui.Element {
 	return el
 }
 
+// AccessibleText publishes a text label without laying out or painting glyphs.
+func AccessibleText[V gui.StringValue](value V) gui.Element {
+	return gui.Box().Role(gui.RoleText).Label(value)
+}
+
 func Divider() gui.Element { return gui.Divider() }
