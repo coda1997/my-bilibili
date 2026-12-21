@@ -58,20 +58,16 @@ func (v *Client) searchBox(sidebar gui.Element) {
 				return s == typed || !strings.Contains(strings.ToLower(s), strings.ToLower(typed))
 			})
 		},
-		Width: func(focused bool) float32 {
+		Width: func() float32 {
 			w := c.Size().Get().Width
 			pane := state.Get().pane
-			free := w - sidebarWidth(clientPane{}, w)
-			width := float32(238)
-			if free < 864 {
-				width = 184
-			} else if focused {
-				width = min(310, free-634)
-			}
 			if pane.tab == playerTab && pane.playerSidebar && w >= 1000 {
-				width = 200
+				return 200
 			}
-			return width
+			if w-sidebarWidth(clientPane{}, w) < 864 {
+				return 184
+			}
+			return 238
 		},
 		Submit: v.submitSearch,
 		Escape: func() { v.contentFocus.Focus(gui.FocusOptions{PreventScroll: true}) },

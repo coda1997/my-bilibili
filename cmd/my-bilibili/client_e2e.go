@@ -240,6 +240,15 @@ func (s *syntheticClient) render(a *clientApplication) {
 		}
 		return string(data)
 	})
+	if s.scene == "close-held" {
+		// Account restore can finish before syncViews replaces the guest editor.
+		observe("e2e-restored-search", func() string {
+			if g := a.scope; g != nil && g == a.core.group && !g.retiring && g.scope.State().Authenticated && a.shell.Catalog == g.view {
+				return "ready"
+			}
+			return ""
+		})
+	}
 	if s.scene == "history-in-use" {
 		observe("e2e-history-holder-released", func() string {
 			if s.holderDone != nil && channelDone(s.holderDone) && s.holderError == nil {

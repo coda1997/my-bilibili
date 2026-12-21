@@ -3,10 +3,53 @@ package desktop
 import (
 	"slices"
 	"testing"
+	"time"
 
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/catalog"
 )
+
+func TestToolbarSearchFocusWidth(t *testing.T) {
+	h := newClientHarness(t, 1120, 760)
+	defer h.ui.Close()
+	h.client.SetRecommendations(liveGridCards(1), shellCovers{}, nil)
+	h.ui.Advance(200 * time.Millisecond)
+	h.client.query.Set("https://www.bilibili.com/video/BV0123456789/?from=搜索结果")
+	for _, hidden := range []bool{false, true} {
+		if hidden {
+			click(t, h.harness, "切换侧栏")
+		}
+		for _, width := range []float32{800, 1069, 1070, 1071, 1072, 1073, 1074, 1075, 1076, 1077, 1078, 1120, 1440} {
+			h.ui.Resize(width, 600)
+			h.ui.Advance(200 * time.Millisecond)
+			field := rect(t, h.harness, toolbarLabel)
+			clearButton := rect(t, h.harness, "清除输入")
+			account := rect(t, h.harness, "账号")
+			check := func(focused bool) {
+				t.Helper()
+				got := rect(t, h.harness, toolbarLabel)
+				if h.ui.Focused(toolbarLabel) != focused || got != field || rect(t, h.harness, "清除输入") != clearButton || rect(t, h.harness, "账号") != account {
+					t.Fatalf("width=%v hidden=%v focused=%v: search %v -> %v, clear %v -> %v", width, hidden, focused, field, got, clearButton, rect(t, h.harness, "清除输入"))
+				}
+			}
+			h.ui.Key(gui.Super, gui.KeyF)
+			h.ui.Advance(48 * time.Millisecond)
+			check(true)
+			h.ui.Key(0, gui.KeyEscape)
+			h.ui.Advance(200 * time.Millisecond)
+			check(false)
+			h.ui.ClickAt(field.Center())
+			h.ui.Advance(200 * time.Millisecond)
+			check(true)
+			// A pointer click also opens suggestions. Escape dismisses them first.
+			h.ui.Key(0, gui.KeyEscape)
+			check(true)
+			h.ui.Key(0, gui.KeyEscape)
+			h.ui.Advance(48 * time.Millisecond)
+			check(false)
+		}
+	}
+}
 
 func TestSearchFromSidebarAndSuggestionKeyboard(t *testing.T) {
 	h := newClientHarness(t, 800, 600)

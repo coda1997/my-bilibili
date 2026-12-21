@@ -124,6 +124,9 @@ func (v *View) clearClick() {
 		v.cancelClick = nil
 	}
 	v.pendingClick = time.Time{}
+	if v.mount != nil && v.mount.videoPressed != nil {
+		v.mount.videoPressed.Set(false)
+	}
 }
 
 func (v *View) menuOpen() bool {
@@ -204,8 +207,8 @@ func (v *View) overlayVisible(s app.State) bool {
 
 func (v *View) videoInput(video gui.Element) {
 	mount := v.mount
-	var dismiss, suppress bool
-	var pressedGeneration uint64
+	var dismiss bool
+	var deadline time.Time
 	video.OnPointerMove(func(float32, float32) {
 		if !Closed(mount.current.Peek().State) {
 			v.active()
@@ -218,33 +221,51 @@ func (v *View) videoInput(video gui.Element) {
 		}
 	})
 	video.OnPointer(func(event gui.PointerEvent) {
-		if event.Kind != gui.PointerPress || event.Button != 0 {
+		if event.Button != 0 {
 			return
 		}
-		pressedGeneration = v.generation
-		suppress = dismiss || Closed(mount.current.Peek().State)
-		if suppress {
+		switch event.Kind {
+		case gui.PointerPress:
 			v.clearClick()
-		} else if event.Clicks == 2 {
-			suppress = true
-			v.fullscreen(!v.Fullscreen())
+			state := mount.current.Peek().State
+			if dismiss || Closed(state) {
+				return
+			}
+			if event.Clicks == 2 {
+				v.fullscreen(!v.Fullscreen())
+				return
+			}
+			if Usable(state) {
+				// Double clicks are recognized on the second press. Count the
+				// first press toward that interval, but only commit a valid click.
+				deadline = v.now().Add(v.DoubleClickInterval)
+				v.active()
+				mount.visible.Set(true)
+				mount.videoPressed.Set(true)
+			}
+		case gui.PointerCancel, gui.PointerRelease:
+			if event.Kind == gui.PointerCancel || !mount.videoPressed.Peek() {
+				deadline = time.Time{}
+			}
+			mount.videoPressed.Set(false)
 		}
 	})
 	video.OnClick(func() {
-		if suppress || pressedGeneration != v.generation || !Usable(mount.current.Peek().State) {
+		if deadline.IsZero() || !Usable(mount.current.Peek().State) {
 			return
 		}
-		v.clearClick()
-		window, videoID, generation := mount.window, mount.current.Peek().Video.ID, v.generation
-		v.pendingClick = v.now().Add(v.DoubleClickInterval)
-		v.active()
-		v.cancelClick = window.After(v.DoubleClickInterval, func() {
+		frame := mount.current.Peek()
+		window, videoID, part, generation := mount.window, frame.Video.ID, frame.SelectedPart, v.generation
+		v.pendingClick = deadline
+		mount.videoPressed.Set(true)
+		v.cancelClick = window.After(max(0, deadline.Sub(v.now())), func() {
 			if v.mount == nil || v.mount.window != window || v.pendingClick.IsZero() {
 				return
 			}
-			v.cancelClick, v.pendingClick = nil, time.Time{}
+			v.cancelClick = nil
+			v.clearClick()
 			state := v.Player.State()
-			if state.Video.ID == videoID && state.Playback.Generation == generation && Usable(state) && !v.menuOpen() {
+			if state.Video.ID == videoID && state.SelectedPart == part && state.Playback.Generation == generation && Usable(state) && !v.menuOpen() {
 				v.TogglePlayback()
 			}
 		})

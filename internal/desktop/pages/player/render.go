@@ -19,6 +19,7 @@ type playerMount struct {
 	window        *gui.Context
 	current       *gui.Signal[playerPresentation]
 	visible       *gui.Signal[bool]
+	videoPressed  *gui.Signal[bool]
 	controls      gui.Element
 	letterbox     float32
 	position      *gui.Signal[time.Duration]
@@ -91,7 +92,7 @@ func (v *View) RenderSized(window *gui.Context, width, height float32) {
 func (v *View) render(window *gui.Context, width, height float32, shortcuts func() bool) {
 	state := v.Player.State()
 	if !v.pendingClick.IsZero() && (v.mount == nil || v.mount.window != window ||
-		v.mount.current.Peek().Video.ID != state.Video.ID || !v.now().Before(v.pendingClick)) {
+		v.mount.current.Peek().Video.ID != state.Video.ID || v.mount.current.Peek().SelectedPart != state.SelectedPart || !v.now().Before(v.pendingClick)) {
 		v.clearClick()
 	}
 	mount := &playerMount{shortcuts: shortcuts, window: window, position: gui.NewSignal(state.Playback.Position)}
@@ -106,6 +107,7 @@ func (v *View) render(window *gui.Context, width, height float32, shortcuts func
 		return previous.danmaku == next.danmaku && reflect.DeepEqual(previous, next)
 	})
 	mount.visible = gui.NewSignal(v.overlayVisible(state))
+	mount.videoPressed = gui.NewSignal(!v.pendingClick.IsZero())
 	gui.OnCleanup(func() {
 		if v.mount == mount {
 			v.clearClick()
@@ -164,6 +166,9 @@ func (v *View) Refresh() {
 	}
 	state := v.Player.State()
 	previous := mount.current.Peek()
+	if previous.Video.ID != state.Video.ID || previous.SelectedPart != state.SelectedPart {
+		v.clearClick()
+	}
 	if previous.danmakuError != v.DanmakuError || previous.prefetchError != v.DanmakuPrefetchError {
 		v.lastDanmakuError = catalog.None
 	}

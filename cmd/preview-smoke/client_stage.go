@@ -526,6 +526,12 @@ func (c *client) clientHeldCloseScene(ctx context.Context, p *ownedProcess, r *r
 	if _, err := c.clientStart(ctx, false); err != nil {
 		return err
 	}
+	if _, err := c.browseTreeUntil(ctx, func(tree treeResult) bool {
+		ready, err := uniqueNode(tree.Nodes, "e2e-restored-search")
+		return err == nil && ready.Label == "ready"
+	}); err != nil {
+		return fmt.Errorf("restored search field: %w", err)
+	}
 	if err := c.clientText(ctx, "client-search-text", "hold"); err != nil {
 		return err
 	}

@@ -51,6 +51,7 @@ func (v *View) menuButton(key string, label func() string) gui.Element {
 
 func (v *View) transport(width float32, partsMenu bool) {
 	current := v.mount.current
+	videoPressed := v.mount.videoPressed
 
 	disabled := func() bool { return !Usable(current.Get().State) }
 	closing := func() bool { return Closed(current.Get().State) }
@@ -79,7 +80,7 @@ func (v *View) transport(width float32, partsMenu bool) {
 				return basic.PauseIcon
 			}
 			return basic.PlayIcon
-		}).Tooltip(v.words("Play or pause (Space)", "播放或暂停（空格）")).
+		}).Style(basic.MediaPress(videoPressed)).Tooltip(v.words("Play or pause (Space)", "播放或暂停（空格）")).
 			Disabled(disabled).OnClick(func() { v.TogglePlayback() })
 		gui.Show(multiPart, func() {
 			nextDisabled := func() bool {

@@ -56,11 +56,12 @@ func (o Opener) Open(ctx context.Context, in playback.Input) (playback.Engine, e
 		loader = load
 	}
 	e := &engine{
-		commands: make([]queuedCommand, 0, 32),
-		stop:     make(chan struct{}),
-		done:     make(chan struct{}),
-		painted:  make(chan struct{}, 1),
-		s:        playback.Snapshot{State: playback.Loading, Rate: 1, Volume: 1},
+		commands:      make([]queuedCommand, 0, 32),
+		transportWake: make(chan struct{}, 1),
+		stop:          make(chan struct{}),
+		done:          make(chan struct{}),
+		painted:       make(chan struct{}, 1),
+		s:             playback.Snapshot{State: playback.Loading, Rate: 1, Volume: 1},
 	}
 	if o.Retiring != nil {
 		if o.Retiring.native == nil {
@@ -80,6 +81,7 @@ type engine struct {
 	tracks                      Tracks
 	once                        sync.Once
 	commands                    []queuedCommand
+	transportWake               chan struct{}
 	pauseRevision, pauseWitness uint64
 	pauseConfirmed, wantPaused  bool
 	stop                        chan struct{}
@@ -161,6 +163,14 @@ func (e *engine) Command(c playback.Command) error {
 		command.pauseRevision = e.pauseRevision
 	}
 	e.commands = append(e.commands, command)
+	// Wake the existing owner for an idle queue. A wake is only a hint:
+	// pending replies, recovery and the FIFO still determine what can run.
+	if n == 0 && command.pauseRevision != 0 {
+		select {
+		case e.transportWake <- struct{}{}:
+		default:
+		}
+	}
 	return nil
 }
 
@@ -199,10 +209,11 @@ func (e *engine) stopping(ctx context.Context) bool {
 	return e.closed || ctx.Err() != nil
 }
 
-func (e *engine) dequeue() queuedCommand {
+func (e *engine) dequeue(ctx context.Context) queuedCommand {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if len(e.commands) == 0 {
+	// Stop can win while the control owner drains native events.
+	if e.closed || ctx.Err() != nil || len(e.commands) == 0 {
 		return queuedCommand{}
 	}
 	command := e.commands[0]
@@ -352,6 +363,10 @@ func (e *engine) run(ctx context.Context, in playback.Input, path string, loader
 			return
 		case <-e.stop:
 			return
+		case <-e.transportWake:
+			if e.stopping(ctx) || pending != 0 || video.recovering() {
+				continue
+			}
 		case <-ticker.C:
 		}
 		// No more than 256 immediate event records per poll. Process/copy each
@@ -472,7 +487,7 @@ func (e *engine) run(ctx context.Context, in playback.Input, path string, loader
 			}
 			command.args = args
 		} else if pending == 0 {
-			command = e.dequeue()
+			command = e.dequeue(ctx)
 		}
 		if command.args != nil {
 			if command.pauseRevision != 0 {

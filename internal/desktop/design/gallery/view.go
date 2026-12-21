@@ -81,7 +81,7 @@ func Render() {
 			basic.TextField(field, "标题").Style(style.Width(200))
 			basic.SearchField(query, basic.SearchOptions{
 				Key: "gallery-search", Label: "搜索视频",
-				Width:    func(bool) float32 { return 240 },
+				Width:    func() float32 { return 240 },
 				Disabled: func() bool { return false },
 				Suggestions: func(q string) []string {
 					if q == "" {
