@@ -180,16 +180,18 @@ const PollInterval = 50 * time.Millisecond
 
 // Controller is confined to its caller's UI thread. It never creates goroutines.
 type Controller struct {
-	opener   Opener
-	policy   InputPolicy
-	now      func() time.Time
-	engine   Engine
-	retire   func(Engine)
-	ctx      context.Context
-	cancel   context.CancelFunc
-	deadline time.Time
-	nextPoll time.Time
-	s        Snapshot
+	opener       Opener
+	policy       InputPolicy
+	now          func() time.Time
+	engine       Engine
+	retire       func(Engine)
+	startupCheck func(Engine) bool
+	canConfigure bool
+	ctx          context.Context
+	cancel       context.CancelFunc
+	deadline     time.Time
+	nextPoll     time.Time
+	s            Snapshot
 }
 
 func New(opener Opener, now func() time.Time) *Controller {
@@ -217,6 +219,10 @@ func safe(err error) ErrorCode {
 // that joins and closes them during shutdown. By default Close is synchronous.
 func (c *Controller) SetRetirement(retire func(Engine)) { c.retire = retire }
 
+// SetStartupCheck lets a video client require its first picture within the
+// existing load deadline. The controller checks only the current engine.
+func (c *Controller) SetStartupCheck(ready func(Engine) bool) { c.startupCheck = ready }
+
 func (c *Controller) dispose() {
 	if c.cancel != nil {
 		c.cancel()
@@ -231,6 +237,7 @@ func (c *Controller) dispose() {
 		c.engine = nil
 	}
 	c.ctx = nil
+	c.canConfigure = false
 	c.deadline, c.nextPoll = time.Time{}, time.Time{}
 }
 
@@ -313,6 +320,12 @@ func (c *Controller) Tick() {
 		c.stop(Failed, code)
 		return
 	}
+	c.canConfigure = s.State == Ready || s.State == Playing || s.State == Paused
+	if c.canConfigure && c.s.State == Loading && c.startupCheck != nil && !c.startupCheck(c.engine) {
+		// Keep size and duration for layout, but don't release autoplay or
+		// publish progress until the video can be shown.
+		s.State, s.Position = Loading, 0
+	}
 	s.Generation = c.s.Generation
 	c.s = s
 }
@@ -335,6 +348,10 @@ func (c *Controller) Command(cmd Command) error {
 	}
 	return nil
 }
+
+// CanConfigure allows volume and rate commands while video startup is still
+// waiting for its first picture.
+func (c *Controller) CanConfigure() bool { return c.canConfigure }
 
 func (c *Controller) Snapshot() Snapshot { return c.s }
 func (c *Controller) Engine() Engine     { return c.engine }

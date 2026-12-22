@@ -19,7 +19,8 @@ type Card struct {
 	OpenCreator func(int64) error
 }
 
-func (v Card) Render(width, height, coverHeight float32, list, hasActions bool) gui.Element {
+func (v Card) Render(width, height, coverHeight float32, list, hasActions bool) (gui.Element, gui.Element) {
+	var thumbnail gui.Element
 	card := v.Summary
 	label := fmt.Sprintf("%s · %s · %s", card.Title, card.Creator, format.Clock(card.Duration))
 	item := basic.Action(basic.Card).Key("recommendation-"+string(card.ID)).Style(style.Width(width), style.Height(height), basic.ContentBackground).
@@ -30,7 +31,7 @@ func (v Card) Render(width, height, coverHeight float32, list, hasActions bool) 
 	item.Children(func() {
 		if list {
 			gui.Row().Style(style.Width(width), style.Gap(16), style.Align(style.Center)).Children(func() {
-				Thumbnail(v.Images, card, 192, coverHeight, v.Progress)
+				thumbnail = Thumbnail(v.Images, card, 192, coverHeight, v.Progress)
 				gui.Column().Style(style.Gap(8)).Children(func() {
 					v.caption(width - 208)
 					if progress := v.Progress.Label; progress != "" {
@@ -41,7 +42,7 @@ func (v Card) Render(width, height, coverHeight float32, list, hasActions bool) 
 			return
 		}
 		gui.Column().Style(style.Width(width), style.Height(height), style.Gap(9)).Children(func() {
-			Thumbnail(v.Images, card, width, coverHeight, v.Progress)
+			thumbnail = Thumbnail(v.Images, card, width, coverHeight, v.Progress)
 			labelWidth := width - 12
 			if hasActions {
 				labelWidth -= 102
@@ -52,7 +53,7 @@ func (v Card) Render(width, height, coverHeight float32, list, hasActions bool) 
 			v.caption(width)
 		})
 	})
-	return item
+	return item, thumbnail
 }
 
 func (v Card) caption(width float32) {

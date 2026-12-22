@@ -31,6 +31,7 @@ type playerPresentation struct {
 	app.State
 	full, real, theater, retryDanmaku bool
 	comments, danmakuVisible          bool
+	presented                         bool
 	result                            *WatchResult
 	danmaku                           *danmakuview.View
 	seekEpoch                         uint64
@@ -50,7 +51,7 @@ func (v *View) presentation(state app.State) playerPresentation {
 		comments = v.Panel.ShowComments
 	}
 	return playerPresentation{
-		State: state, theater: v.theater, comments: comments, result: result, full: v.Fullscreen(), real: v.RealContent, retryDanmaku: v.RetryDanmaku != nil,
+		State: state, presented: v.presented, theater: v.theater, comments: comments, result: result, full: v.Fullscreen(), real: v.RealContent, retryDanmaku: v.RetryDanmaku != nil,
 		danmaku: v.Danmaku, danmakuVisible: v.Danmaku != nil && v.Danmaku.Settings().Visible, seekEpoch: v.seekEpoch, actionError: v.lastError, contentError: v.lastContentError,
 		danmakuError: v.DanmakuError, prefetchError: v.DanmakuPrefetchError, danmakuActionError: v.lastDanmakuError,
 	}
@@ -106,6 +107,17 @@ func (v *View) render(window *gui.Context, width, height float32, shortcuts func
 	mount.current = gui.NewSignalFunc(v.presentation(state), func(previous, next playerPresentation) bool {
 		return previous.danmaku == next.danmaku && reflect.DeepEqual(previous, next)
 	})
+	if v.PicturePresented != nil && !v.presented {
+		basic.AwaitPicture(func() bool {
+			frame := mount.current.Get()
+			return !frame.presented && frame.PlaybackPart != "" && !Closed(frame.State)
+		}, v.PicturePresented, func() {
+			v.presented = true
+			frame := mount.current.Peek()
+			frame.presented = true
+			mount.current.Set(frame)
+		})
+	}
 	mount.visible = gui.NewSignal(v.overlayVisible(state))
 	mount.videoPressed = gui.NewSignal(!v.pendingClick.IsZero())
 	gui.OnCleanup(func() {
@@ -135,6 +147,13 @@ func (v *View) render(window *gui.Context, width, height float32, shortcuts func
 }
 
 func (v *View) sample(state app.State) {
+	if !v.presented && state.DetailPhase == app.DetailReady {
+		if v.PicturePresented != nil {
+			v.presented = v.PicturePresented()
+		} else {
+			v.presented = state.Playback.State == playback.Playing || state.Playback.State == playback.Paused
+		}
+	}
 	if state.PlaybackPart != v.qualityPart {
 		v.lastDanmakuError = catalog.None
 	}
@@ -310,6 +329,13 @@ func (v *View) player(width, height float32, fullscreen, partsMenu bool) {
 				})
 			})
 		})
+		if v.RealContent && !v.presented {
+			opening := v.opening
+			if opening.Images == nil && v.Panel != nil {
+				opening.Images = v.Panel.Covers
+			}
+			poster(opening, width, height, mount.current)
+		}
 		basic.MediaControls(mount.visible, func(bar gui.Element) {
 			bar.Style(style.Left(0), style.Bottom(0), style.Width(width), style.Padding(12), style.Gap(7), basic.MediaBackground)
 			innerWidth := width - 24

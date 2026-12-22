@@ -91,6 +91,8 @@ func (a *clientApplication) wireShell() {
 		}
 		if err := c.restoreRequest(c.lastRequest.previous); err != nil {
 			c.navigationError = catalog.FailureCode(err)
+		} else {
+			a.shell.RestoreOpening(c.lastRequest.id, c.lastRequest.card, scopeCoverView{c.group})
 		}
 		return true
 	}

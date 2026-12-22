@@ -13,6 +13,7 @@ import (
 
 type Covers interface {
 	Render(*gui.Context, string, float32, float32)
+	CachedCover(string) *gui.Bitmap
 }
 
 type Images interface {
@@ -24,13 +25,14 @@ type Images interface {
 func Cover(images Covers, id string, width, height float32) gui.Element {
 	box := gui.Box().Style(style.Width(width), style.Height(height), basic.SubtleBackground, basic.RoundedClip)
 	if images != nil {
+		basic.ThumbnailSource(box)
 		box.Children(func() { images.Render(gui.Current(), id, width, height) })
 	}
 	return box
 }
 
-func Thumbnail(covers Covers, card catalog.Summary, width, height float32, progress Progress) {
-	Cover(covers, card.CoverID, width, height).Children(func() {
+func Thumbnail(covers Covers, card catalog.Summary, width, height float32, progress Progress) gui.Element {
+	return Cover(covers, card.CoverID, width, height).Children(func() {
 		label := style.Of(style.Position(style.Absolute), style.Bottom(6), basic.Badge)
 		if card.Duration > 0 {
 			basic.Text(format.Clock(card.Duration)).Style(label, style.Right(6))
@@ -50,4 +52,18 @@ func Thumbnail(covers Covers, card catalog.Summary, width, height float32, progr
 		}
 		progress.Draw(width)
 	})
+}
+
+type Opening struct {
+	Card   catalog.Summary
+	Images Covers
+	Origin basic.CoverOrigin
+}
+
+func FromCard(card catalog.Summary, images Covers, thumbnail gui.Element) Opening {
+	opening := Opening{Card: card, Images: images}
+	if images != nil && card.CoverID != "" && images.CachedCover(card.CoverID) != nil {
+		opening.Origin = basic.CaptureCover(thumbnail)
+	}
+	return opening
 }

@@ -53,6 +53,8 @@ type fakeCovers struct {
 	builds int
 }
 
+func (f *fakeCovers) CachedCover(string) *gui.Bitmap { return nil }
+
 func (f *fakeCovers) Render(c *gui.Context, id string, w, h float32) {
 	f.drawn[id] = true
 	f.builds++

@@ -31,11 +31,22 @@ func (v scopeCoverView) Avatar(id, name string, size float32, fallback func()) {
 	})
 }
 
-func (v scopeCoverView) withPresenter(render func(*covers.Presenter)) {
+func (v scopeCoverView) presenter() *covers.Presenter {
 	if v.owner.coverView == nil {
 		v.owner.coverView = gui.NewSignal(v.owner.covers)
 	}
-	gui.DynamicOn(v.owner.coverView.Get, render)
+	return v.owner.coverView.Get()
+}
+
+func (v scopeCoverView) CachedCover(id string) *gui.Bitmap {
+	if p := v.presenter(); p != nil {
+		return p.CachedCover(id)
+	}
+	return nil
+}
+
+func (v scopeCoverView) withPresenter(render func(*covers.Presenter)) {
+	gui.DynamicOn(v.presenter, render)
 }
 
 func (a *clientApplication) coverDemand() {

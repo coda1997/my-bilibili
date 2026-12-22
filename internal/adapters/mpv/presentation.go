@@ -77,6 +77,45 @@ func (e *engine) paintCallback(surface *surfaceWake) func(*gui.Painter, gui.Rect
 	}
 }
 
+// PreparePicture runs on the UI thread during startup. A hidden or scrolled
+// out surface can have a decoded frame without ever receiving a paint pass.
+func PreparePicture(plain playback.Engine, visible bool) bool {
+	e, ok := plain.(*engine)
+	if !ok || e == nil {
+		return false
+	}
+	e.mu.RLock()
+	closed := e.closed
+	e.mu.RUnlock()
+	if closed {
+		return false
+	}
+	if e.picturePresented {
+		return true
+	}
+	if e.picture() == nil {
+		if !e.framesMu.TryLock() {
+			return false
+		}
+		pending := e.pending
+		e.framesMu.Unlock()
+		if !pending {
+			return false
+		}
+	}
+	surface := e.surface.Load()
+	if surface == nil {
+		return !visible
+	}
+	// Recover a missed notification even when hidden. Startup checks end
+	// once playback begins and the GPU only posts its first texture once.
+	needsPaint := visible && surface.visible()
+	if !surface.prepared || needsPaint {
+		e.wakeSurface()
+	}
+	return !needsPaint
+}
+
 // PicturePresented is UI-thread-only. It proves that this engine's image
 // reached MyGo's paint pass, not compositor completion or audio.
 // Consumers must separately establish current-generation and visible-window

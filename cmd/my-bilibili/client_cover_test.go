@@ -256,6 +256,10 @@ func TestOpeningCardRetainsTitleAndImageWhileDetailLoads(t *testing.T) {
 	if !ui.HasText("正在准备视频…") || !ui.HasText("合成推荐") || !ui.HasText("视频封面") {
 		t.Fatal("opening card lost before first detail tick")
 	}
+	initial, ok := ui.Find("视频画面")
+	if !ok || initial.W < 700 || !ui.HasText("合成作者") || ui.HasText("?") {
+		t.Fatalf("opening did not reserve the player and byline: %+v %v", initial, ui.Texts())
+	}
 	waitCore(t, c, func() bool { a.syncViews(); ui.Frame(); return source.detailCalls.Load() == 1 })
 	for range 4 {
 		c.Tick()
@@ -264,5 +268,9 @@ func TestOpeningCardRetainsTitleAndImageWhileDetailLoads(t *testing.T) {
 		if !ui.HasText("正在加载视频详情…") || !ui.HasText("合成推荐") || !ui.HasText("视频封面") {
 			t.Fatal("opening card lost during loading", ui.Texts())
 		}
+	}
+	ui.Advance(280 * time.Millisecond)
+	if poster, ok := ui.Find("视频封面"); !ok || poster != initial || ui.HasText("?") || ui.HasText("相关推荐") {
+		t.Fatalf("loading poster shifted or exposed unresolved controls: %+v, want %+v, %v", poster, initial, ui.Texts())
 	}
 }

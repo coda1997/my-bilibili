@@ -382,19 +382,27 @@ func (p *Presenter) Avatar(id, name string, size float32, fallback func()) {
 	})
 }
 
+// CachedCover observes the same cache as Render without adding demand or
+// drawing a placeholder over a video surface.
+func (p *Presenter) CachedCover(id string) *gui.Bitmap {
+	p.version().Get()
+	if p.closed {
+		return nil
+	}
+	return p.cache[id].bitmap
+}
+
 func (p *Presenter) Render(_ *gui.Context, id string, width, height float32) {
 	if width <= 0 || height <= 0 || math.IsNaN(float64(width)) || math.IsNaN(float64(height)) ||
 		math.IsInf(float64(width), 0) || math.IsInf(float64(height), 0) {
 		return
 	}
-	version := p.version()
 	type coverState struct {
 		bitmap  *gui.Bitmap
 		missing bool
 	}
 	gui.DynamicOn(func() coverState {
-		version.Get()
-		return coverState{p.cache[id].bitmap, id == "" || p.closed || p.failures[id] != catalog.None}
+		return coverState{p.CachedCover(id), id == "" || p.closed || p.failures[id] != catalog.None}
 	}, func(state coverState) {
 		slot := style.Of(style.Width(width), style.Height(height))
 		if state.bitmap != nil {

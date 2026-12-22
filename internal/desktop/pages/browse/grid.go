@@ -9,6 +9,7 @@ import (
 	"my-bilibili/internal/desktop/components/feedback"
 	"my-bilibili/internal/desktop/components/navigation"
 	"my-bilibili/internal/desktop/components/video"
+	"my-bilibili/internal/desktop/design/basic"
 )
 
 type Bookmark struct {
@@ -22,7 +23,7 @@ type grid struct {
 	pitch, height float32
 	columns       int
 	visible       bool
-	opening       catalog.VideoID
+	opening       video.Opening
 	restore       *Bookmark
 	focusFallback bool
 	batch         uint64
@@ -39,13 +40,10 @@ type CardOptions struct {
 	Progress    map[catalog.VideoID]video.Progress
 }
 
-func (g *grid) Opening() (Bookmark, catalog.Summary, video.Covers) {
+func (g *grid) Opening() (Bookmark, video.Opening) {
 	mark := g.Bookmark()
-	mark.Focus = g.opening
-	if i := g.Index(g.opening); i >= 0 {
-		return mark, g.cards[i], g.covers
-	}
-	return mark, catalog.Summary{}, nil
+	mark.Focus = g.opening.Card.ID
+	return mark, g.opening
 }
 
 func (g *grid) Restore(mark Bookmark)    { g.restore = &mark }
@@ -178,18 +176,19 @@ func (g *grid) renderGrid(label string, width, height float32, closing bool, opt
 
 func (g *grid) card(options CardOptions, onError func(catalog.Code), card catalog.Summary, width, height, coverHeight float32, closing, focus bool) {
 	batch := g.batch
-	item := video.Card{Summary: card, Images: g.covers, Progress: options.Progress[card.ID], OpenCreator: options.OpenCreator}.
-		Render(width, height, coverHeight, g.list, options.Actions != nil).Disabled(closing || g.open == nil)
+	item, thumbnail := video.Card{Summary: card, Images: g.covers, Progress: options.Progress[card.ID], OpenCreator: options.OpenCreator}.
+		Render(width, height, coverHeight, g.list, options.Actions != nil)
+	item.Disabled(closing || g.open == nil)
 	if focus {
-		item.AutoFocus(gui.FocusOptions{PreventScroll: true})
+		basic.RestoreFocus(item)
 	}
 	item.OnClick(func() {
 		if !g.visible || g.batch != batch || g.open == nil {
 			return
 		}
-		g.opening = card.ID
+		g.opening = video.FromCard(card, g.covers, thumbnail)
 		err := g.open(catalog.Entry{Kind: catalog.BVEntry, ID: string(card.ID)})
-		g.opening = ""
+		g.opening = video.Opening{}
 		// Opening a card can retire its batch when the session has expired.
 		if g.batch == batch && onError != nil {
 			onError(feedback.ContentCode(err))

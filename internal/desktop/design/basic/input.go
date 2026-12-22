@@ -8,6 +8,16 @@ import (
 	f "my-bilibili/internal/desktop/design/internal/foundation"
 )
 
+// OnInteraction cancels delayed focus restoration as soon as the user acts.
+func OnInteraction(root gui.Element, action func()) {
+	root.ObserveInput(func(event gui.InputEvent) {
+		switch event.Kind {
+		case gui.InputPointerDown, gui.InputKeyDown, gui.InputText, gui.InputCompose:
+			action()
+		}
+	})
+}
+
 func Switch(on *gui.Signal[bool], label string) gui.Element {
 	return gui.Switch(on, label).Style(style.Height(f.SmallHeight), style.Reverse(true), style.Justify(style.SpaceBetween), style.FontWeight(style.Semibold))
 }

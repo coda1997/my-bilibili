@@ -50,7 +50,7 @@ type View struct {
 	revision       uint64
 	actionError    string
 	hidden, closed bool
-	opening        catalog.VideoID
+	opening        video.Opening
 	restore        catalog.VideoID
 }
 
@@ -119,18 +119,7 @@ func (v *View) Open(entry catalog.Entry) error {
 	return v.open(entry)
 }
 
-func (v *View) OpeningResult() catalog.VideoID { return v.opening }
-
-func (v *View) OpeningSummary() (catalog.Summary, video.Covers) {
-	if v.opening != "" && v.rows != nil {
-		for _, item := range v.rows.Peek() {
-			if item.ID == v.opening {
-				return item, v.covers
-			}
-		}
-	}
-	return catalog.Summary{}, nil
-}
+func (v *View) OpeningResult() video.Opening { return v.opening }
 
 func (v *View) RestoreResult(id catalog.VideoID) bool {
 	if v.closed || id == "" {
@@ -314,8 +303,9 @@ func (v *View) renderRow(value catalog.Summary, content float32) {
 	button := basic.Action(basic.Card).Label("播放视频").Key(fmt.Sprintf("client-result-%s", value.ID)).
 		Style(style.Width(content), style.MinHeight(86), style.Padding(7), style.Gap(14), style.Align(style.Center))
 	button.Description(value.Title + " · " + value.Creator + " · " + format.Clock(value.Duration) + " · " + v.Progress[value.ID].Label)
+	var thumbnail gui.Element
 	button.Children(func() {
-		video.Thumbnail(v.covers, value, thumb, thumb*9/16, v.Progress[value.ID])
+		thumbnail = video.Thumbnail(v.covers, value, thumb, thumb*9/16, v.Progress[value.ID])
 		gui.Column().Style(style.Width(textWidth), style.Gap(6)).Children(func() {
 			video.Title(value.Title, textWidth)
 			images, _ := v.covers.(creator.Avatars)
@@ -336,12 +326,12 @@ func (v *View) renderRow(value catalog.Summary, content float32) {
 	})
 	if v.restore != "" && v.restore == value.ID {
 		v.restore = ""
-		button.AutoFocus(gui.FocusOptions{PreventScroll: true})
+		basic.RestoreFocus(button)
 	}
 	button.OnClick(func() {
-		v.opening = value.ID
+		v.opening = video.FromCard(value, v.covers, thumbnail)
 		v.action(func() error { return v.Open(catalog.Entry{Kind: catalog.BVEntry, ID: string(value.ID)}) })
-		v.opening = ""
+		v.opening = video.Opening{}
 	})
 }
 

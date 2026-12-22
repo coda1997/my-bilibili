@@ -17,6 +17,8 @@ import (
 
 type navigationRequest struct {
 	previous *navigationRequest
+	card     catalog.Summary
+	related  playerview.RelatedPosition
 	entry    catalog.Entry
 	options  app.Options
 	id       desktop.NavigationID
@@ -109,6 +111,7 @@ func (c *clientCore) Open(entry catalog.Entry, options app.Options) error {
 		v.expectedAudio = c.config.fixtureAudio || input.AudioURL != ""
 	}}
 	controller := playback.NewWithPolicy(opener, nil, c.config.policy)
+	controller.SetStartupCheck(c.firstPicture)
 	if opener, ok := c.config.opener.(mpv.Opener); ok && opener.Retiring != nil {
 		controller.SetRetirement(opener.Retiring.Retire)
 	}
@@ -180,6 +183,7 @@ func (c *clientCore) restoreRequest(request *navigationRequest) error {
 		return err
 	}
 	c.lastRequest.previous = request.previous
+	c.lastRequest.card, c.lastRequest.related = request.card, request.related
 	return nil
 }
 

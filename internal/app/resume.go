@@ -39,13 +39,16 @@ func (s *Session) advanceReady(state playback.Snapshot) {
 		s.resumeFailed(catalog.Timeout)
 		return
 	}
-	if s.initializing && ready {
-		s.initializing = false
+	if s.initializing && !s.settingsSent && s.controller.CanConfigure() {
 		for _, cmd := range []playback.Command{{Kind: playback.Volume, Value: s.volume}, {Kind: playback.Rate, Value: s.rate}} {
 			if err := s.command(cmd); err != nil {
 				return
 			}
 		}
+		s.settingsSent = true
+	}
+	if s.initializing && ready {
+		s.initializing = false
 		if !s.resume.active && s.intent {
 			_ = s.command(playback.Command{Kind: playback.Play})
 		}

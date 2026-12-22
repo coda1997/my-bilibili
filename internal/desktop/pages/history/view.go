@@ -64,6 +64,7 @@ type View struct {
 	actionError string
 	closed      bool
 	opening     catalog.PartRef
+	preview     video.Opening
 	replay      bool
 	restore     catalog.PartRef
 	focusReplay bool
@@ -261,7 +262,9 @@ func (v *View) ask(anchor gui.Element, kind confirmation, ref catalog.PartRef, d
 	})
 }
 
-func (v *View) OpeningRecord() (catalog.PartRef, bool) { return v.opening, v.replay }
+func (v *View) OpeningRecord() (catalog.PartRef, bool, video.Opening) {
+	return v.opening, v.replay, v.preview
+}
 
 func (v *View) RestoreRecord(ref catalog.PartRef, replay bool) bool {
 	if v.closed || ref == (catalog.PartRef{}) {
@@ -271,17 +274,20 @@ func (v *View) RestoreRecord(ref catalog.PartRef, replay bool) bool {
 	return true
 }
 
-func (v *View) open(record history.Record, replay bool) {
+func (v *View) open(record history.Record, replay bool, thumbnail gui.Element) {
 	if v.status == nil || !v.status.Peek().mutable || record.Ref == (catalog.PartRef{}) {
 		return
 	}
 	v.opening, v.replay = record.Ref, replay
+	media := v.media[record.Ref.Video]
+	v.preview = video.FromCard(catalog.Summary{ID: record.Ref.Video, Title: record.Title, Creator: media.creator, CoverID: media.cover}, v.covers, thumbnail)
 	action := v.actions.Continue
 	if replay {
 		action = v.actions.Replay
 	}
 	v.action(func() error { return action(record) })
 	v.opening, v.replay = catalog.PartRef{}, false
+	v.preview = video.Opening{}
 }
 
 func (v *View) readState() history.State {
@@ -462,30 +468,31 @@ func (v *View) renderRow(content float32, ref catalog.PartRef, current *gui.Memo
 	gui.Column().Style(style.Width(content), style.PaddingY(12), style.Gap(10)).Children(func() {
 		if content >= 700 {
 			gui.Row().Style(style.Width(content), style.Gap(24), style.Align(style.Center)).Children(func() {
-				v.recordDetails(content-recordActionsWidth-24, current)
-				v.recordActions(recordActionsWidth, ref, current)
+				thumbnail := v.recordDetails(content-recordActionsWidth-24, current)
+				v.recordActions(recordActionsWidth, ref, current, thumbnail)
 			})
 			return
 		}
-		v.recordDetails(content, current)
-		v.recordActions(content, ref, current)
+		thumbnail := v.recordDetails(content, current)
+		v.recordActions(content, ref, current, thumbnail)
 	})
 }
 
-func (v *View) recordDetails(content float32, current *gui.Memo[history.Record]) {
+func (v *View) recordDetails(content float32, current *gui.Memo[history.Record]) gui.Element {
+	var thumbnail gui.Element
 	status := v.status
 	media := v.media[current.Peek().Ref.Video]
 	button := basic.Action(basic.Card).Label(func() string { return "播放 · " + current.Get().Title + " · " + current.Get().PartTitle }).Disabled(func() bool { return !status.Get().mutable }).Style(style.Width(content))
 	button.OnClick(func() {
 		if v.status == status {
 			record := current.Peek()
-			v.open(record, record.Completed)
+			v.open(record, record.Completed, thumbnail)
 		}
 	})
 	button.Children(func() {
 		gui.Row().Style(style.Width(content), style.Align(style.Center), style.Gap(12)).Children(func() {
 			if content >= 300 && media.cover != "" && v.covers != nil {
-				video.Cover(v.covers, media.cover, 128, 72)
+				thumbnail = video.Cover(v.covers, media.cover, 128, 72)
 				content -= 140
 			}
 			muted := style.Of(style.Width(content), basic.Caption)
@@ -528,9 +535,10 @@ func (v *View) recordDetails(content float32, current *gui.Memo[history.Record])
 			})
 		})
 	})
+	return thumbnail
 }
 
-func (v *View) recordActions(content float32, ref catalog.PartRef, current *gui.Memo[history.Record]) {
+func (v *View) recordActions(content float32, ref catalog.PartRef, current *gui.Memo[history.Record], thumbnail gui.Element) {
 	key := "-" + string(ref.Video) + "-" + string(ref.Part)
 	status := v.status
 	disabled := func() bool { return !status.Get().mutable }
@@ -543,16 +551,16 @@ func (v *View) recordActions(content float32, ref catalog.PartRef, current *gui.
 			resume := basic.Button("继续播放", basic.Primary).Key("history-continue" + key).Style(button).Disabled(disabled)
 			if ref == v.restore && !v.focusReplay {
 				v.restore = catalog.PartRef{}
-				resume.AutoFocus(gui.FocusOptions{PreventScroll: true})
+				basic.RestoreFocus(resume)
 			}
-			resume.OnClick(func() { v.open(current.Peek(), false) })
+			resume.OnClick(func() { v.open(current.Peek(), false, thumbnail) })
 		})
 		replay := basic.Button("从头播放", basic.SecondaryAction).Key("history-replay" + key).Style(button).Disabled(disabled)
 		if ref == v.restore && (v.focusReplay || current.Peek().Completed) {
 			v.restore = catalog.PartRef{}
-			replay.AutoFocus(gui.FocusOptions{PreventScroll: true})
+			basic.RestoreFocus(replay)
 		}
-		replay.OnClick(func() { v.open(current.Peek(), true) })
+		replay.OnClick(func() { v.open(current.Peek(), true, thumbnail) })
 		if content > recordActionsWidth+8 {
 			basic.Spacer()
 		}

@@ -95,9 +95,9 @@ type Client struct {
 	openFromField           bool
 	scope, sequence         uint64
 	navigation              NavigationID
+	entry                   catalog.Entry
 	bookmark                returnBookmark
-	openingCard             catalog.Summary
-	openingImages           video.Covers
+	opening                 video.Opening
 	openError               catalog.Code
 	canRetry, suspendFailed bool
 	feed                    browse.Feed
@@ -322,7 +322,13 @@ func (v *Client) Render(status func() ClientStatus) {
 			})
 			return
 		}
-		gui.Column().Key("client-shell").Style(style.Size(style.Fill)).Children(func() {
+		shell := gui.Column().Key("client-shell").Style(style.Size(style.Fill))
+		basic.OnInteraction(shell, func() {
+			if v.player != nil && v.player.Panel != nil {
+				v.player.Panel.Restore = playerview.RelatedPosition{}
+			}
+		})
+		shell.Children(func() {
 			toolbar := v.toolbar()
 			gui.DynamicOn(func() layout {
 				frame, size := v.presentation.Get(), context.Size().Get()
@@ -400,7 +406,7 @@ func (v *Client) paintPlayer(c *gui.Context, player *playerview.View, width, hei
 		id := v.navigation
 		player.RenderEmbedded(c, width, height, playerview.Host{
 			Back: func() { v.leavePlayer(id) }, Shortcuts: shortcuts,
-			Actions: v.cardActions(), OpeningPreview: v.openingPreview,
+			Actions: v.cardActions(), Opening: v.opening,
 		})
 	})
 	if player == v.player && tab == v.tab && player.Fullscreen() == full {

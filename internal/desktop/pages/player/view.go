@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
@@ -23,7 +22,9 @@ const overlayDelay = 3 * time.Second
 // on the UI thread; RenderSized leaves that pump to the client.
 type View struct {
 	actions              *video.Actions
-	openingPreview       func(float32, style.Attr)
+	opening              video.Opening
+	PicturePresented     func() bool
+	presented            bool
 	OpenCreator          func(int64) error
 	Player               app.Player
 	AfterTick            func()
@@ -63,14 +64,14 @@ type View struct {
 // Host supplies client actions for the current mount. The session and window
 // retain ownership of playback resources and fullscreen transitions.
 type Host struct {
-	Back           func()
-	Shortcuts      func() bool
-	Actions        *video.Actions
-	OpeningPreview func(float32, style.Attr)
+	Back      func()
+	Shortcuts func() bool
+	Actions   *video.Actions
+	Opening   video.Opening
 }
 
 func (v *View) RenderEmbedded(window *gui.Context, width, height float32, host Host) {
-	v.back, v.actions, v.openingPreview = host.Back, host.Actions, host.OpeningPreview
+	v.back, v.actions, v.opening = host.Back, host.Actions, host.Opening
 	v.render(window, max(width, 1), max(height, 1), host.Shortcuts)
 }
 
@@ -198,6 +199,9 @@ func (v *View) ToggleDanmaku() {
 }
 
 func (v *View) overlayVisible(s app.State) bool {
+	if v.RealContent && s.PlaybackPart == "" && (s.DetailPhase == app.DetailInitial || s.DetailPhase == app.DetailLoading) {
+		return false
+	}
 	return s.Closing || s.ResolvingPart != "" || s.Resuming || s.ResumeError != catalog.None ||
 		s.SelectionError != catalog.None || s.PlaybackRetryError != catalog.None ||
 		v.lastError != playback.NoError || v.lastContentError != catalog.None ||
@@ -210,9 +214,10 @@ func (v *View) videoInput(video gui.Element) {
 	var dismiss bool
 	var deadline time.Time
 	video.OnPointerMove(func(float32, float32) {
-		if !Closed(mount.current.Peek().State) {
+		state := mount.current.Peek().State
+		if !Closed(state) {
 			v.active()
-			mount.visible.Set(true)
+			mount.visible.Set(v.overlayVisible(state))
 		}
 	})
 	video.ObserveInput(func(event gui.InputEvent) {
