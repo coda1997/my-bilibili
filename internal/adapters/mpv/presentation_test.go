@@ -75,10 +75,55 @@ func TestPreparedOffscreenPictureDoesNotCountUntilPaint(t *testing.T) {
 	if e.bitmap == nil || e.pending || PicturePresented(e) {
 		t.Fatal("a prepared but culled image became picture evidence")
 	}
+	if !PreparePicture(e, true) || tt.FrameRequested() {
+		t.Fatal("clipped surface blocked startup or requested an invisible paint")
+	}
 	left.Set(0)
 	tt.Frame()
 	if !PicturePresented(e) || tt.Image().RGBAAt(160, 90) != (color.RGBA{R: 33, G: 33, B: 33, A: 255}) {
 		t.Fatal("visible prepared image did not paint")
+	}
+}
+
+func TestFirstPictureRecoversMissedWakeAndHandlesHiddenWindow(t *testing.T) {
+	e := &engine{frames: [2]*image.RGBA{frame(), frame()}}
+	var hidden gui.Reader[bool]
+	tt := gui.NewTester(func() {
+		hidden = gui.Current().WindowHidden()
+		DrawTargetSized(gui.Current(), e, 320, 180)
+	}, 640, 360)
+	defer tt.Close()
+	ready := func() bool { return PreparePicture(e, !hidden.Peek()) }
+	tt.SetWindowHidden(true)
+	if ready() {
+		t.Fatal("hidden window started without a decoded frame")
+	}
+	e.pending = true // Rendered while the wake notification was lost.
+	if !ready() || PicturePresented(e) {
+		t.Fatal("hidden window required or reported a paint")
+	}
+	tt.SetWindowHidden(false)
+	tt.Frame()
+	if !PicturePresented(e) {
+		t.Fatal("restored window required another startup check to paint")
+	}
+	e.closed = true
+	if PreparePicture(e, false) {
+		t.Fatal("retired engine's picture released startup")
+	}
+}
+
+func TestVisibleStartupRetriesMissingPaint(t *testing.T) {
+	e := &engine{frames: [2]*image.RGBA{frame(), frame()}}
+	tt := gui.NewTester(func() { DrawTargetSized(gui.Current(), e, 320, 180) }, 640, 360)
+	defer tt.Close()
+	e.pending = true
+	if PreparePicture(e, true) {
+		t.Fatal("visible window accepted an unpainted frame")
+	}
+	tt.Frame()
+	if !PreparePicture(e, true) || !PicturePresented(e) {
+		t.Fatal("startup check did not recover the missed wake")
 	}
 }
 

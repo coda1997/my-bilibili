@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -11,6 +12,7 @@ import (
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/desktop"
+	playerview "my-bilibili/internal/desktop/pages/player"
 	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 )
@@ -369,13 +371,37 @@ func TestRelatedBackRetracesVideos(t *testing.T) {
 		})
 	}
 	ready(first)
+	showRelated := func(id string) gui.Rect {
+		t.Helper()
+		items := make([]catalog.Summary, 12)
+		for i := range items {
+			items[i] = catalog.Summary{ID: catalog.VideoID(fmt.Sprintf("BV%010d", i+10)), Title: fmt.Sprintf("相关 %d", i), Creator: "作者"}
+		}
+		items[7] = catalog.Summary{ID: catalog.VideoID(id), Title: "目标", Creator: "作者"}
+		a.mounted.player.Panel.Result = &playerview.WatchResult{Videos: items}
+		ui.Frame()
+		card, ok := ui.Find("目标 · 作者")
+		if !ok {
+			t.Fatal("missing related card")
+		}
+		return card
+	}
+	positions := make(map[string]gui.Rect)
 	for _, id := range []string{second, third} {
-		if err := a.mounted.player.Panel.Open(entry(id)); err != nil {
+		showRelated(id)
+		ui.Scroll(gui.Point{X: 954, Y: 546}, 0, 370+float32(len(positions))*76)
+		ui.Frame()
+		positions[id], _ = ui.Find("目标 · 作者")
+		if err := ui.Click("目标 · 作者"); err != nil {
 			t.Fatal(err)
+		}
+		if !ui.HasText("目标") || !ui.HasText("正在准备视频…") {
+			t.Fatal("related navigation did not show the clicked title")
 		}
 		ready(id)
 	}
 	for _, id := range []string{second, first, ""} {
+		child := h.core.lastRequest.entry.ID
 		if err := ui.Click("返回"); err != nil {
 			t.Fatal(err)
 		}
@@ -388,7 +414,13 @@ func TestRelatedBackRetracesVideos(t *testing.T) {
 		if req := h.core.lastRequest; req == nil || req.entry.ID != id {
 			t.Fatalf("expected back to %s", id)
 		}
+		if !ui.HasText("Synthetic client video") {
+			t.Fatal("previous title missing during return")
+		}
 		ready(id)
+		if card := showRelated(child); card != positions[child] || !ui.Focused("目标 · 作者") {
+			t.Fatalf("related return to %s: got %+v want %+v, focused=%v", id, card, positions[child], ui.Focused("目标 · 作者"))
+		}
 		if s := a.mounted.session.State(); id == first && (s.PlaybackPart != "102" || s.Playback.Position != 19*time.Second || s.DesiredPlaying) {
 			t.Fatal("lost part, pause or progress")
 		}

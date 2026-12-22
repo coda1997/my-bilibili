@@ -172,3 +172,32 @@ Apple M5, 32 GiB, Go 1.27.5 darwin/arm64, MyGo beta.14.
   0.150% and 0.150% of one core over three 60-second intervals. The 21 image
   requests and two API requests stayed constant. After idle, the driver saw
   the video title and playback toggle within 22.4 ms of pressing the card.
+
+## Cover to playback (#128)
+
+December 21–22, 2026, macOS 27.3, Apple M5, Go 1.27.5, MyGo beta.14.
+Both builds used the offline signed-in fixture at 1120 × 760.
+
+| Measurement in ms | `2f4219f` | Local changes |
+| --- | ---: | ---: |
+| Tester, first feedback p95 | 2.57 | 3.05 |
+| Tester, simulated playback start p95 | 141.2 | 137.6 |
+| Tester, warm Back p95 | 3.91 | 4.26 |
+| Native window, first loading or player node, median | 19.1 | 13.5 |
+| Native window, video node with poster cleared, median | 238.4 | 239.9 |
+| Native window, first picture and playing state, median | 418.7 | 417.2 |
+
+- Run `BenchmarkPerfBrowse/Back` for 20 fresh clients per build. A temporary
+  overlay also timed the first `playback.Playing` from the same card press.
+  Both builds issued zero additional image requests on warm Back.
+- Alternate the two native builds over five pairs of fresh background windows.
+  Scroll 68 pt, open the partially visible second card, and poll the UI tree
+  at 3 ms intervals plus RPC time. Stop on `target-video` once the large
+  poster is gone. Then poll the client observation every 8 ms plus RPC time
+  until both `PicturePresented` and `playing` are true. This last sample
+  ranged from 334.8–431.5 ms on the baseline and 415.6–425.0 ms with the
+  first-picture check. Display scanout and audio timing need separate
+  measurements. All ten returns restored the focused card with 0 pt displacement.
+- [Transition tests](../internal/desktop/client_opening_test.go) exercise
+  early and late pictures, retry, immediate Back, resize, reduced motion and
+  a late related list arriving while the search field has focus.

@@ -394,6 +394,9 @@ func (a *clientApplication) syncViews() {
 		}}
 		v.player.RealContent, v.player.DoubleClickInterval = true, a.interval
 		v.player.Surface = func(c *gui.Context, w, h float32) { mpv.DrawTargetSized(c, v.session.Engine(), w, h) }
+		if _, native := a.core.config.opener.(mpv.Opener); native {
+			v.player.PicturePresented = func() bool { return mpv.PicturePresented(v.session.Engine()) }
+		}
 		v.player.Cover = func(c *gui.Context, id string) {
 			scopeCoverView{g}.Render(c, id, 80, 45)
 		}
@@ -419,6 +422,12 @@ func (a *clientApplication) syncViews() {
 }
 
 func (a *clientApplication) render() {
+	if _, native := a.core.config.opener.(mpv.Opener); native {
+		hidden := gui.Current().WindowHidden()
+		a.core.firstPicture = func(engine playback.Engine) bool {
+			return mpv.PreparePicture(engine, !hidden.Peek())
+		}
+	}
 	a.shell.Render(a.status)
 	a.coverDemand()
 	if a.backend.render != nil {

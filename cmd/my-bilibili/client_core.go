@@ -58,6 +58,7 @@ type clientCore struct {
 	pending         *clientVideo
 	lastRequest     *navigationRequest
 	onOpen          func(desktop.NavigationID)
+	firstPicture    func(playback.Engine) bool
 	navigation      uint64
 	navigationError catalog.Code
 	openError       catalog.Code

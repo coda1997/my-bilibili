@@ -15,12 +15,12 @@ func (v *View) status(frame playerPresentation, width float32) {
 	messageStyle := style.Of(basic.OnMedia, basic.Status)
 	errorStyle := basic.MediaError
 	gui.Column().Key("player-status").Style(style.Position(style.Absolute), style.Left(18), style.Top(18),
-		style.Width(max(float32(1), width-36)), style.Gap(7)).Children(func() {
+		style.Width(max(float32(1), width-36)), style.Gap(7), style.Align(style.Start)).Children(func() {
 		if state.Closing {
 			basic.Text(v.words("Closing…", "正在关闭播放…")).Key("closing-state").Style(messageStyle)
 		} else {
-			if v.openingPreview != nil && (state.DetailPhase == app.DetailInitial || state.DetailPhase == app.DetailLoading) {
-				v.openingPreview(width-36, basic.OnMedia)
+			if frame.real && !frame.presented {
+				messageStyle = style.Of(basic.Hint, basic.Status)
 			}
 			switch state.DetailPhase {
 			case app.DetailInitial:
@@ -35,7 +35,7 @@ func (v *View) status(frame playerPresentation, width float32) {
 				}
 				basic.Text(message).Key("resolving-part").Style(messageStyle)
 			}
-			if state.Playback.State == playback.Loading {
+			if state.Playback.State == playback.Loading || frame.real && !frame.presented && state.Playback.State == playback.Playing {
 				basic.Text(v.words("Loading…", "正在加载画面…")).Key("loading-state").Style(messageStyle)
 			}
 			if state.Resuming {

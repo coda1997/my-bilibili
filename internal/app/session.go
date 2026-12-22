@@ -53,6 +53,7 @@ type Session struct {
 	resume              resumeState
 	intent, retryIntent bool
 	initializing        bool
+	settingsSent        bool
 	generation          uint64
 	volume, rate        float64
 	unmutedVolume       float64
@@ -354,6 +355,7 @@ func (s *Session) open(id catalog.PartID, in playback.Input, expiresAt time.Time
 		s.playback, s.input, s.expiresAt, s.hasInput = id, in, expiresAt, true
 		s.intent, s.retryIntent = intent, intent
 		s.generation, s.initializing = after.Generation, true
+		s.settingsSent = false
 		s.resume = resumeState{generation: after.Generation, target: startAt, active: startAt > 0, readyDeadline: s.now().Add(10 * time.Second)}
 		if newWatch || s.watchSequence == 0 {
 			s.watchSequence++
@@ -518,8 +520,7 @@ func (s *Session) setting(cmd playback.Command) error {
 	} else {
 		s.rate = cmd.Value
 	}
-	state := s.controller.Snapshot().State
-	if state != playback.Ready && state != playback.Paused && state != playback.Playing {
+	if !s.controller.CanConfigure() {
 		return nil
 	}
 	return s.command(cmd)

@@ -577,6 +577,49 @@ func TestCommandFailureClearsIntentAndInitialCommandsStop(t *testing.T) {
 	}
 }
 
+func TestFirstPictureBoundsAutoplayAndRetry(t *testing.T) {
+	h := optionsHarness(t, Options{Autoplay: true})
+	var painted playback.Engine
+	h.s.controller.SetStartupCheck(func(e playback.Engine) bool { return e == painted })
+	h.start(t)
+	first := h.engine()
+	watch := h.s.State().WatchSequence
+	h.tick(playback.Ready)
+	if h.s.State().Playback.State != playback.Loading || countKind(first, playback.Play) != 0 {
+		t.Fatal("autoplay started before the first picture")
+	}
+	if countKind(first, playback.Volume) != 1 || countKind(first, playback.Rate) != 1 {
+		t.Fatal("waiting for the picture delayed initial audio and speed settings")
+	}
+	h.now = h.now.Add(10 * time.Second)
+	h.tick(playback.Playing)
+	if got := h.s.State().Playback; got.State != playback.Failed || got.Error != playback.Timeout || first.closed != 1 {
+		t.Fatal("missing first picture did not release the engine for retry", got)
+	}
+	requireError(t, h.s.RetryPlayback(), nil)
+	h.settle(t)
+	painted = first
+	h.tick(playback.Ready)
+	if h.s.State().Playback.State != playback.Loading {
+		t.Fatal("the previous engine's picture released the replacement")
+	}
+	requireError(t, h.s.SetVolume(.4), nil)
+	painted = h.engine()
+	h.tick(playback.Ready)
+	if h.engine().snapshot.Volume != .4 || countKind(h.engine(), playback.Rate) != 1 || countKind(h.engine(), playback.Volume) != 2 {
+		t.Fatal("startup repeated settings or lost the user's volume change")
+	}
+	if countKind(h.engine(), playback.Play) != 1 || h.s.State().WatchSequence != watch {
+		t.Fatal("retry lost autoplay intent or created a second visit")
+	}
+	painted = nil
+	h.now = h.now.Add(15 * time.Second)
+	h.tick(playback.Playing)
+	if h.s.State().Playback.State != playback.Playing {
+		t.Fatal("first-picture timeout interrupted established playback")
+	}
+}
+
 func TestTimeoutCancellationAndTerminalClose(t *testing.T) {
 	h := newHarness(t)
 	h.start(t)

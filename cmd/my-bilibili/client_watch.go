@@ -58,13 +58,16 @@ func (a *clientApplication) watchPanel(g *clientScope, v *clientVideo) *playervi
 		return nil
 	}
 	return &playerview.WatchPanel{
-		Covers: scopeCoverView{g},
+		Covers:  scopeCoverView{g},
+		Restore: a.core.lastRequest.related,
 		Open: func(entry catalog.Entry) error {
 			if a.mounted != v || !a.shell.PlayerVisible() || !a.core.accepts(v.navigation) {
 				return catalog.Canceled
 			}
 			previous := *a.core.lastRequest
 			s := v.session.State()
+			previous.card = catalog.Summary{ID: s.Video.ID, Title: s.Video.Title, Creator: s.Video.Creator, AvatarID: s.Video.AvatarID, CoverID: s.Video.CoverID}
+			previous.related = v.player.Panel.Position()
 			if s.PlaybackPart != "" && !s.Resuming && s.ResumeError == catalog.None {
 				previous.options = app.Options{InitialPart: s.PlaybackPart, StartAt: s.Playback.Position, Autoplay: s.DesiredPlaying}
 			}

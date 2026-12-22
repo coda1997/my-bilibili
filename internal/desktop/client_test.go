@@ -41,6 +41,8 @@ func (s *shellSearch) Retry() error    { s.calls = append(s.calls, "retry"); ret
 
 type shellCovers struct{}
 
+func (shellCovers) CachedCover(string) *gui.Bitmap { return nil }
+
 func (shellCovers) Avatar(_, _ string, _ float32, fallback func()) { fallback() }
 
 func (shellCovers) Render(c *gui.Context, _ string, w, h float32) {

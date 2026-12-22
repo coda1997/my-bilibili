@@ -12,13 +12,14 @@ func TestCompactCreatorAndViewCountHaveSeparateTargets(t *testing.T) {
 		item := catalog.Summary{Title: "视频标题", Creator: "名字很长很长的测试作者", CreatorID: 42, Views: 120000}
 		var videos, authors int
 		ui := gui.NewTester(func() {
-			Compact(nil, item, width, false, func(id int64) error {
+			button, _ := Compact(nil, item, width, false, func(id int64) error {
 				if id != item.CreatorID {
 					t.Fatalf("wrong creator %d", id)
 				}
 				authors++
 				return nil
-			}).OnClick(func() { videos++ })
+			})
+			button.OnClick(func() { videos++ })
 		}, width, 160)
 		t.Cleanup(ui.Close)
 		author, ok := ui.Find("查看" + item.Creator + "的投稿")

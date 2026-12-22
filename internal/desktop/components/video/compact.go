@@ -17,14 +17,15 @@ func CompactSize(width float32) (float32, float32) {
 	return thumb, height
 }
 
-func Compact(images Covers, item catalog.Summary, width float32, disabled bool, openCreator func(int64) error) gui.Element {
+func Compact(images Covers, item catalog.Summary, width float32, disabled bool, openCreator func(int64) error) (gui.Element, gui.Element) {
+	var thumbnail gui.Element
 	thumb, height := CompactSize(width)
 	caption := width - thumb - 10
 	button := basic.Action(basic.Card).Key("related-"+string(item.ID)).Label(fmt.Sprintf("%s · %s", item.Title, item.Creator)).Description(format.Clock(item.Duration)).Disabled(disabled).
 		Style(style.Width(width), style.Height(height), style.Shrink(0), style.Gap(10), style.Align(style.Center))
 
 	button.Children(func() {
-		Thumbnail(images, item, thumb, thumb*9/16, Progress{})
+		thumbnail = Thumbnail(images, item, thumb, thumb*9/16, Progress{})
 		gui.Column().Style(style.Width(caption), style.Gap(6)).Children(func() {
 			basic.Text(item.Title).Style(style.Width(caption), basic.CompactTitle).TooltipTruncated()
 			gui.Row().Style(style.Width(caption), style.Align(style.Center), style.Gap(4)).Children(func() {
@@ -41,5 +42,5 @@ func Compact(images Covers, item catalog.Summary, width float32, disabled bool, 
 			})
 		})
 	})
-	return button
+	return button, thumbnail
 }

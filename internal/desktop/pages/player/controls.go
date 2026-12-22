@@ -93,7 +93,11 @@ func (v *View) transport(width float32, partsMenu bool) {
 		})
 		basic.Text(func() string {
 			position := time.Duration(v.seek.value.Get() * float64(time.Second))
-			return format.Clock(position) + " / " + format.Clock(current.Get().Playback.Duration)
+			duration := current.Get().Playback.Duration
+			if v.RealContent && duration <= 0 {
+				return format.Clock(position) + " / --:--"
+			}
+			return format.Clock(position) + " / " + format.Clock(duration)
 		}).Style(basic.MediaCaption)
 		basic.Spacer()
 		if partsMenu {

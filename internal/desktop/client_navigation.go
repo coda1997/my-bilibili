@@ -86,31 +86,25 @@ func (v *Client) AcceptOpenEntry(id NavigationID, entry catalog.Entry) bool {
 	if origin == accountTab {
 		origin = v.accountOrigin
 	}
-	var card catalog.Summary
-	var images video.Covers
+	var opening video.Opening
 	mark := returnBookmark{route: origin, scope: v.scope, field: v.openFromField}
 	switch origin {
 	case feedTab:
-		mark.grid, card, images = v.feed.Opening()
+		mark.grid, opening = v.feed.Opening()
 	case followingTab, cloudTab, laterTab, favoritesTab:
-		mark.grid, card, images = v.library.Opening()
+		mark.grid, opening = v.library.Opening()
 	case catalogTab:
 		if v.Catalog != nil {
-			mark.result = v.Catalog.OpeningResult()
-			card, images = v.Catalog.OpeningSummary()
+			opening = v.Catalog.OpeningResult()
+			mark.result = opening.Card.ID
 		}
 	case playerTab:
-		if v.player != nil && v.player.Panel != nil && v.player.Panel.Result != nil {
-			for _, item := range v.player.Panel.Result.Videos {
-				if string(item.ID) == entry.ID {
-					card, images = item, v.player.Panel.Covers
-					break
-				}
-			}
+		if v.player != nil && v.player.Panel != nil {
+			opening = v.player.Panel.Opening()
 		}
 	case historyTab:
 		if v.History != nil {
-			mark.part, mark.replay = v.History.OpeningRecord()
+			mark.part, mark.replay, opening = v.History.OpeningRecord()
 		}
 	}
 	if v.navigation != (NavigationID{}) && (origin == playerTab || !mark.field && mark.grid.Focus == "" && mark.result == "" && mark.part == (catalog.PartRef{})) {
@@ -118,10 +112,15 @@ func (v *Client) AcceptOpenEntry(id NavigationID, entry catalog.Entry) bool {
 	} else if origin == playerTab {
 		mark.route = v.landing()
 	}
+	if v.canRetry && origin == playerTab && entry == v.entry && entry.ID != "" {
+		opening = video.Opening{Card: v.opening.Card, Images: v.opening.Images}
+	} else if entry.ID != "" && (entry.Kind != catalog.BVEntry || string(opening.Card.ID) != entry.ID) {
+		opening = video.Opening{}
+	}
 	v.show(playerTab)
 	v.clearNavigation()
-	v.sequence, v.navigation, v.bookmark = id.Sequence, id, mark
-	v.openingCard, v.openingImages = card, images
+	v.sequence, v.navigation, v.bookmark, v.entry = id.Sequence, id, mark, entry
+	v.opening = opening
 	v.invalidate()
 	return true
 }
@@ -163,7 +162,8 @@ func (v *Client) clearNavigation() {
 	}
 	v.player = nil
 	v.navigation, v.bookmark = NavigationID{}, returnBookmark{}
-	v.openingCard, v.openingImages = catalog.Summary{}, nil
+	v.entry = catalog.Entry{}
+	v.opening = video.Opening{}
 	v.openError, v.canRetry, v.suspendFailed = catalog.None, false, false
 }
 
@@ -250,16 +250,10 @@ func (v *Client) browse(route clientRoute) {
 	v.show(route)
 }
 
-func (v *Client) openingPreview(width float32, ink style.Attr) {
-	if v.openingCard.Title == "" {
-		return
+func (v *Client) RestoreOpening(id NavigationID, card catalog.Summary, images video.Images) {
+	if v.matches(id) && v.player == nil {
+		v.opening = video.Opening{Card: card, Images: images}
 	}
-	gui.Row().Style(style.Width(max(1, width)), style.Gap(12), style.Align(style.Center)).Children(func() {
-		if v.openingImages != nil && v.openingCard.CoverID != "" && width > 240 {
-			video.Cover(v.openingImages, v.openingCard.CoverID, 128, 72)
-		}
-		basic.Text(v.openingCard.Title).Style(style.Width(0), style.Grow(1), basic.Section, style.MaxLines(2), ink)
-	})
 }
 
 func (v *Client) renderDetail(context *gui.Context, pane clientPane, width, height float32, shortcuts func() bool) {
@@ -271,9 +265,8 @@ func (v *Client) renderDetail(context *gui.Context, pane clientPane, width, heig
 	if pane.openError != catalog.None {
 		text = feedback.ContentMessage(pane.openError)
 	}
-	gui.Column().Key("client-detail-state").Style(style.Width(width), style.Height(height), style.Padding(24), style.Gap(12)).Children(func() {
-		v.openingPreview(width-48, basic.PrimaryInk)
-		basic.Text(text).Style(basic.Status, basic.SecondaryInk)
+	playerview.OpeningPage(width, height, v.opening, func() {
+		basic.Text(text).Style(basic.Hint, basic.Status, style.MaxWidth(max(1, width-76)))
 		if pane.canRetry {
 			basic.Button("重试打开视频", basic.SecondaryAction).Key("client-retry-navigation").
 				Disabled(func() bool { return pane.closing || v.presentation.Get().Switching }).OnClick(func() {

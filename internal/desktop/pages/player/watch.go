@@ -3,6 +3,7 @@ package player
 import (
 	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
+	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/desktop/components/creator"
 	"my-bilibili/internal/desktop/components/feedback"
@@ -22,6 +23,33 @@ type WatchPanel struct {
 	page, list                   gui.Element
 	cards                        []gui.Element
 	relatedScroll, commentScroll *gui.ScrollState
+	pageScroll                   *gui.ScrollState
+	opening                      video.Opening
+	panelSize                    gui.Size
+	Restore                      RelatedPosition
+}
+
+// RelatedPosition belongs to the previous visit. Retain offsets and identity,
+// never the retired view, result set or bitmaps.
+type RelatedPosition struct {
+	Focus        catalog.VideoID
+	index        int
+	pageY, listY float32
+	size         gui.Size
+}
+
+func (p *WatchPanel) Opening() video.Opening { return p.opening }
+
+func (p *WatchPanel) Position() RelatedPosition {
+	if p.opening.Card.ID == "" || p.Result == nil || p.relatedScroll == nil || p.pageScroll == nil {
+		return RelatedPosition{}
+	}
+	for i, item := range p.Result.Videos {
+		if item.ID == p.opening.Card.ID {
+			return RelatedPosition{Focus: item.ID, index: i, pageY: p.pageScroll.Y(), listY: p.relatedScroll.Y(), size: p.panelSize}
+		}
+	}
+	return RelatedPosition{}
 }
 
 type WatchResult struct {
@@ -50,7 +78,14 @@ func (v *View) VisibleCoverIDs() []string {
 	return ids
 }
 
-func (v *View) realPage(width, height float32, trailing bool) {
+// Use the same slots before and after the playback session mounts.
+type watchLayout struct {
+	picture func(width, height float32)
+	info    func(width float32)
+	panel   func(width, height float32)
+}
+
+func (layout watchLayout) render(width, height float32, trailing bool) gui.Element {
 	const gap = 22
 	content := max(float32(1), width-40)
 	playerWidth := content
@@ -59,47 +94,91 @@ func (v *View) realPage(width, height float32, trailing bool) {
 		playerWidth = content - rail - gap
 	}
 	playerHeight := min(playerWidth*9/16, max(float32(200), height-80))
-	if !trailing && v.Panel != nil {
+	if !trailing && layout.panel != nil {
 		playerHeight = max(1, min(playerHeight, height*.55))
+		var page gui.Element
 		gui.Column().Style(style.Width(width), style.Height(height), style.Align(style.Center)).Children(func() {
-			v.player(content, playerHeight, false, true)
+			layout.picture(content, playerHeight)
 			remaining := max(1, height-playerHeight)
-			page := gui.ScrollView().Key("client-player-pane").Style(style.Width(width), style.Height(remaining), style.Padding(14, 20), style.Gap(14))
-			v.Panel.page = page
-			page.Children(func() { v.videoInfo(content); v.watchPanel(content, max(200, remaining-28)) })
+			page = gui.ScrollView().Key("client-player-pane").Style(style.Width(width), style.Height(remaining), style.Padding(14, 20), style.Gap(14))
+			page.Children(func() {
+				layout.info(content)
+				layout.panel(content, max(200, remaining-28))
+			})
 		})
-		return
+		return page
 	}
 	page := gui.ScrollView().Key("client-player-pane").Style(style.Width(width), style.Height(height),
 		style.Padding(6, 20, 20, 20), style.Gap(gap), basic.ContentBackground)
-	if v.Panel != nil {
-		v.Panel.page = page
-	}
 	page.Children(func() {
 		gui.Row().Style(style.Width(content), style.Gap(gap), style.Align(style.Start)).Children(func() {
 			gui.Column().Style(style.Width(playerWidth), style.Gap(14)).Children(func() {
-				v.player(playerWidth, playerHeight, false, !trailing)
-				v.videoInfo(playerWidth)
+				layout.picture(playerWidth, playerHeight)
+				layout.info(playerWidth)
 			})
 			if trailing {
 				gui.Column().Style(style.Width(rail), style.Gap(16)).Children(func() {
-					available := max(float32(300), height-26)
-					gui.DynamicOn(func() bool { return len(v.mount.current.Get().Video.Parts) > 1 }, func(multi bool) {
-						panelHeight := available
-						if multi {
-							partsHeight := min(float32(184), 58+float32(len(v.mount.current.Peek().Video.Parts))*42)
-							gui.ScrollView().Style(style.Width(rail), style.Height(partsHeight)).Children(func() { v.parts(rail) })
-							panelHeight -= partsHeight + 16
-						}
-						v.watchPanel(rail, panelHeight)
-					})
+					layout.panel(rail, max(300, height-26))
 				})
 			}
 		})
-		if !trailing {
-			v.watchPanel(content, max(float32(300), height-60))
-		}
 	})
+	return page
+}
+
+func (v *View) realPage(width, height float32, trailing bool) {
+	current := v.mount.current
+	layout := watchLayout{
+		picture: func(w, h float32) { v.player(w, h, false, !trailing) },
+		info: func(w float32) {
+			gui.DynamicOn(func() bool { return current.Get().DetailPhase == app.DetailReady }, func(ready bool) {
+				if ready {
+					v.videoInfo(w)
+				} else {
+					openingInfo(v.opening, w)
+				}
+			})
+		},
+	}
+	if v.Panel != nil || trailing {
+		layout.panel = func(w, h float32) {
+			gui.DynamicOn(func() int {
+				frame := current.Get()
+				if frame.DetailPhase != app.DetailReady {
+					return -1
+				}
+				return len(frame.Video.Parts)
+			}, func(parts int) {
+				if parts < 0 {
+					openingPanel(w, h)
+					return
+				}
+				available := h
+				if trailing && parts > 1 {
+					partsHeight := min(float32(184), 58+float32(parts)*42)
+					gui.ScrollView().Style(style.Width(w), style.Height(partsHeight)).Children(func() { v.parts(w) })
+					available -= partsHeight + 16
+				}
+				v.watchPanel(w, available)
+			})
+		}
+	}
+	if v.Panel != nil {
+		v.Panel.pageScroll = gui.NewScrollState()
+	}
+	page := layout.render(width, height, trailing)
+	if v.Panel != nil {
+		v.Panel.page = page
+		page.TrackScroll(v.Panel.pageScroll)
+		panel := v.Panel
+		if panel.Restore.Focus != "" {
+			gui.Watch(panel.pageScroll.Y, func(y, _ float32) {
+				if y > 0 {
+					panel.Restore = RelatedPosition{}
+				}
+			})
+		}
+	}
 }
 
 func (v *View) videoInfo(width float32) {
@@ -107,7 +186,7 @@ func (v *View) videoInfo(width float32) {
 	basic.Text(func() string { return current.Get().Video.Title }).Key("video-title").Style(style.Width(width),
 		basic.PageTitle, style.MaxLines(2)).TooltipTruncated()
 	gui.Row().Style(style.Width(width), style.Gap(10), style.Align(style.Center)).Children(func() {
-		authorWidth := width - 46
+		authorWidth := width
 		if v.actions != nil {
 			authorWidth -= 190
 		}
@@ -123,7 +202,7 @@ func (v *View) videoInfo(width float32) {
 			if v.Panel != nil {
 				images = v.Panel.Covers
 			}
-			creator.Byline(images, up.name, up.avatar, up.id, v.OpenCreator, authorWidth+46, 36, 10, basic.Headline)
+			byline(images, up.name, up.avatar, up.id, v.OpenCreator, authorWidth)
 		})
 		if v.actions != nil {
 			basic.Spacer()
@@ -141,6 +220,7 @@ func (v *View) watchPanel(width, height float32) {
 	if p == nil {
 		return
 	}
+	p.panelSize = gui.Size{Width: width, Height: height}
 	current := v.mount.current
 	type panelState struct {
 		comments bool
@@ -157,6 +237,7 @@ func (v *View) watchPanel(width, height float32) {
 						return
 					}
 					p.ShowComments, p.Result = comments, nil
+					p.Restore = RelatedPosition{}
 					v.Refresh()
 				})
 			}
@@ -191,6 +272,7 @@ func (v *View) watchPanel(width, height float32) {
 							if p.Result != result || p.ShowComments != state.comments {
 								return
 							}
+							p.Restore = RelatedPosition{}
 							p.Result = nil
 							p.Retry(state.comments)
 							v.Refresh()
@@ -212,11 +294,18 @@ func (v *View) watchPanel(width, height float32) {
 						})
 					}
 				default:
+					if gui.Current().FocusTakesText() || gui.Current().FocusInOverlay() {
+						p.Restore = RelatedPosition{}
+					}
 					if len(result.Videos) == 0 {
 						feedback.Inline(width, "暂无相关推荐", nil)
 					}
-					for _, item := range result.Videos {
-						v.relatedCard(p, item, width)
+					for i, item := range result.Videos {
+						v.relatedCard(p, item, i, width)
+					}
+					if p.Restore.Focus != "" {
+						p.Restore = RelatedPosition{}
+						p.list.TabStop(false).AutoFocus()
 					}
 				}
 			})
@@ -224,13 +313,26 @@ func (v *View) watchPanel(width, height float32) {
 	})
 }
 
-func (v *View) relatedCard(panel *WatchPanel, item catalog.Summary, width float32) {
+func (v *View) relatedCard(panel *WatchPanel, item catalog.Summary, index int, width float32) {
 	thumb, height := video.CompactSize(width)
 	v.actions.Wrap(item, width, height, thumb, func() {
-		button := video.Compact(panel.Covers, item, width, panel.Open == nil, v.OpenCreator)
+		button, thumbnail := video.Compact(panel.Covers, item, width, panel.Open == nil, v.OpenCreator)
 		panel.cards = append(panel.cards, button)
+		if mark := panel.Restore; mark.Focus != "" && mark.Focus == item.ID {
+			panel.Restore = RelatedPosition{}
+			if index == mark.index && panel.panelSize == mark.size {
+				panel.relatedScroll.ScrollTo(0, mark.listY)
+				panel.pageScroll.ScrollTo(0, mark.pageY)
+				basic.RestoreFocus(button)
+			} else {
+				button.AutoFocus()
+			}
+		}
 		button.OnClick(func() {
-			if err := panel.Open(catalog.Entry{Kind: catalog.BVEntry, ID: string(item.ID)}); err != nil {
+			panel.opening = video.FromCard(item, panel.Covers, thumbnail)
+			err := panel.Open(catalog.Entry{Kind: catalog.BVEntry, ID: string(item.ID)})
+			panel.opening = video.Opening{}
+			if err != nil {
 				v.lastContentError = feedback.ContentCode(err)
 				v.Refresh()
 			}

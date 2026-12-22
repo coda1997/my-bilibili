@@ -14,6 +14,8 @@ import (
 type surfaceWake struct {
 	scheduled atomic.Bool
 	post      func()
+	visible   func() bool
+	prepared  bool // UI thread only
 }
 
 func (e *engine) wakeSurface() {
@@ -70,9 +72,8 @@ func drawSurface(c *gui.Context, plain playback.Engine, displayWidth, displayHei
 		return
 	}
 	box := gui.Box().Style(style.Width(displayWidth), style.Height(displayHeight))
-	surface := &surfaceWake{}
+	surface := &surfaceWake{visible: func() bool { return !box.Shown().Empty() }}
 	var refresh, cancelRetry func()
-	var prepared bool
 	refresh = func() {
 		if e.surface.Load() != surface || !box.Valid() {
 			return
@@ -87,7 +88,7 @@ func drawSurface(c *gui.Context, plain playback.Engine, displayWidth, displayHei
 		// Consume on the notification too. At 60 Hz the later paint may
 		// otherwise always coincide with the next software render's lock.
 		retry := e.consumePending()
-		if prepared {
+		if surface.prepared {
 			box.Repaint()
 			return
 		}
@@ -97,7 +98,7 @@ func drawSurface(c *gui.Context, plain playback.Engine, displayWidth, displayHei
 			}
 			return
 		}
-		prepared = true
+		surface.prepared = true
 		box.Key(key).Role(gui.RoleImage).Label(label).Draw(e.paintCallback(surface))
 	}
 	surface.post = func() { c.Post(refresh) }
