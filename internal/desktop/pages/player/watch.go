@@ -1,6 +1,8 @@
 package player
 
 import (
+	"math"
+
 	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/app"
@@ -24,6 +26,9 @@ type WatchPanel struct {
 	cards                        []gui.Element
 	relatedScroll, commentScroll *gui.ScrollState
 	pageScroll                   *gui.ScrollState
+	trailing                     bool
+	commentAnchor                int
+	commentWide                  bool
 	opening                      video.Opening
 	panelSize                    gui.Size
 	Restore                      RelatedPosition
@@ -80,27 +85,43 @@ func (v *View) VisibleCoverIDs() []string {
 
 // Use the same slots before and after the playback session mounts.
 type watchLayout struct {
-	picture func(width, height float32)
-	info    func(width float32)
-	panel   func(width, height float32)
+	picture  func(width, height float32)
+	info     func(width float32)
+	panel    func(width, height float32)
+	progress func() float32
+}
+
+const watchGap = 22
+
+func inlinePicture(width, height float32, trailing, hasPanel bool) gui.Rect {
+	content := max(float32(1), width-40)
+	playerWidth := content
+	if trailing {
+		playerWidth = content - min(float32(360), max(290, width/4)) - watchGap
+	}
+	playerHeight := min(playerWidth*9/16, max(float32(200), height-80))
+	if !trailing && hasPanel {
+		playerHeight = max(1, min(playerHeight, height*.55))
+		return gui.Rect{X: 20, W: playerWidth, H: playerHeight}
+	}
+	return gui.Rect{X: 20, Y: 6, W: playerWidth, H: playerHeight}
 }
 
 func (layout watchLayout) render(width, height float32, trailing bool) gui.Element {
-	const gap = 22
 	content := max(float32(1), width-40)
-	playerWidth := content
-	rail := min(float32(360), max(290, width/4))
-	if trailing {
-		playerWidth = content - rail - gap
+	picture := inlinePicture(width, height, trailing, layout.panel != nil)
+	playerWidth, playerHeight := picture.W, picture.H
+	rail := content - playerWidth - watchGap
+	var reveal style.Attr
+	if layout.progress != nil {
+		reveal = basic.RevealDetails(layout.progress)
 	}
-	playerHeight := min(playerWidth*9/16, max(float32(200), height-80))
 	if !trailing && layout.panel != nil {
-		playerHeight = max(1, min(playerHeight, height*.55))
 		var page gui.Element
 		gui.Column().Style(style.Width(width), style.Height(height), style.Align(style.Center)).Children(func() {
 			layout.picture(content, playerHeight)
 			remaining := max(1, height-playerHeight)
-			page = gui.ScrollView().Key("client-player-pane").Style(style.Width(width), style.Height(remaining), style.Padding(14, 20), style.Gap(14))
+			page = gui.ScrollView().Key("client-player-pane").Style(style.Width(width), style.Height(remaining), style.Padding(14, 20), style.Gap(14), reveal)
 			page.Children(func() {
 				layout.info(content)
 				layout.panel(content, max(200, remaining-28))
@@ -109,15 +130,15 @@ func (layout watchLayout) render(width, height float32, trailing bool) gui.Eleme
 		return page
 	}
 	page := gui.ScrollView().Key("client-player-pane").Style(style.Width(width), style.Height(height),
-		style.Padding(6, 20, 20, 20), style.Gap(gap), basic.ContentBackground)
+		style.Padding(6, 20, 20, 20), style.Gap(watchGap), basic.ContentBackground)
 	page.Children(func() {
-		gui.Row().Style(style.Width(content), style.Gap(gap), style.Align(style.Start)).Children(func() {
-			gui.Column().Style(style.Width(playerWidth), style.Gap(14)).Children(func() {
+		gui.Row().Style(style.Width(content), style.Gap(watchGap), style.Align(style.Start)).Children(func() {
+			gui.Column().Style(style.Width(playerWidth), style.Gap(14), basic.AboveDetails).Children(func() {
 				layout.picture(playerWidth, playerHeight)
-				layout.info(playerWidth)
+				gui.Column().Style(style.Width(playerWidth), style.Gap(14), reveal).Children(func() { layout.info(playerWidth) })
 			})
 			if trailing {
-				gui.Column().Style(style.Width(rail), style.Gap(16)).Children(func() {
+				gui.Column().Style(style.Width(rail), style.Gap(16), reveal).Children(func() {
 					layout.panel(rail, max(300, height-26))
 				})
 			}
@@ -129,7 +150,14 @@ func (layout watchLayout) render(width, height float32, trailing bool) gui.Eleme
 func (v *View) realPage(width, height float32, trailing bool) {
 	current := v.mount.current
 	layout := watchLayout{
-		picture: func(w, h float32) { v.player(w, h, false, !trailing) },
+		progress: v.mount.progress,
+		picture: func(w, h float32) {
+			// Reserve the inline slot while the picture covers the fading details.
+			box := gui.Box().Style(style.Width(w), style.Height(h), style.Shrink(0), basic.AboveDetails)
+			if !v.theater {
+				box.Children(func() { v.player(w, h, false, !trailing) })
+			}
+		},
 		info: func(w float32) {
 			gui.DynamicOn(func() bool { return current.Get().DetailPhase == app.DetailReady }, func(ready bool) {
 				if ready {
@@ -163,8 +191,12 @@ func (v *View) realPage(width, height float32, trailing bool) {
 			})
 		}
 	}
-	if v.Panel != nil {
-		v.Panel.pageScroll = gui.NewScrollState()
+	if panel := v.Panel; panel != nil && (panel.pageScroll == nil || panel.trailing != trailing) {
+		panel.trailing = trailing
+		panel.pageScroll = gui.NewScrollState()
+		if !trailing && panel.ShowComments && panel.commentScroll != nil && basic.ScrollOffset(panel.commentScroll) > 0 {
+			panel.pageScroll.ScrollTo(0, math.MaxFloat32)
+		}
 	}
 	page := layout.render(width, height, trailing)
 	if v.Panel != nil {
@@ -182,8 +214,14 @@ func (v *View) realPage(width, height float32, trailing bool) {
 }
 
 func (v *View) videoInfo(width float32) {
-	current := v.mount.current
-	basic.Text(func() string { return current.Get().Video.Title }).Key("video-title").Style(style.Width(width),
+	mount := v.mount
+	current := mount.current
+	basic.Text(func() string {
+		if mount.titleInToolbar() {
+			return ""
+		}
+		return current.Get().Video.Title
+	}).Key("video-title").Style(style.Width(width),
 		basic.PageTitle, style.MaxLines(2)).TooltipTruncated()
 	gui.Row().Style(style.Width(width), style.Gap(10), style.Align(style.Center)).Children(func() {
 		authorWidth := width
@@ -247,20 +285,19 @@ func (v *View) watchPanel(width, height float32) {
 			return panelState{frame.comments, frame.result}
 		}, func(state panelState) {
 			p.cards = nil
+			if state.comments && state.result != nil && state.result.Error == catalog.None && len(state.result.Comments) > 0 {
+				p.comments(state.result.Comments, width, height-50)
+				return
+			}
 			p.list = gui.ScrollView().Style(style.Width(width), style.Height(height-50), style.Gap(14))
 			// Loading placeholders must not clamp the saved reading position.
-			if state.result != nil && state.result.Error == catalog.None {
-				scroll := &p.relatedScroll
-				if state.comments {
-					scroll = &p.commentScroll
+			if !state.comments && state.result != nil && state.result.Error == catalog.None {
+				if p.relatedScroll == nil {
+					p.relatedScroll = gui.NewScrollState()
 				}
-				if *scroll == nil {
-					*scroll = gui.NewScrollState()
-				}
-				p.list.TrackScroll(*scroll)
+				p.list.TrackScroll(p.relatedScroll)
 			}
 			p.list.Children(func() {
-				text := basic.Secondary
 				result := state.result
 				switch {
 				case result == nil:
@@ -280,19 +317,7 @@ func (v *View) watchPanel(width, height float32) {
 					}
 					feedback.Inline(width, feedback.ContentMessage(result.Error), retry)
 				case state.comments:
-					if len(result.Comments) == 0 {
-						feedback.Inline(width, "暂无评论", nil)
-					}
-					for _, reply := range result.Comments {
-						gui.Column().Style(style.Width(width), style.Gap(7), style.Shrink(0)).Children(func() {
-							gui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-								creator.Avatar(p.Covers, reply.AvatarID, reply.Author, 25)
-								basic.Text(reply.Author).Style(text, style.MaxWidth(width-34), style.SingleLine(true)).TooltipTruncated()
-							})
-							basic.Text(reply.Message).Style(style.Width(width), basic.Paragraph).Selectable()
-							basic.Divider()
-						})
-					}
+					feedback.Inline(width, "暂无评论", nil)
 				default:
 					if gui.Current().FocusTakesText() || gui.Current().FocusInOverlay() {
 						p.Restore = RelatedPosition{}
@@ -337,5 +362,48 @@ func (v *View) relatedCard(panel *WatchPanel, item catalog.Summary, index int, w
 				v.Refresh()
 			}
 		})
+	})
+}
+
+// A list remembers the first visible row and the offset inside that row.
+// Pixel offsets alone jump to a different comment when text wraps again.
+func (p *WatchPanel) comments(comments []catalog.Comment, width, height float32) {
+	reflow := p.commentScroll != nil && p.commentWide != p.trailing
+	if p.commentScroll == nil || reflow {
+		p.commentScroll = gui.NewScrollState()
+	}
+	p.commentWide = p.trailing
+	rows := make([]gui.Element, len(comments))
+	indices := make([]int, len(comments))
+	for i := range indices {
+		indices[i] = i
+	}
+	list := gui.List(indices, func(i int) int { return i }, func(i int, row gui.ListRow) {
+		rows[i] = row.Element()
+		reply := comments[i]
+		gui.Column().Style(style.Width(width), style.Gap(7), style.PaddingBottom(14)).Children(func() {
+			gui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				creator.Avatar(p.Covers, reply.AvatarID, reply.Author, 25)
+				basic.Text(reply.Author).Style(basic.Secondary, style.MaxWidth(width-34), style.SingleLine(true)).TooltipTruncated()
+			})
+			basic.Text(reply.Message).Style(style.Width(width), basic.Paragraph).Selectable()
+			basic.Divider()
+		})
+	})
+	list.Label("视频评论").Style(style.Width(width), style.Height(height)).TabStop(false)
+	if reflow && p.commentAnchor > 0 {
+		list.ScrollTo(min(p.commentAnchor, len(comments)-1), style.Start)
+	}
+	list.TrackScroll(p.commentScroll)
+	gui.Watch(p.commentScroll.Y, func(_, _ float32) {
+		first, last := list.Visible()
+		if first >= last {
+			return
+		}
+		p.commentAnchor = first
+		// If only the bottom margin remains, keep the next reply in view.
+		if first+1 < last && rows[first].Shown().H < 25 {
+			p.commentAnchor++
+		}
 	})
 }

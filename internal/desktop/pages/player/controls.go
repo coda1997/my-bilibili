@@ -59,7 +59,7 @@ func (v *View) transport(width float32, partsMenu bool) {
 	v.seekControl(width)
 	row := gui.Row().Style(style.Gap(6), style.Align(style.Center))
 	if v.RealContent {
-		row.Style(style.Width(width), style.Wrap(true))
+		row.Style(style.Width(style.Fill), style.Wrap(true))
 		if width < 690 {
 			row.Style(style.Gap(2))
 		}
@@ -313,7 +313,8 @@ func (v *View) seekControl(width float32) {
 			}
 		})
 		if v.RealContent {
-			v.seekHint(slider, width, bounds.maximum)
+			slider.Style(style.Width(style.Fill))
+			v.seekHint(slider, bounds.maximum)
 		}
 	})
 }
@@ -462,7 +463,7 @@ func (v *View) partButtons(popup bool, width float32, focus bool) {
 	})
 }
 
-func (v *View) seekHint(slider gui.Element, width float32, seconds float64) {
+func (v *View) seekHint(slider gui.Element, seconds float64) {
 	x := gui.NewSignal(float32(-1))
 	slider.OnPointerMove(func(at, _ float32) { x.Set(at) }).OnHover(func(inside bool) {
 		if !inside {
@@ -472,9 +473,9 @@ func (v *View) seekHint(slider gui.Element, width float32, seconds float64) {
 	gui.Show(func() bool { return x.Get() >= 0 && seekable(v.mount.current.Get().State) }, func() {
 		// The slider thumb travels between the centers of its 20 pt end caps.
 		basic.Text(func() string {
-			fraction := max(float32(0), min(float32(1), (x.Get()-10)/max(1, width-20)))
+			fraction := max(float32(0), min(float32(1), (x.Get()-10)/max(1, slider.LayoutBounds().W-20)))
 			ticks := math.Round(float64(fraction) * seconds * 10)
 			return format.Clock(time.Duration(ticks) * 100 * time.Millisecond)
-		}).Key("seek-hint").Style(style.Position(style.Absolute), style.Top(-26), style.Dynamic(func() style.Attr { return style.Left(12 + max(0, min(width-78, x.Get()-39))) }), basic.Hint)
+		}).Key("seek-hint").Style(style.Position(style.Absolute), style.Top(-26), style.Dynamic(func() style.Attr { return style.Left(12 + max(0, min(slider.LayoutBounds().W-78, x.Get()-39))) }), basic.Hint)
 	})
 }

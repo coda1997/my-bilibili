@@ -79,6 +79,7 @@ func (f feedPresentation) loading() bool {
 
 func (g *Feed) SetCards(cards []catalog.Summary, covers video.Images, open func(catalog.Entry) error) {
 	g.available, g.live = len(cards) > 0, false
+	g.anchor = Bookmark{}
 	g.batch++
 	g.all = slices.Clone(cards[:min(maxFeedCards, len(cards))])
 	g.filter = 0
@@ -109,6 +110,7 @@ func (g *Feed) Update(scope uint64, state catalog.RecommendationState, eligible 
 			g.scroll = gui.NewScrollState()
 		}
 		g.restore = nil
+		g.anchor = Bookmark{}
 		g.error = catalog.None
 		g.focusFallback = committed && !g.focusRefresh
 		g.restoreRefresh = committed && (g.focusRefresh || len(state.Videos) == 0)
@@ -300,7 +302,7 @@ func (g *Feed) filters(frame feedPresentation, closing, compact bool) {
 		}{{"网格视图", basic.GridIcon}, {"列表视图", basic.ListIcon}} {
 			list := i == 1
 			selected := func() bool { return frame.list == list }
-			button := basic.Segment(selected).Key(fmt.Sprintf("feed-layout-%d", i)).Label(option.label).Tooltip(option.label).Disabled(closing).Style(style.Width(34))
+			button := basic.Segment(selected).KeepFocus().Key(fmt.Sprintf("feed-layout-%d", i)).Label(option.label).Tooltip(option.label).Disabled(closing).Style(style.Width(34))
 			button.Children(func() { basic.Icon(option.icon, 16, basic.PrimaryInk) })
 			button.OnClick(func() {
 				if frame.batch == g.batch {
@@ -315,6 +317,7 @@ func (g *Feed) SetList(list bool) {
 	if g.list == list {
 		return
 	}
+	g.PrepareReflow()
 	g.list = list
 	g.batch++
 	g.error = catalog.None

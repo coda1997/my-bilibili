@@ -42,6 +42,7 @@ type View struct {
 
 	Panel                *WatchPanel
 	theater              bool
+	columnsKnown, wide   bool
 	back                 func()
 	mount                *playerMount
 	lastActivity         time.Time
@@ -83,10 +84,10 @@ func (v *View) Detach() {
 }
 
 func (v *View) TheaterTitle() string {
-	if v.mount == nil || !v.theater {
+	if v.mount == nil || !v.mount.titleInToolbar() {
 		return ""
 	}
-	return v.mount.current.Peek().Video.Title
+	return v.mount.current.Get().Video.Title
 }
 
 func (v *View) BlocksCommands() bool {
