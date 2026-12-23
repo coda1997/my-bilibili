@@ -39,7 +39,7 @@ func (v *Client) toolbar() gui.Element {
 			}
 			return style.Of(inset, style.Width(w))
 		})).Children(func() {
-			sidebar = basic.IconButton("client-toggle-sidebar", "切换侧栏", basic.PanelIcon).AccessSelected(func() bool { return sidebarWidth(state.Get().pane, c.Size().Get().Width) > 0 }).OnClick(v.toggleSidebar)
+			sidebar = basic.IconButton("client-toggle-sidebar", "切换侧栏", basic.PanelIcon).KeepFocus().AccessSelected(func() bool { return sidebarWidth(state.Get().pane, c.Size().Get().Width) > 0 }).OnClick(v.toggleSidebar)
 		})
 		gui.Row().Style(style.Height(ToolbarHeight), style.Grow(1), style.PaddingRight(18), style.Gap(buttonGap), basic.ContentBackground, style.Align(style.Center), style.Dynamic(func() style.Attr {
 			pane := state.Get().pane
@@ -93,11 +93,14 @@ func (v *Client) toolbar() gui.Element {
 					})
 				})
 			})
-			gui.Show(func() bool { return state.Get().watchTitle != "" && c.Size().Get().Width >= 1000 }, func() {
+			gui.Show(func() bool {
+				pane := state.Get().pane
+				return pane.tab == playerTab && pane.player != nil && v.watchTitle.Get() != ""
+			}, func() {
 				basic.Icon(basic.TVMark, 24, basic.BrandInk)
-				basic.Text(func() string { return state.Get().watchTitle }).TooltipTruncated().Style(style.SingleLine(true),
+				basic.Text(v.watchTitle.Get).TooltipTruncated().Style(style.SingleLine(true),
 					basic.Headline,
-					style.Dynamic(func() style.Attr { return style.MaxWidth(c.Size().Get().Width - 825) }))
+					style.Dynamic(func() style.Attr { return style.MaxWidth(max(100, c.Size().Get().Width-700)) }))
 				basic.Spacer()
 			})
 			gui.DynamicOn(func() uint64 { return state.Get().scope }, func(uint64) { v.searchBox(sidebar) })
@@ -186,13 +189,10 @@ func (v *Client) accountButton(compact bool) {
 	})
 }
 
-func (v *Client) sidebar(pane clientPane, height float32) (gui.Element, float32) {
+func (v *Client) sidebar(pane clientPane, height float32) {
 	c := gui.Current()
 	width := sidebarWidth(pane, c.Size().Peek().Width)
-	if width == 0 {
-		return gui.Element{}, 0
-	}
-	sidebar := gui.Column().Key("client-sidebar").Style(basic.Fade, style.Width(width), style.Height(height), style.Padding(5, 10, 8, 10), style.Gap(2), basic.SidebarBackground(c))
+	sidebar := gui.Column().Key("client-sidebar").Style(style.Width(width), style.Height(height), style.Padding(5, 10, 8, 10), style.Gap(2))
 	sidebar.Children(func() {
 		item := func(key, label string, icon *gui.SVG, tab clientRoute, action func()) {
 			selected := tab == pane.tab || tab == historyTab && pane.tab == cloudTab
@@ -229,7 +229,6 @@ func (v *Client) sidebar(pane clientPane, height float32) (gui.Element, float32)
 		basic.Spacer()
 		v.accountButton(false)
 	})
-	return sidebar, width
 }
 
 func (v *Client) renderHistory(context *gui.Context, pane clientPane, width, height float32) {

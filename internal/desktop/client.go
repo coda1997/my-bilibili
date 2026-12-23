@@ -81,6 +81,7 @@ type Client struct {
 	mounted                      *playerview.View
 	paneEpoch                    uint64
 	paneNotice                   bool
+	watchTitle                   *gui.Signal[string]
 	query                        *gui.Signal[string]
 	recent                       *gui.Signal[[]string]
 	searchInput                  *gui.TextInputElement
@@ -122,7 +123,6 @@ type clientPresentation struct {
 	scope uint64
 	ClientStatus
 	pane                          clientPane
-	watchTitle                    string
 	inputDisabled, backDisabled   bool
 	keep, paneNotice, suspendFail bool
 }
@@ -205,7 +205,6 @@ func (v *Client) PlayerVisible() bool {
 
 func (v *Client) snapshot() clientPresentation {
 	status := v.status()
-	var watchTitle string
 	pane := clientPane{
 		tab: v.tab, navigation: v.navigation, player: v.player, epoch: v.paneEpoch,
 		openError: v.openError, canRetry: v.canRetry && v.RetryOpen != nil,
@@ -218,9 +217,6 @@ func (v *Client) snapshot() clientPresentation {
 		pane.history = v.History
 	case playerTab:
 		pane.full = v.player != nil && v.player.Fullscreen()
-		if v.player != nil {
-			watchTitle = v.player.TheaterTitle()
-		}
 	case catalogTab:
 		pane.catalog = v.Catalog
 		pane.historyReady = status.HistoryPhase == history.Ready
@@ -234,7 +230,7 @@ func (v *Client) snapshot() clientPresentation {
 		}
 	}
 	return clientPresentation{
-		scope: v.scope, ClientStatus: status, pane: pane, watchTitle: watchTitle,
+		scope: v.scope, ClientStatus: status, pane: pane,
 		inputDisabled: status.Closing || v.Catalog == nil || !v.Catalog.AcceptsInput(),
 		backDisabled:  status.Closing || v.Leave == nil || !v.matches(v.navigation),
 		keep:          status.Closing && status.AccountPhase == account.DeleteFailed && !status.AccountBusy && v.KeepAccountAndClose != nil,
@@ -294,10 +290,11 @@ func (v *Client) Render(status func() ClientStatus) {
 			v.Perform(Back)
 		}
 	})
+	v.watchTitle = gui.NewSignal("")
 	v.query = gui.NewSignal("")
 	v.recent = gui.NewSignalFunc([]string(nil), slices.Equal[[]string])
 	v.feed.Mount()
-	gui.OnCleanup(func() { v.recent = nil; v.query = nil })
+	gui.OnCleanup(func() { v.recent = nil; v.query = nil; v.watchTitle = nil })
 	v.presentation = gui.NewSignal(v.snapshot())
 	v.setupSave()
 	v.setupToasts(context)
@@ -330,13 +327,28 @@ func (v *Client) Render(status func() ClientStatus) {
 		})
 		shell.Children(func() {
 			toolbar := v.toolbar()
-			gui.DynamicOn(func() layout {
+			bodyLayout := func() layout {
 				frame, size := v.presentation.Get(), context.Size().Get()
 				return layout{frame.pane, size.Width, max(size.Height-ToolbarHeight, 1)}
-			}, func(body layout) {
-				gui.Row().Key("client-body").Style(style.Width(body.width), style.Height(body.height)).Children(func() {
-					sidebar, sidebarWidth := v.sidebar(body.clientPane, body.height)
-					width := max(body.width-sidebarWidth, 1)
+			}
+			gui.Row().Key("client-body").Style(style.Width(style.Fill), style.Grow(1), basic.SidebarBackground(context)).Children(func() {
+				var sidebar gui.Element
+				basic.SidebarTransition(func() bool {
+					body := bodyLayout()
+					return sidebarWidth(body.clientPane, body.width) > 0
+				}, func(rail gui.Element) {
+					sidebar = rail
+					rail.Children(func() {
+						gui.DynamicOn(func() layout {
+							body := bodyLayout()
+							// Keep the outgoing rail intact until its exit finishes.
+							body.hideSidebar, body.playerSidebar = false, true
+							return body
+						}, func(body layout) { v.sidebar(body.clientPane, body.height) })
+					})
+				})
+				gui.DynamicOn(bodyLayout, func(body layout) {
+					width := max(body.width-sidebarWidth(body.clientPane, body.width), 1)
 					v.contentFocus = gui.Box().Focusable().TabStop(false).Style(style.Width(width), style.Height(body.height), basic.ContentBackground)
 					v.contentFocus.Children(func() {
 						v.renderPane(context, body.clientPane, width, body.height, func() bool {
@@ -402,12 +414,13 @@ func (v *Client) paintPlayer(c *gui.Context, player *playerview.View, width, hei
 	tab := v.tab
 	// A new video may restart native generation numbering. Retire GUI capture
 	// by view identity as well, while retaining the public child control keys.
-	gui.Box().Key(fmt.Sprintf("client-player-mount-%d", v.paneEpoch)).Style(style.Width(width), style.Height(height)).Children(func() {
+	gui.Box().Key(fmt.Sprintf("client-player-mount-%d", v.paneEpoch)).Style(style.Width(width), style.Height(height), style.Overflow(style.Clip)).Children(func() {
 		id := v.navigation
 		player.RenderEmbedded(c, width, height, playerview.Host{
 			Back: func() { v.leavePlayer(id) }, Shortcuts: shortcuts,
 			Actions: v.cardActions(), Opening: v.opening,
 		})
+		gui.Watch(player.TheaterTitle, func(title, _ string) { v.watchTitle.Set(title) })
 	})
 	if player == v.player && tab == v.tab && player.Fullscreen() == full {
 		v.mounted, v.mountedFullscreen = player, full

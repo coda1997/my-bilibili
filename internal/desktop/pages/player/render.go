@@ -15,6 +15,9 @@ import (
 )
 
 type playerMount struct {
+	progress      func() float32
+	inline        gui.Rect
+	expanded      gui.Rect
 	shortcuts     func() bool
 	window        *gui.Context
 	current       *gui.Signal[playerPresentation]
@@ -25,6 +28,11 @@ type playerMount struct {
 	position      *gui.Signal[time.Duration]
 	seekDeadline  time.Time
 	width, height float32
+}
+
+// Keep the toolbar title until the shrinking picture clears the inline title.
+func (m *playerMount) titleInToolbar() bool {
+	return m.current.Get().theater || m.progress != nil && m.progress()*(m.expanded.H-m.inline.H-m.inline.Y) > 14
 }
 
 type playerPresentation struct {
@@ -127,15 +135,35 @@ func (v *View) render(window *gui.Context, width, height float32, shortcuts func
 			v.mount = nil
 		}
 	})
+	if v.RealContent {
+		// A 32 pt dead band keeps small resize corrections in the same layout.
+		if !v.columnsKnown {
+			v.wide = width >= 1000
+			v.columnsKnown = true
+		} else if width >= 1016 || width < 984 {
+			v.wide = width >= 1016
+		}
+		mount.progress = basic.TheaterProgress(v.theater, func() bool { return mount.current.Get().theater })
+		mount.expanded = gui.Rect{W: width, H: height}
+	}
 	type layout struct{ full, real, theater, trailing bool }
 	gui.DynamicOn(func() layout {
 		frame := mount.current.Get()
-		return layout{frame.full, frame.real, frame.theater, frame.real && !frame.full && width >= 1000 && (v.Panel != nil || len(frame.Video.Parts) > 1)}
+		return layout{frame.full, frame.real, frame.theater, frame.real && !frame.full && v.wide && (v.Panel != nil || len(frame.Video.Parts) > 1)}
 	}, func(page layout) {
+		mount.inline = inlinePicture(width, height, page.trailing, v.Panel != nil)
+		// The wide page scrolls the picture with the description. The
+		// compact page scrolls only the details below the picture.
+		if page.trailing && v.Panel != nil && v.Panel.trailing && v.Panel.pageScroll != nil {
+			mount.inline.Y -= basic.ScrollOffset(v.Panel.pageScroll)
+		}
 		switch {
 		case page.full:
 			v.player(width, height, true, true)
 		case page.theater:
+			gui.Show(func() bool { return mount.progress() < 1 }, func() {
+				v.realPage(width, height, page.trailing)
+			})
 			v.player(width, height, false, true)
 		case page.real:
 			v.realPage(width, height, page.trailing)
@@ -285,10 +313,20 @@ func fittedVideoSize(state app.State, width, height float32) gui.Size {
 
 func (v *View) player(width, height float32, fullscreen, partsMenu bool) {
 	mount := v.mount
+	moving := mount.progress != nil && !fullscreen
+	viewport := func() gui.Rect {
+		p := mount.progress()
+		from, to := mount.inline, mount.expanded
+		return gui.Rect{X: from.X * (1 - p), Y: from.Y * (1 - p), W: from.W + (to.W-from.W)*p, H: from.H + (to.H-from.H)*p}
+	}
 	video := gui.Box().Key("preview-video").Style(style.Width(width), style.Height(height), basic.VideoBackground).
 		Role(gui.RoleGroup).Label(v.words("Video surface", "视频画面"))
-	if v.RealContent && !fullscreen && !v.theater {
-		video.Style(basic.VideoClip)
+	if moving {
+		origin := mount.inline
+		if v.theater {
+			origin = mount.expanded
+		}
+		video.Style(basic.TheaterFrame(viewport, origin, mount.progress))
 	}
 	v.videoInput(video)
 	video.Children(func() {
@@ -309,8 +347,13 @@ func (v *View) player(width, height float32, fullscreen, partsMenu bool) {
 			w, h := key.size.Width, key.size.Height
 			mount.width, mount.height = w, h
 			mount.letterbox = (height - h) / 2
-			gui.Box().Style(style.Position(style.Absolute), style.Left((width-w)/2), style.Top((height-h)/2),
-				style.Width(w), style.Height(h)).Children(func() {
+			surface := gui.Box().Style(style.Position(style.Absolute), style.Width(w), style.Height(h))
+			if moving {
+				surface.Style(style.Left(0), style.Top(0), basic.FitPicture(viewport, w, h))
+			} else {
+				surface.Style(style.Left((width-w)/2), style.Top((height-h)/2))
+			}
+			surface.Children(func() {
 				if v.Surface != nil {
 					v.Surface(mount.window, w, h)
 				}
@@ -342,6 +385,9 @@ func (v *View) player(width, height float32, fullscreen, partsMenu bool) {
 			if v.RealContent {
 				innerWidth -= 2 * playerBarInset
 				bar.Style(style.Left(playerBarInset), style.Bottom(playerBarInset), style.Width(width-2*playerBarInset), style.Padding(playerBarTop, 12, 8, 12), style.Gap(playerBarGap))
+				if moving {
+					bar.Style(style.Width(func() float32 { return viewport().W - 2*playerBarInset }))
+				}
 				basic.Surface(bar, basic.MediaOverlay)
 			}
 			bar.Children(func() {

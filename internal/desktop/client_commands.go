@@ -121,6 +121,9 @@ func (v *Client) toggleSidebar() {
 	if v.tab == playerTab {
 		v.playerSidebar = !v.playerSidebar
 	} else {
+		if v.tab == feedTab {
+			v.feed.PrepareReflow()
+		}
 		v.sidebarHidden = !v.sidebarHidden
 	}
 	v.invalidate()
