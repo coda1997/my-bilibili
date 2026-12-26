@@ -28,6 +28,10 @@ restores a saved session from Keychain. To sign in by QR code, open **账号**.
 - Use **视频搜索** or the toolbar search field to enter keywords, a BV/av
   identifier or a canonical video link. If there are no matches, **修改关键词**
   selects the original query. **清除筛选** restores results hidden by duration.
+- Click a creator's avatar or name to open **UP 主空间** without leaving the
+  app. Scroll through up to 500 submissions. Back from a video restores the
+  list position. Sign in to select **关注** or **已关注** to unfollow. If the
+  result is uncertain, **重新核对** reads the status without repeating the change.
 - Switch between **相关推荐** and **评论** without losing your reading position
   during the current video visit. Sort by **热门** or **最新** and expand
   replies inline. Sign in to like, comment or reply. **发送** or Enter sends

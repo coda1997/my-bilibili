@@ -22,16 +22,18 @@ const (
 	HistoryPane TemporaryPane = iota + 1
 	AccountPane
 	SaveAccountPane
+	CreatorPane
 )
 
 type returnBookmark struct {
-	route  clientRoute
-	scope  uint64
-	field  bool
-	result catalog.VideoID
-	part   catalog.PartRef
-	replay bool
-	grid   browse.Bookmark
+	route   clientRoute
+	scope   uint64
+	field   bool
+	result  catalog.VideoID
+	part    catalog.PartRef
+	replay  bool
+	grid    browse.Bookmark
+	creator *CreatorVisit
 }
 
 func (v *Client) landing() clientRoute {
@@ -67,9 +69,10 @@ func (v *Client) SetScope(revision uint64) {
 		v.Catalog.Hide()
 	}
 	landing := v.landing()
-	if v.tab == playerTab || v.tab == catalogTab && !v.feed.Live() || v.tab == feedTab {
+	if v.tab == playerTab || v.tab == catalogTab && !v.feed.Live() || v.tab == feedTab || v.tab == creatorTab {
 		v.show(landing)
 	}
+	v.creator, v.pendingCreator = nil, nil
 	if v.accountOrigin != historyTab {
 		v.accountOrigin = landing
 	}
@@ -95,6 +98,9 @@ func (v *Client) AcceptOpenEntry(id NavigationID, entry catalog.Entry) bool {
 	switch origin {
 	case feedTab:
 		mark.grid, opening = v.feed.Opening()
+	case creatorTab:
+		mark.creator = v.creator
+		mark.grid, opening = v.creator.view.Opening()
 	case followingTab, cloudTab, laterTab, favoritesTab:
 		mark.grid, opening = v.library.Opening()
 	case catalogTab:
@@ -111,7 +117,7 @@ func (v *Client) AcceptOpenEntry(id NavigationID, entry catalog.Entry) bool {
 			mark.part, mark.replay, opening = v.History.OpeningRecord()
 		}
 	}
-	if v.navigation != (NavigationID{}) && (origin == playerTab || !mark.field && mark.grid.Focus == "" && mark.result == "" && mark.part == (catalog.PartRef{})) {
+	if v.navigation != (NavigationID{}) && (origin == playerTab || origin != creatorTab && !mark.field && mark.grid.Focus == "" && mark.result == "" && mark.part == (catalog.PartRef{})) {
 		mark = v.bookmark
 	} else if origin == playerTab {
 		mark.route = v.landing()
@@ -161,6 +167,7 @@ func (v *Client) OpenFailed(id NavigationID, code catalog.Code, retryable bool) 
 }
 
 func (v *Client) clearNavigation() {
+	v.pendingCreator = nil
 	if v.player != nil {
 		v.detachPlayer()
 	}
@@ -177,9 +184,17 @@ func (v *Client) Back(id NavigationID) bool {
 	}
 	mark := v.bookmark
 	v.clearNavigation()
+	v.restoreBookmark(mark)
+	return true
+}
+
+func (v *Client) restoreBookmark(mark returnBookmark) {
 	v.show(mark.route)
 	v.focusField = mark.field
 	switch mark.route {
+	case creatorTab:
+		v.creator = mark.creator
+		v.creator.view.Restore(mark.grid)
 	case feedTab:
 		v.feed.Restore(mark.grid)
 		v.focusRoute = !mark.field && mark.grid.Focus == ""
@@ -195,7 +210,6 @@ func (v *Client) Back(id NavigationID) bool {
 			v.focusRoute = true
 		}
 	}
-	return true
 }
 
 func (v *Client) CommitSuspend(id NavigationID, pane TemporaryPane) bool {
@@ -206,6 +220,12 @@ func (v *Client) CommitSuspend(id NavigationID, pane TemporaryPane) bool {
 	if !ok {
 		return false
 	}
+	if pane == CreatorPane {
+		if v.pendingCreator == nil {
+			return false
+		}
+		v.creator, v.pendingCreator = v.pendingCreator, nil
+	}
 	v.suspendFailed = false
 	v.show(target)
 	return true
@@ -213,6 +233,7 @@ func (v *Client) CommitSuspend(id NavigationID, pane TemporaryPane) bool {
 
 func (v *Client) SuspendFailed(id NavigationID) {
 	if v.matches(id) && v.tab == playerTab {
+		v.pendingCreator = nil
 		v.suspendFailed = true
 		v.invalidate()
 	}
@@ -224,6 +245,8 @@ func (pane TemporaryPane) route() (clientRoute, bool) {
 		return historyTab, true
 	case AccountPane, SaveAccountPane:
 		return accountTab, true
+	case CreatorPane:
+		return creatorTab, true
 	default:
 		return catalogTab, false
 	}

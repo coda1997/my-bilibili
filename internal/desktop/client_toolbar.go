@@ -62,10 +62,17 @@ func (v *Client) toolbar() gui.Element {
 					})
 				}
 			})
+			gui.Show(func() bool { return state.Get().pane.tab == creatorTab }, func() {
+				basic.IconButton("creator-back", "返回", basic.BackIcon).Disabled(func() bool {
+					return state.Get().Closing || state.Get().Switching
+				}).OnClick(v.backCreator)
+			})
 			basic.Text(func() string {
 				switch state.Get().pane.tab {
 				case feedTab:
 					return "为你推荐"
+				case creatorTab:
+					return "UP 主空间"
 				case historyTab, cloudTab:
 					return "历史记录"
 				case accountTab:

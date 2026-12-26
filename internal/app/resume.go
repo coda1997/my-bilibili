@@ -15,9 +15,9 @@ type resumeState struct {
 	err                                  catalog.Code
 }
 
-// Until a seek is confirmed, the engine position does not represent the
-// saved progress that a same-part replacement must carry forward.
-func (s *Session) replacementPosition() time.Duration {
+// ReplacementPosition preserves the resume target across navigation or
+// engine replacement until the current seek is confirmed.
+func (s *Session) ReplacementPosition() time.Duration {
 	if s.resume.active || s.resume.err != catalog.None {
 		return s.resume.target
 	}

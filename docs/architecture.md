@@ -102,7 +102,10 @@ private to the design system.
 - `cmd/my-bilibili` owns the window, account scopes, controllers, image
   presenter and media workers. `desktop.Client` owns route changes, return
   bookmarks, shortcuts, search input and save dialogs on the UI thread.
-- `pages/browse` holds separate feed and library state with a shared grid.
+- `pages/browse` holds separate feed, library and creator space state with a
+  shared grid. A creator visit retains its submission bookmark across playback.
+  The account scope cancels hidden reads but owns an admitted follow change
+  through reconciliation; a manual recheck never repeats the write.
   `pages/catalog`, `pages/history` and `pages/account` own their respective
   search, history and sign-in views. Pages coordinate through callbacks to
   the shell. They never import each other or start requests while painting.

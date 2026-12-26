@@ -426,6 +426,9 @@ func TestClientQualityResumeCannotEraseHistoryOrCreateAnotherVisit(t *testing.T)
 	})
 	h.opener.engines[1].state.State = playback.Paused
 	waitCore(t, h.core, func() bool { return v.session.State().Playback.State == playback.Paused })
+	if visit := h.core.currentVisit(v); visit.options.InitialPart != v.session.State().PlaybackPart || visit.options.StartAt != 7*time.Second {
+		t.Fatal("leaving for a creator lost the pending quality resume", visit.options)
+	}
 	if h.core.history.State().Records[0].Position != 7*time.Second || h.core.visit != visit {
 		t.Fatal("unconfirmed resume erased history or changed visit")
 	}

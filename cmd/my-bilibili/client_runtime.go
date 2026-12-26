@@ -5,7 +5,6 @@ import (
 	"os"
 	"runtime"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -102,12 +101,6 @@ func runClient(resources string, options clientOptions) error {
 					return mygo.Shell.OpenExternal(link)
 				}
 				return mygo.Clipboard.Write(transfer.TextData(link))
-			}
-			a.shell.OpenCreator = func(id int64) error {
-				if id <= 0 || core.closing {
-					return catalog.Invalid
-				}
-				return mygo.Shell.OpenExternal("https://space.bilibili.com/" + strconv.FormatInt(id, 10) + "/upload/video")
 			}
 		}
 		var accountController accountview.PaneController = clientAccountController{core}
@@ -257,7 +250,7 @@ func (a *clientApplication) idle() bool {
 	if a.verifier != nil || c.closing || g == nil || g.retiring || g.video != nil || c.pending != nil || c.retiring.Busy() {
 		return false
 	}
-	if c.account.Snapshot().Busy || c.history.Status().Busy || g.saving != nil || g.engaging != nil || g.library.pending != nil {
+	if c.account.Snapshot().Busy || c.history.Status().Busy || g.saving != nil || g.engaging != nil || g.library.pending != nil || g.creator.busy() {
 		return false
 	}
 	return !g.browser.Busy() && (g.feed == nil || !g.feed.Busy()) && g.covers != nil && !g.covers.Busy()
@@ -363,6 +356,7 @@ func (a *clientApplication) syncViews() {
 	}
 	a.syncSaved(g)
 	a.finishEngagement(g)
+	a.syncCreator(g)
 	a.syncLibrary(g)
 	if request := a.core.lastRequest; request != nil && a.core.openError != catalog.None {
 		a.shell.OpenFailed(request.id, a.core.openError, true)
