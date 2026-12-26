@@ -42,9 +42,15 @@ func visualFixture(t *testing.T, page string, size image.Point) *gui.Tester {
 		return ui
 	}
 	c := newClientHarness(t, size.X, size.Y)
-	if page == "player" {
+	if page == "player" || page == "comments" {
 		c.ui.Close()
 		c.client.SaveAction = func(*SaveTarget, *SaveStatus, int64) error { t.Fatal("paint submitted a save"); return nil }
+		c.player.Current.Video.ID = "BV0123456789"
+		c.player.Current.Video.Stats = catalog.EngagementStats{
+			Likes: catalog.Count{Value: 12700, Known: true}, Coins: catalog.Count{Value: 302, Known: true}, Favorites: catalog.Count{Value: 89, Known: true},
+		}
+		c.view.Engage = func(catalog.EngagementChange) error { t.Fatal("paint submitted a change"); return nil }
+		c.view.Engagement = playerview.EngagementState{Verified: true, Relation: catalog.Relation{Liked: true, Coins: 1}}
 		c.ui = gui.NewTester(func() { c.client.Render(func() ClientStatus { return c.status }) }, float32(size.X), float32(size.Y))
 	}
 	t.Cleanup(c.ui.Close)
@@ -81,11 +87,6 @@ func visualFixture(t *testing.T, page string, size image.Point) *gui.Tester {
 		click(t, c.harness, "账号")
 	case "player":
 		c.view.Panel = &playerview.WatchPanel{Result: &playerview.WatchResult{}}
-		c.player.Current.Video.Stats = catalog.EngagementStats{
-			Likes: catalog.Count{Value: 12700, Known: true}, Coins: catalog.Count{Value: 302, Known: true}, Favorites: catalog.Count{Value: 89, Known: true},
-		}
-		c.view.Engage = func(catalog.EngagementChange) error { t.Fatal("paint submitted a change"); return nil }
-		c.view.Engagement = playerview.EngagementState{Verified: true, Relation: catalog.Relation{Liked: true, Coins: 1}}
 		c.openPlayer(c.view)
 	case "comments":
 		root := catalog.Comment{ID: 1, Author: "UP 作者 01", Message: "Hello 评论 01", Likes: 7, Liked: true}
@@ -154,6 +155,10 @@ func TestVisualLayout(t *testing.T) {
 }
 
 func checkVisualLayout(t *testing.T, ui *gui.Tester, page string, size image.Point, img *image.RGBA) {
+	if page == "comments" {
+		checkReaction(t, ui, img, "已赞 7", "7", true)
+		checkReaction(t, ui, img, "回复", "", false)
+	}
 	if page == "comments" && size.X == 800 {
 		// The outer scroll intentionally moves the video description offscreen.
 		checkVisualLandmarks(t, ui, page, size)
@@ -164,6 +169,11 @@ func checkVisualLayout(t *testing.T, ui *gui.Tester, page string, size image.Poi
 	}
 	checkVisualLandmarks(t, ui, page, size)
 	switch page {
+	case "player":
+		checkReaction(t, ui, img, "已点赞 · 1.3万", "1.3万", true)
+		checkReaction(t, ui, img, "已投 1 枚 · 302", "302", true)
+		checkReaction(t, ui, img, "一键三连", "", false)
+		checkReaction(t, ui, img, "复制视频链接", "", false)
 	case "browse":
 		for _, card := range visualCards() {
 			if err := auditCardText(ui, img, visualCardLabel(card), card); err != nil {
@@ -174,6 +184,32 @@ func checkVisualLayout(t *testing.T, ui *gui.Tester, page string, size image.Poi
 		if err := auditCardText(ui, img, "播放视频", visualCards()[0]); err != nil {
 			t.Error(err)
 		}
+	}
+}
+
+func checkReaction(t *testing.T, ui *gui.Tester, img *image.RGBA, label, count string, selected bool) {
+	t.Helper()
+	button, ok := ui.AccessByRole(gui.RoleButton, label)
+	if !ok || button.Offscreen || button.Selected != selected {
+		t.Errorf("missing or incorrect reaction %q: %+v", label, button)
+		return
+	}
+	r := button.Bounds
+	if count != "" {
+		number, found := ui.Find(count)
+		visible := number.Intersect(r)
+		if !found || number.W-visible.W > .01 || number.H-visible.H > .01 || textInk(img, number).Empty() {
+			t.Errorf("%q missing or clipped count %q: %v in %v", label, count, number, r)
+			return
+		}
+		r.W = number.X - r.X
+	} else if r.W > r.H+8 {
+		t.Errorf("%q should be icon-only: %v", label, r)
+	}
+	// Exclude the pill's rounded corners and the adjacent count.
+	icon := gui.Rect{X: r.X + 6, Y: r.Y + 6, W: r.W - 12, H: r.H - 12}
+	if ink := textInk(img, icon); ink.Dx() < 10 || ink.Dy() < 8 {
+		t.Errorf("%q missing or clipped icon: %v in %v", label, ink, icon)
 	}
 }
 
@@ -282,7 +318,7 @@ func checkVisualLandmarks(t *testing.T, ui *gui.Tester, page string, size image.
 		}
 	case "player":
 		require("返回", "视频画面", "测试视频", "00:01 / 00:10", "分集", "相关推荐", "评论")
-		require("已点赞 · 1.3万", "已投 1 枚 · 302", "一键三连", "收藏 · 89")
+		require("收藏 · 89")
 		require("收藏 · 测试视频", "稍后再看 · 测试视频")
 		picture, _ := ui.Find("视频画面")
 		for _, label := range []string{"播放进度", "播放", "下一集", "播放速度", "播放模式", "切换弹幕", "弹幕设置", "画质", "静音", "音量", "剧场模式", "全屏"} {

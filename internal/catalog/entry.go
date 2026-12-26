@@ -36,6 +36,19 @@ func videoEntry(text string) (Entry, bool) {
 	return Entry{}, false
 }
 
+// VideoURL identifies a BV video, omitting the page for the default first part.
+func VideoURL(id VideoID, page int) (string, error) {
+	entry, ok := videoEntry(string(id))
+	if !ok || entry.Kind != BVEntry || page < 1 || page > 1000 {
+		return "", Invalid
+	}
+	link := "https://www.bilibili.com/video/" + entry.ID
+	if page > 1 {
+		link += "?p=" + strconv.Itoa(page)
+	}
+	return link, nil
+}
+
 // ParseEntry accepts one identity or a canonical video URL. Tracking parameters
 // are discarded here and never become API query values or implicit searches.
 func ParseEntry(text string) (Entry, error) {

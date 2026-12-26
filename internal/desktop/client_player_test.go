@@ -1,16 +1,54 @@
 package desktop
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
+	"my-bilibili/internal/catalog"
 	danmakuview "my-bilibili/internal/desktop/danmaku"
 	"my-bilibili/internal/desktop/internal/playertest"
 	playerview "my-bilibili/internal/desktop/pages/player"
 )
+
+func TestPlayerCopyVideoLink(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	defer h.ui.Close()
+	state := &h.player.Current
+	state.Video.ID = "BV0123456789"
+	state.SelectedPart = "part-2"
+	h.view.Engagement.Guest = true
+	h.view.Engage = func(catalog.EngagementChange) error { t.Fatal("copy submitted an action"); return nil }
+	h.view.Panel = &playerview.WatchPanel{Result: &playerview.WatchResult{}}
+	h.openPlayer(h.view)
+	h.ui.Advance(300 * time.Millisecond)
+	copyLink := func(want, message string) {
+		t.Helper()
+		h.view.Refresh()
+		h.ui.Frame()
+		click(t, h.harness, "复制视频链接")
+		h.ui.Frame()
+		if got := h.ui.Clipboard(); got != want || !h.ui.HasExactText(message) {
+			t.Fatalf("clipboard = %q; want %q and %q; texts: %v", got, want, message, h.ui.Texts())
+		}
+	}
+	const link = "https://www.bilibili.com/video/BV0123456789"
+	copyLink(link, "已复制视频链接")
+	h.ui.SetClipboard("unchanged")
+	h.ui.Key(0, gui.KeySpace)
+	wantCalls(t, h.harness, playertest.Call{Name: "toggle"})
+	if h.ui.Clipboard() != "unchanged" {
+		t.Fatal("Space repeated the copy instead of toggling playback")
+	}
+	state.PlaybackPart = "part-2"
+	copyLink(link+"?p=2", "已复制视频链接")
+	h.ui.FailClipboard(errors.New("clipboard unavailable"))
+	state.PlaybackPart, state.SelectedPart = "part-1", "part-1"
+	copyLink(link+"?p=2", "复制视频链接失败，请重试")
+}
 
 type harness struct {
 	player *playertest.Player

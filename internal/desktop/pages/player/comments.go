@@ -278,19 +278,21 @@ func (p *WatchPanel) commentRow(reply catalog.Comment, width float32, input *gui
 		return
 	}
 	gui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-		label := "赞 "
+		count := format.ShortCount(reply.Likes)
+		label, tip := "赞 "+count, "点赞"
 		if reply.Liked {
-			label = "已赞 "
+			label, tip = "已赞 "+count, "取消点赞"
 		}
-		label += format.ShortCount(reply.Likes)
 		if d.Pending != nil && d.Pending.Action == catalog.LikeComment && d.Pending.ID == reply.ID {
-			label = "处理中…"
+			label, tip, count = "处理中…", "处理中…", "…"
 		}
-		basic.Button(label, basic.SecondaryAction).AccessSelected(reply.Liked).Disabled(!d.SignedIn || d.Pending != nil).OnClick(func() {
+		disabled := !d.SignedIn || d.Pending != nil
+		like := basic.ReactionButton(basic.LikeIcon, func() string { return count }, func() bool { return reply.Liked })
+		like.Label(label).Tooltip(tip).Disabled(disabled).OnClick(func() {
 			d.Like(reply)
 			p.composer.refresh()
 		})
-		basic.Button("回复", basic.SecondaryAction).Disabled(!d.SignedIn || d.Pending != nil).OnClick(func() {
+		basic.ReactionButton(basic.ReplyIcon, nil, nil).Label("回复").Tooltip("回复").Disabled(disabled).OnClick(func() {
 			root := reply.RootID
 			if root == 0 {
 				root = reply.ID

@@ -193,6 +193,10 @@ func TestFakeBiliEngagementRoundTrip(t *testing.T) {
 		}
 	}
 	verify(catalog.Relation{})
+	click("复制视频链接")
+	if ui.Clipboard() != "https://www.bilibili.com/video/"+offlineVideo || !ui.HasExactText("已复制视频链接") {
+		t.Fatal("share did not copy the current video and confirm it")
+	}
 	click("点赞 · 1.3万")
 	verify(catalog.Relation{Liked: true})
 	click("已点赞 · 1.3万")
@@ -206,6 +210,11 @@ func TestFakeBiliEngagementRoundTrip(t *testing.T) {
 	click("一键三连")
 	click("确认三连")
 	verify(catalog.Relation{Liked: true, Coins: 2, Favorite: true})
+	for _, name := range []string{"已三连", "已投满 2 枚 · 302"} {
+		if button, ok := ui.AccessNamed(name); !ok || !button.Selected || !button.Disabled {
+			t.Errorf("completed action %q: %+v", name, button)
+		}
+	}
 	if fav, ok := ui.AccessNamed("收藏 · Offline 1"); !ok || !fav.Selected {
 		t.Fatal("saved button did not follow triple", ui.Texts())
 	}

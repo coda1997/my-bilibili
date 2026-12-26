@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/catalog"
@@ -97,14 +98,24 @@ func TestCommentComposerFocusAndWrites(t *testing.T) {
 	if d.Pending == nil || d.Pending.Action != catalog.LikeComment || !d.Pending.Like {
 		t.Fatal("like", d.Pending)
 	}
+	if !access(t, h.harness, "处理中…").Disabled || !access(t, h.harness, "回复").Disabled {
+		t.Fatal("comment actions enabled during like")
+	}
 	finishComment(t, h, catalog.CommentPage{}, catalog.Comment{}, catalog.Network)
-	if !h.ui.HasText("赞 7") || !h.ui.HasText("网络暂时不可用") {
+	if access(t, h.harness, "赞 7").Selected || !h.ui.HasText("网络暂时不可用") {
 		t.Fatal(h.ui.Texts())
 	}
 	click(t, h.harness, "赞 7")
 	finishComment(t, h, catalog.CommentPage{}, catalog.Comment{}, catalog.None)
 	if !access(t, h.harness, "已赞 8").Selected {
 		t.Fatal("like not active")
+	}
+	if err := h.ui.Hover("已赞 8"); err != nil {
+		t.Fatal(err)
+	}
+	h.ui.Advance(time.Second)
+	if !h.ui.HasExactText("取消点赞") {
+		t.Fatal("missing comment unlike tooltip")
 	}
 	click(t, h.harness, "回复")
 	if !h.ui.Focused("写评论") || !h.ui.HasText("回复 @Reader") {
