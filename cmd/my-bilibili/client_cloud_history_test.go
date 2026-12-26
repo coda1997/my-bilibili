@@ -52,6 +52,10 @@ func TestCloudHistoryHeartbeatAndTransitions(t *testing.T) {
 	sample(35, 2, playback.Playing, 2)
 	h.finishVisit()
 	want(2)
+	// A new visit at the same whole second must refresh the watch time.
+	sample(36, 2, playback.Paused, 0)
+	want(2)
+	h.finishVisit()
 	sample(36, 7, playback.Ready, 1)
 	want(7)
 	sample(37, 59, playback.Ended, 1)
@@ -93,6 +97,8 @@ func TestCloudHistoryCoalescesBlockedWritesAndRecovers(t *testing.T) {
 		h.observe(time.Now(), 1, 101, p, 0)
 	}
 	h.finishVisit()
+	h.observe(time.Now(), 1, 101, p, 0)
+	h.finishVisit()
 	p.Position = 5 * time.Second
 	h.observe(time.Now(), 1, 102, p, 0)
 	close(h.wake)
@@ -101,7 +107,7 @@ func TestCloudHistoryCoalescesBlockedWritesAndRecovers(t *testing.T) {
 	if !channelDone(h.done) {
 		t.Fatal("worker did not drain")
 	}
-	if !slices.Equal(got, []historyProgress{{1, 101, 1}, {1, 101, 30}, {1, 102, 5}}) {
+	if !slices.Equal(got, []historyProgress{{1, 101, 1}, {1, 101, 30}, {1, 101, 30}, {1, 102, 5}}) {
 		t.Fatalf("writes: %+v", got)
 	}
 }

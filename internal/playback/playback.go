@@ -128,6 +128,7 @@ type Command struct {
 	Kind     CommandKind
 	Position time.Duration
 	Value    float64
+	SeekID   uint64 // Optional caller token for a seek requiring position confirmation.
 }
 
 func (c Command) Validate() error {
@@ -158,6 +159,7 @@ type Snapshot struct {
 	Rate       float64       `json:"rate"`
 	Volume     float64       `json:"volume"`
 	Error      ErrorCode     `json:"error"`
+	SeekID     uint64        `json:"-"` // Last seek acknowledged before this position was observed.
 
 	// Aspect-corrected picture size for this engine, zero until known.
 	DisplayWidth, DisplayHeight int `json:"-"`

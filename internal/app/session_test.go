@@ -92,7 +92,7 @@ func (e *fakeEngine) apply(c playback.Command) {
 	case playback.Pause:
 		e.snapshot.State = playback.Paused
 	case playback.Seek:
-		e.snapshot.Position = c.Position
+		e.snapshot.Position, e.snapshot.SeekID = c.Position, c.SeekID
 	case playback.Volume:
 		e.snapshot.Volume = c.Value
 	case playback.Rate:
@@ -499,18 +499,40 @@ func TestStartupSelectionRetryKeepsPausedIntent(t *testing.T) {
 	}
 }
 
+func TestDelayedNearSeekNeedsNewPosition(t *testing.T) {
+	h := newHarness(t)
+	h.start(t)
+	e := h.engine()
+	e.deferCommands = true
+	e.snapshot.Position = 5900 * time.Millisecond
+	h.tick(playback.Playing)
+	requireError(t, h.s.Seek(6100*time.Millisecond), nil)
+	for range 3 {
+		h.tick(playback.Playing)
+		if state := h.s.State(); !state.Seeking || state.SeekSequence != 0 {
+			t.Fatal("unchanged pre-command position confirmed nearby seek")
+		}
+	}
+	e.apply(e.pending[len(e.pending)-1])
+	h.tick(playback.Playing)
+	if state := h.s.State(); state.Seeking || state.SeekSequence != 1 || state.Playback.Position != 6100*time.Millisecond {
+		t.Fatal("did not confirm updated position")
+	}
+}
+
 func TestOnlyLatestConfirmedSeekAdvancesSequence(t *testing.T) {
 	h := newHarness(t)
 	h.start(t)
 	h.tick(playback.Playing)
 	h.engine().deferCommands = true
-	requireError(t, h.s.Seek(5*time.Second), nil)
+	requireError(t, h.s.Seek(8900*time.Millisecond), nil)
 	requireError(t, h.s.Seek(9*time.Second), nil)
-	h.engine().snapshot.Position = 5 * time.Second
+	h.engine().apply(h.engine().pending[0])
 	h.tick(playback.Playing)
 	if state := h.s.State(); !state.Seeking || state.SeekSequence != 0 {
 		t.Fatal("confirmed superseded seek")
 	}
+	h.engine().apply(h.engine().pending[1])
 	h.engine().snapshot.Position = 9100 * time.Millisecond
 	h.tick(playback.Playing)
 	h.tick(playback.Playing)

@@ -178,10 +178,12 @@ and [history](../cmd/my-bilibili/client_history.go).
 
 The normal signed-in client sends confirmed progress through one
 [history worker](../cmd/my-bilibili/client_cloud_history.go) per account scope.
-It uses the same late-load protection as local history. Playing samples are
+Only the first visit waits for late device history. Explicit part changes
+can report even if that read failed. User seeks require a position sample
+after the matching native command reply, within target tolerance. Playing samples are
 reported every 15 seconds when progress changes. Pause, confirmed user seeks,
 EOF and leaving a part or video flush the last sample. The queue retains the
-latest sample per part for up to four pending parts. Sign-out cancels the
+latest sample per visit for up to four pending visits. Sign-out cancels the
 worker; app close allows one second for a final drain before revoking the
 scope. Reports are best effort, never persisted for retry. Guest, fixture
 and read-only verification clients do not enable reporting.

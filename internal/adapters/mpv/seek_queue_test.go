@@ -88,7 +88,7 @@ func receiveQueuedCommand(t *testing.T, sent <-chan queuedNativeCommand, want []
 func TestSeekBurstKeepsControllerAndLatestPosition(t *testing.T) {
 	c, e, f, sent := seekController(t)
 	generation := c.Snapshot().Generation
-	if err := c.Command(playback.Command{Kind: playback.Seek, Position: time.Second}); err != nil {
+	if err := c.Command(playback.Command{Kind: playback.Seek, Position: time.Second, SeekID: 1}); err != nil {
 		t.Fatal(err)
 	}
 	pending := receiveQueuedCommand(t, sent, []string{"seek", "1.000000000", "absolute+exact"})
@@ -99,7 +99,7 @@ func TestSeekBurstKeepsControllerAndLatestPosition(t *testing.T) {
 		want       string
 	}{{2, 101, "101.000000000"}, {102, 202, "202.000000000"}} {
 		for i := burst.start; i <= burst.end; i++ {
-			if err := c.Command(playback.Command{Kind: playback.Seek, Position: time.Duration(i) * time.Second}); err != nil {
+			if err := c.Command(playback.Command{Kind: playback.Seek, Position: time.Duration(i) * time.Second, SeekID: uint64(i)}); err != nil {
 				t.Fatalf("seek %d: %v; controller=%+v active=%v owned=%+v", i, err, c.Snapshot(), c.Active(), Owned())
 			}
 		}
@@ -114,11 +114,27 @@ func TestSeekBurstKeepsControllerAndLatestPosition(t *testing.T) {
 		f.events <- &event{ID: 5, Reply: pending.id}
 		pending = receiveQueuedCommand(t, sent, []string{"seek", burst.want, "absolute+exact"})
 	}
-	position := float64(202)
-	p := property{Format: 5, Data: unsafe.Pointer(&position)}
+	// A following control proves the reply was handled, but neither it nor
+	// the reply can relabel a position observed before the reply.
+	if err := c.Command(playback.Command{Kind: playback.Pause}); err != nil {
+		t.Fatal(err)
+	}
+	position := func(seconds float64) {
+		p := property{Format: 5, Data: unsafe.Pointer(&seconds)}
+		f.events <- &event{ID: 22, Reply: 1, Data: unsafe.Pointer(&p)}
+	}
+	position(201.875)
 	f.events <- &event{ID: 5, Reply: pending.id}
-	f.events <- &event{ID: 22, Reply: 1, Data: unsafe.Pointer(&p)}
+	pause := receiveQueuedCommand(t, sent, []string{"set", "pause", "yes"})
+	if got := e.Snapshot(); got.SeekID != 101 || got.Position != 201875*time.Millisecond {
+		t.Fatal("reply confirmed a pre-reply position", got)
+	}
+	f.events <- &event{ID: 5, Reply: pause.id}
+	position(202)
 	await(t, func() bool { c.Tick(); return c.Snapshot().Position == 202*time.Second })
+	if c.Snapshot().SeekID != 202 {
+		t.Fatal("position did not confirm the last coalesced seek", c.Snapshot())
+	}
 	if c.Engine() != e || c.Snapshot().Generation != generation || c.Snapshot().Error != playback.NoError {
 		t.Fatal("final target did not preserve the live engine", c.Snapshot())
 	}

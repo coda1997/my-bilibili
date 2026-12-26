@@ -142,7 +142,7 @@ func (e *danmakuTestEngine) Command(c playback.Command) error {
 	case playback.Pause:
 		e.state.State = playback.Paused
 	case playback.Seek:
-		e.state.Position = c.Position
+		e.state.Position, e.state.SeekID = c.Position, c.SeekID
 	case playback.Rate:
 		e.state.Rate = c.Value
 	case playback.Volume:

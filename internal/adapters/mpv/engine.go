@@ -107,6 +107,7 @@ type engine struct {
 type queuedCommand struct {
 	args          []string
 	pauseRevision uint64
+	seekID        uint64
 }
 
 func PauseSettled(plain playback.Engine) bool {
@@ -148,14 +149,17 @@ func (e *engine) Command(c playback.Command) error {
 	// Adjacent unsent absolute targets supersede one another. Other controls
 	// are ordering barriers; already-sent commands retain their reply ownership.
 	n := len(e.commands)
+	command := queuedCommand{args: args}
+	if c.Kind == playback.Seek {
+		command.seekID = c.SeekID
+	}
 	if c.Kind == playback.Seek && n > 0 && e.commands[n-1].args[0] == "seek" {
-		e.commands[n-1].args = args
+		e.commands[n-1] = command
 		return nil
 	}
 	if n == 32 {
 		return playback.Media
 	}
-	command := queuedCommand{args: args}
 	if c.Kind == playback.Play || c.Kind == playback.Pause {
 		e.pauseRevision++
 		e.pauseConfirmed = false
@@ -352,6 +356,7 @@ func (e *engine) run(ctx context.Context, in playback.Input, path string, loader
 	}
 	pending, loaded, paused, commanded := id, false, true, false
 	var pendingPause, acknowledgedPause uint64
+	var pendingSeek, acknowledgedSeek uint64
 	ticker := time.NewTicker(playback.PollInterval)
 	defer ticker.Stop()
 	for {
@@ -394,6 +399,9 @@ func (e *engine) run(ctx context.Context, in playback.Input, path string, loader
 					}
 					if pendingPause != 0 {
 						acknowledgedPause, pendingPause = pendingPause, 0
+					}
+					if pendingSeek != 0 {
+						acknowledgedSeek, pendingSeek = pendingSeek, 0
 					}
 					pending = 0
 				}
@@ -439,7 +447,7 @@ func (e *engine) run(ctx context.Context, in playback.Input, path string, loader
 							e.mu.Unlock()
 						} else if ev.Reply != 6 || video.track == 0 {
 							// Disabling the only video track can briefly report EOF.
-							e.update(ev.Reply, p, &paused)
+							e.update(ev.Reply, p, &paused, acknowledgedSeek)
 						}
 					}
 				}
@@ -498,7 +506,7 @@ func (e *engine) run(ctx context.Context, in playback.Input, path string, loader
 				e.fail(playback.Media)
 				return
 			}
-			pending, pendingPause = id, command.pauseRevision
+			pending, pendingPause, pendingSeek = id, command.pauseRevision, command.seekID
 		}
 	}
 }
@@ -519,7 +527,7 @@ func (e *engine) witnessPause(a *nativeAPI, core uintptr, acknowledged uint64) {
 	}
 }
 
-func (e *engine) update(id uint64, p property, paused *bool) {
+func (e *engine) update(id uint64, p property, paused *bool, acknowledgedSeek uint64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if id == 3 && p.Format == 3 {
@@ -541,6 +549,7 @@ func (e *engine) update(id uint64, p property, paused *bool) {
 			}
 			if id == 1 {
 				e.s.Position = time.Duration(value * float64(time.Second))
+				e.s.SeekID = acknowledgedSeek
 			} else {
 				e.s.Duration = time.Duration(value * float64(time.Second))
 			}

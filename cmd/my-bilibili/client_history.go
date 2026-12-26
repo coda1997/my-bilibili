@@ -45,7 +45,7 @@ func (c *clientCore) observeHistory(v *clientVideo) {
 	}
 	// A late load must use the same device vs. cloud ordering as initial
 	// selection. Only protect device progress if it would have won there.
-	if v.lateHistory {
+	if v.lateHistory && s.WatchSequence == 1 {
 		if !c.history.Loaded() {
 			return
 		}
@@ -53,11 +53,11 @@ func (c *clientCore) observeHistory(v *clientVideo) {
 			Summary:   catalog.Summary{ID: s.Video.ID},
 			WatchedAt: v.cloudWatchedAt,
 		})
-		if local && s.WatchSequence == 1 && (previous.Part != s.PlaybackPart || previous.Completed || s.Playback.Position < previous.Position) {
+		if local && (previous.Part != s.PlaybackPart || previous.Completed || s.Playback.Position < previous.Position) {
 			return
 		}
-		v.lateHistory = false
 	}
+	v.lateHistory = false
 	for _, part := range s.Video.Parts {
 		if part.ID != s.PlaybackPart {
 			continue

@@ -93,6 +93,9 @@ func (h *cloudHistory) observe(now time.Time, aid, cid int64, p playback.Snapsho
 
 func (h *cloudHistory) finishVisit() {
 	h.flush()
+	h.mu.Lock()
+	h.queued = historyProgress{}
+	h.mu.Unlock()
 	h.latest = historyProgress{}
 	h.state = playback.Idle
 	h.seek = 0
@@ -103,17 +106,17 @@ func (h *cloudHistory) flush() {
 	if p.aid == 0 {
 		return
 	}
-	// Preserve outgoing parts across rapid navigation, replacing only stale
-	// samples for the same part. Never hold the queue lock during I/O.
+	// Only this visit's tail may be replaced. Even identical progress in a
+	// later visit must update the cloud watch time.
 	h.mu.Lock()
 	if p == h.queued {
 		h.mu.Unlock()
 		return
 	}
+	if n := len(h.pending); n > 0 && h.pending[n-1] == h.queued {
+		h.pending = h.pending[:n-1]
+	}
 	h.queued = p
-	h.pending = slices.DeleteFunc(h.pending, func(old historyProgress) bool {
-		return old.aid == p.aid && old.cid == p.cid
-	})
 	if len(h.pending) == 4 {
 		h.pending = h.pending[1:]
 	}

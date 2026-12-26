@@ -51,6 +51,7 @@ type Session struct {
 	refreshOnRetry      bool
 	watchSequence       uint64
 	seekSequence        uint64
+	seekID              uint64
 	seekGeneration      uint64
 	seekTarget          time.Duration
 	seekSubmitted       time.Time
@@ -521,7 +522,8 @@ func (s *Session) Seek(position time.Duration) error {
 	if s.resume.active || s.resume.err != catalog.None || position < 0 || state.Duration <= 0 || (state.State != playback.Ready && state.State != playback.Paused && state.State != playback.Playing) {
 		return playback.Invalid
 	}
-	if err := s.command(playback.Command{Kind: playback.Seek, Position: position}); err != nil {
+	s.seekID++
+	if err := s.command(playback.Command{Kind: playback.Seek, Position: position, SeekID: s.seekID}); err != nil {
 		return err
 	}
 	s.seekGeneration, s.seekTarget, s.seekSubmitted = state.Generation, min(position, state.Duration), s.now()
@@ -538,9 +540,9 @@ func (s *Session) observeSeek(state playback.Snapshot) {
 		s.seekGeneration = 0
 		return
 	}
-	// Do not acknowledge a cached snapshot from before the command.
+	// A nearby position can belong to a superseded or still queued seek.
 	delta := state.Position - s.seekTarget
-	if elapsed >= playback.PollInterval && delta >= -250*time.Millisecond && delta <= 250*time.Millisecond {
+	if state.SeekID == s.seekID && delta >= -250*time.Millisecond && delta <= 250*time.Millisecond {
 		s.seekGeneration = 0
 		s.seekSequence++
 	}

@@ -32,10 +32,10 @@ func offlineServer(t *testing.T) *fakebili.Server {
 // persistence, the native engine and the remote service are test doubles.
 func offlineClient(t *testing.T, rt http.RoundTripper, records ...history.Record) *clientApplication {
 	t.Helper()
-	return offlineClientWithHistory(t, rt, &coreHistoryStore{records: records})
+	return offlineClientWithHistory(t, rt, &coreHistoryStore{records: records}, history.Ready)
 }
 
-func offlineClientWithHistory(t *testing.T, rt http.RoundTripper, store history.Store) *clientApplication {
+func offlineClientWithHistory(t *testing.T, rt http.RoundTripper, store history.Store, phase history.Phase) *clientApplication {
 	t.Helper()
 	gateway := accountapi.New(rt)
 	h := &coreHarness{accountStore: &coreAccountStore{}, opener: &coreOpener{}}
@@ -51,7 +51,7 @@ func offlineClientWithHistory(t *testing.T, rt http.RoundTripper, store history.
 		c.RequestClose(false)
 		waitCore(t, c, func() bool { return c.closed })
 	})
-	startCore(t, h)
+	startCoreWithHistoryPhase(t, h, phase)
 	signInOffline(t, c)
 	return shellForCore(h)
 }
