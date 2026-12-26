@@ -215,12 +215,19 @@ func (a *clientApplication) advanceSuspension(now time.Time) {
 		a.shell.SuspendFailed(attempt.id)
 		return
 	}
+	// Native pause confirmation can precede the controller's next position poll.
+	if attempt.pane == desktop.HistoryPane && (s.Playback.State == playback.Playing || s.Seeking) {
+		return
+	}
 	settled := a.core.config.pauseSettled
 	if settled == nil {
 		settled = mpv.PauseSettled
 	}
 	if settled(attempt.engine) && a.suspension == attempt && a.core.accepts(attempt.id) {
 		a.suspension = nil
+		if attempt.pane == desktop.HistoryPane {
+			a.core.observeHistory(v)
+		}
 		a.shell.CommitSuspend(attempt.id, attempt.pane)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"my-bilibili/internal/adapters/bilibili/fakebili"
 	"my-bilibili/internal/adapters/bilibili/transport"
 	"my-bilibili/internal/catalog"
+	"my-bilibili/internal/desktop"
 	"my-bilibili/internal/desktop/pages/browse"
 	"my-bilibili/internal/playback"
 )
@@ -128,6 +129,15 @@ func TestFakeBiliCloudHistoryPlayback(t *testing.T) {
 }
 
 func TestFakeBiliCloudResumeWaitsForPendingReport(t *testing.T) {
+	checkCloudResumeAfterReport(t, false)
+}
+
+func TestFakeBiliHistoryPauseSettlesBeforeControllerPoll(t *testing.T) {
+	checkCloudResumeAfterReport(t, true)
+}
+
+func checkCloudResumeAfterReport(t *testing.T, suspend bool) {
+	t.Helper()
 	server := offlineServer(t)
 	a := offlineClient(t, server)
 	c, g := a.core, a.core.group
@@ -140,9 +150,33 @@ func TestFakeBiliCloudResumeWaitsForPendingReport(t *testing.T) {
 	started, release := make(chan struct{}, 1), make(chan struct{})
 	server.SetFault(fakebili.HistoryReport, fakebili.Fault{Started: started, Block: release})
 	e := playOffline(t, c, offlineVideo)
+	a.syncViews()
+	v := g.video
 	e.state.Position = 19 * time.Second
-	waitCore(t, c, func() bool { return g.video.session.State().Playback.Position == 19*time.Second })
-	a.leave(g.video.navigation)
+	if suspend {
+		// The engine answers Pause immediately; no controller tick has run yet.
+		c.config.pauseSettled = func(engine playback.Engine) bool {
+			return engine == e && e.Snapshot().State == playback.Paused
+		}
+		a.suspend(v.navigation, desktop.HistoryPane, time.Now())
+		if !c.config.pauseSettled(e) || v.session.State().Playback.State != playback.Playing {
+			t.Fatal("expected native pause confirmation ahead of the controller poll")
+		}
+		if err := a.libraryAction(stale, browse.Action{Video: offlineVideo}); err != catalog.Canceled {
+			t.Fatalf("opened cached history before sampling the pause: %v", err)
+		}
+		waitCore(t, c, func() bool {
+			a.syncViews()
+			a.advanceSuspension(time.Now())
+			return a.shell.LibrarySection() == catalog.CloudHistory
+		})
+		if v.session.State().Playback.State != playback.Paused || !g.cloud.writing.Load() {
+			t.Fatal("history opened before the paused position was queued")
+		}
+	} else {
+		waitCore(t, c, func() bool { return v.session.State().Playback.Position == 19*time.Second })
+		a.leave(v.navigation)
+	}
 	waitCore(t, c, func() bool { return channelDone(started) })
 	if err := a.libraryAction(stale, browse.Action{Video: offlineVideo}); err != catalog.Canceled {
 		t.Fatalf("opened stale row while a report was pending: %v", err)

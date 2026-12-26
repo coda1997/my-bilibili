@@ -174,10 +174,11 @@ reported every 15 seconds when progress changes. Pause, confirmed user seeks,
 EOF and leaving a part or video flush the last sample. The queue retains the
 latest sample per visit for up to four pending visits. Sign-out cancels the
 worker; app close allows one second for a final drain before revoking the
-scope. Reports are best effort, never persisted for retry. The history page
-waits for queued reports before offering resume, and refreshes the server rows
-after a successful report. Guest, fixture and read-only verification clients
-do not enable reporting.
+scope. Reports are best effort, never persisted for retry. Opening history
+from a playing video waits for both native pause confirmation and the
+controller's paused position sample. The history page waits for queued reports
+before offering resume and refreshes the server rows after a successful report.
+Guest, fixture and read-only verification clients do not enable reporting.
 
 The [home feed](../cmd/my-bilibili/client_feed.go) admits a signed-in request
 only when the verified account and service scope share the same session epoch.
