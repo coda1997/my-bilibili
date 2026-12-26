@@ -203,19 +203,73 @@ func TestCommentPaginationAndThread(t *testing.T) {
 	}
 }
 
+func pagedCommentPanel(signed bool) *playerview.WatchPanel {
+	var roots []catalog.Comment
+	for i := range 20 {
+		roots = append(roots, catalog.Comment{ID: int64(i + 1), Author: fmt.Sprintf("Reader %02d", i), Message: "Body"})
+	}
+	p := commentPanel(signed, roots...)
+	p.Discussion.Roots.HasMore = true
+	return p
+}
+
+func TestCommentScrollIgnoresRetiredList(t *testing.T) {
+	for _, retire := range []string{"unmount", "replace discussion"} {
+		t.Run(retire, func(t *testing.T) {
+			h := newClientHarness(t, 1280, 900)
+			defer h.ui.Close()
+			p := pagedCommentPanel(false)
+			h.view.Panel = p
+			old := p.Discussion
+			h.openPlayer(h.view)
+			scroll := func(dy float32) { h.ui.Scroll(rect(t, h.harness, "视频评论").Center(), 0, dy) }
+
+			// Scroll queues EndReached during layout; the next frame delivers it.
+			scroll(5000)
+			if old.Pending != nil || !h.ui.HasText("Reader 19") {
+				t.Fatal("expected the last row before continuation")
+			}
+			if retire == "unmount" {
+				h.full = true
+				h.view.Refresh()
+				gui.Flush()
+			} else {
+				p.Discussion = pagedCommentPanel(false).Discussion
+			}
+			h.ui.Frame()
+			if old.Pending != nil || p.Discussion.Pending != nil {
+				t.Fatal("retired callback requested a page")
+			}
+
+			if retire == "unmount" {
+				h.full = false
+				h.ui.Frame()
+			} else {
+				click(t, h.harness, "相关推荐")
+				click(t, h.harness, "评论")
+			}
+			scroll(-5000)
+			if p.Discussion.Pending != nil {
+				t.Fatal("remount requested a page before scrolling back to the end")
+			}
+			scroll(5000)
+			h.ui.Frame()
+			if req := p.Discussion.Pending; req == nil || req.RootID != 0 || req.Page != 2 {
+				t.Fatal("remounted list did not load the next root page", req)
+			}
+		})
+	}
+}
+
 func TestCommentScrollKeepsComposerAndStopsOnGuestLimit(t *testing.T) {
 	for _, signed := range []bool{true, false} {
 		t.Run(fmt.Sprintf("signed=%t", signed), func(t *testing.T) {
 			h := newClientHarness(t, 1280, 900)
 			defer h.ui.Close()
 			defer checkLayoutBindings(t, h.ui)
-			var roots []catalog.Comment
-			for i := range 20 {
-				roots = append(roots, catalog.Comment{ID: int64(i + 1), Author: fmt.Sprintf("Reader %02d", i), Message: "Body"})
-			}
-			h.view.Panel = commentPanel(signed, roots...)
+			h.view.Panel = pagedCommentPanel(signed)
 			d := h.view.Panel.Discussion
-			d.Roots.HasMore = true
+			roots := d.Roots.Comments
 			h.openPlayer(h.view)
 			if signed {
 				click(t, h.harness, "写评论")
