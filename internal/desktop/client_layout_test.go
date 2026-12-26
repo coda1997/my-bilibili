@@ -21,6 +21,14 @@ func checkLayoutBindings(t *testing.T, ui *gui.Tester) {
 	}
 }
 
+func controlFitsVideo(r, video gui.Rect) bool {
+	// Compare edges directly: Intersect can round fractional DIP widths and heights.
+	const tolerance = .01
+	return r.W > 0 && r.H > 0 &&
+		r.X >= video.X-tolerance && r.Y >= video.Y-tolerance &&
+		r.X+r.W <= video.X+video.W+tolerance && r.Y+r.H <= video.Y+video.H+tolerance
+}
+
 func TestNarrowQualityWithLongDurationAndParts(t *testing.T) {
 	h := newClientHarness(t, 800, 600)
 	defer h.ui.Close()
@@ -44,7 +52,7 @@ func TestNarrowQualityWithLongDurationAndParts(t *testing.T) {
 		var controls []gui.Rect
 		for _, text := range []string{"101:00:00 / 120:00:00", "下一集", "分集", "画质", "静音", "音量", "全屏"} {
 			r := rect(t, h.harness, text)
-			if r.Intersect(video) != r {
+			if !controlFitsVideo(r, video) {
 				t.Fatalf("%s outside %v: %v", text, video, r)
 			}
 			for _, other := range controls {
