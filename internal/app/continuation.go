@@ -16,6 +16,7 @@ func (s *Session) SetModes(modes PlaybackModes) error {
 		return err
 	}
 	s.settings.Modes = modes
+	s.edits |= EditedModes
 	s.completion = stop
 	return nil
 }

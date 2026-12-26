@@ -56,6 +56,7 @@ type Session struct {
 	settingsSent        bool
 	generation          uint64
 	settings            PlaybackSettings
+	edits               PreferenceEdits
 	completion          completion
 	now                 func() time.Time
 }
@@ -529,11 +530,13 @@ func (s *Session) setting(cmd playback.Command) error {
 		return err
 	}
 	if cmd.Kind == playback.Volume {
+		s.edits |= EditedAudio
 		s.settings.Muted = cmd.Value == 0
 		if cmd.Value > 0 {
 			s.settings.Volume = cmd.Value
 		}
 	} else {
+		s.edits |= EditedRate
 		s.settings.Rate = cmd.Value
 	}
 	if !s.controller.CanConfigure() {
@@ -672,6 +675,7 @@ func (s *Session) accept(result sourceResult) {
 		s.playbackQuality = result.resolution.Quality.ID
 		if result.request.purpose == qualityRequest && err == nil {
 			s.settings.Quality = s.playbackQuality
+			s.edits |= EditedQuality
 		}
 		s.qualities = cloneQualities(result.resolution.Qualities)
 		s.refreshOnRetry = result.resolution.RefreshOnRetry

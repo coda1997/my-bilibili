@@ -39,7 +39,7 @@ func TestAutoNextPartCompletesHistoryAndStartsNextPart(t *testing.T) {
 }
 
 func TestRelatedContinuationIsBoundToVisibleEndedVisit(t *testing.T) {
-	for _, action := range []string{"advance", "pause", "space", "seek", "disable", "back", "replace", "empty", "failed"} {
+	for _, action := range []string{"advance", "pause", "space", "popup-space", "popup-before-end", "seek", "disable", "back", "replace", "empty", "failed"} {
 		t.Run(action, func(t *testing.T) {
 			h := newCoreHarness(t, false)
 			startCore(t, h)
@@ -66,14 +66,23 @@ func TestRelatedContinuationIsBoundToVisibleEndedVisit(t *testing.T) {
 			if err := v.session.SetModes(app.PlaybackModes{NextPart: true, NextVideo: true}); err != nil {
 				t.Fatal(err)
 			}
+			if action == "popup-before-end" {
+				if err := ui.Click("弹幕设置"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			h.opener.engines[0].state.State = playback.Ended
 			waitCore(t, h.core, func() bool {
 				a.syncViews()
-				return !v.nextVideoAt.IsZero()
+				return v.session.State().Playback.State == playback.Ended
 			})
 			a.refresh()
 			ui.Frame()
-			if !ui.HasText("即将播放推荐视频 · 按空格取消") || !v.session.State().AwaitingNextVideo {
+			if action == "popup-before-end" {
+				if !v.nextVideoAt.IsZero() || ui.HasText("即将播放推荐视频 · 按空格取消") || v.session.State().AwaitingNextVideo {
+					t.Fatal("countdown started while a popup owned Space")
+				}
+			} else if !ui.HasText("即将播放推荐视频 · 按空格取消") || !v.session.State().AwaitingNextVideo || v.nextVideoAt.IsZero() {
 				t.Fatal("no cancellation prompt")
 			}
 			result := &playerview.WatchResult{Videos: []catalog.Summary{{ID: first}, {ID: next}}}
@@ -83,6 +92,21 @@ func TestRelatedContinuationIsBoundToVisibleEndedVisit(t *testing.T) {
 				err = v.session.Pause()
 			case "space":
 				ui.Key(0, gui.KeySpace)
+			case "popup-space", "popup-before-end":
+				if action == "popup-space" {
+					if err := ui.Click("弹幕设置"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := ui.Focus("显示弹幕"); err != nil {
+					t.Fatal(err)
+				}
+				visible := v.overlay.Settings().Visible
+				ui.Key(0, gui.KeySpace)
+				if visible == v.overlay.Settings().Visible || v.session.State().AwaitingNextVideo {
+					t.Fatal("popup Space should toggle danmaku with autoplay canceled")
+				}
+				ui.Key(0, gui.KeyEscape)
 			case "seek":
 				err = v.session.Seek(4 * time.Second)
 			case "disable":

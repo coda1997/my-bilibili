@@ -16,8 +16,12 @@ func (v *View) modeMenu(closing func() bool) {
 		return "连播"
 	}).Label("播放模式").Tooltip("连播与循环设置").Disabled(closing)
 	v.popup(menu, v.modeOpen, "mode-popup", func() {
-		modes := current.Peek().Modes
-		loop, part, video := gui.NewSignal(modes.Loop), gui.NewSignal(modes.NextPart), gui.NewSignal(modes.NextVideo)
+		loop, part, video := gui.NewSignal(false), gui.NewSignal(false), gui.NewSignal(false)
+		gui.Watch(func() app.PlaybackModes { return current.Get().Modes }, func(modes, _ app.PlaybackModes) {
+			loop.Set(modes.Loop)
+			part.Set(modes.NextPart)
+			video.Set(modes.NextVideo)
+		})
 		apply := func() {
 			v.action(func() error {
 				return v.Player.SetModes(app.PlaybackModes{Loop: loop.Peek(), NextPart: part.Peek(), NextVideo: video.Peek()})

@@ -71,10 +71,12 @@ resolves fresh media and confirms the seek before resuming playback.
 
 The normal client owns one preferences worker across account changes. It
 coalesces updates and drains the last snapshot on close. Missing or invalid
-preferences use defaults; late reads never replace a newer user change.
+preferences use defaults. During a slow read, explicit choices (even startup
+defaults) override the corresponding saved settings, including on close.
 After history observes an end, the session can replay or advance a part.
 For the final part, the UI pump reuses the visit's related read and navigation
-guards during a cancellable three-second delay. No timer owns navigation.
+guards during a cancellable three-second delay. Opening a player popup or
+having one open at EOF cancels the transition. No timer owns navigation.
 
 The danmaku loader keeps bounded current and adjacent segments. The
 [schedule](../internal/danmaku/timeline.go) prefers empty lanes. Same-direction

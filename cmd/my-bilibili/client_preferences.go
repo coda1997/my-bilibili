@@ -10,9 +10,15 @@ import (
 // queued snapshots during a drag; closing drains the final snapshot.
 type clientPreferences struct {
 	current app.Preferences
+	edits   app.PreferenceEdits
 	loaded  chan app.Preferences
-	updates chan app.Preferences
+	updates chan preferenceUpdate
 	done    chan struct{}
+}
+
+type preferenceUpdate struct {
+	settings app.Preferences
+	edits    app.PreferenceEdits // Zero for a full snapshot after Load.
 }
 
 func (p *clientPreferences) start(store app.PreferenceStore) {
@@ -20,7 +26,7 @@ func (p *clientPreferences) start(store app.PreferenceStore) {
 		return
 	}
 	p.loaded = make(chan app.Preferences, 1)
-	p.updates = make(chan app.Preferences, 1)
+	p.updates = make(chan preferenceUpdate, 1)
 	p.done = make(chan struct{})
 	go func(loaded chan<- app.Preferences) {
 		defer close(p.done)
@@ -31,7 +37,11 @@ func (p *clientPreferences) start(store app.PreferenceStore) {
 		}
 		loaded <- settings
 		for update := range p.updates {
-			if err := store.Save(update); err != nil {
+			// Close can drain a partial update before the UI accepts Load.
+			if update.edits != 0 {
+				update.settings = settings.ApplyEdits(update.settings, update.edits)
+			}
+			if err := store.Save(update.settings); err != nil {
 				log.Print("Could not save playback preferences")
 			}
 		}
@@ -43,18 +53,23 @@ func (p *clientPreferences) capture(v *clientVideo) {
 		return
 	}
 	next := app.Preferences{Playback: v.session.Settings(), Danmaku: v.overlay.Settings()}
-	if next == p.current {
+	edits := p.edits
+	if p.loaded != nil {
+		edits |= v.session.SettingsEdits()
+		if next.Danmaku != p.current.Danmaku {
+			edits |= app.EditedDanmaku
+		}
+	}
+	if next == p.current && edits == p.edits {
 		return
 	}
-	p.current = next
-	// A later device read must not overwrite an explicit user change.
-	p.loaded = nil
+	p.current, p.edits = next, edits
 	if p.updates != nil {
 		select {
 		case <-p.updates:
 		default:
 		}
-		p.updates <- next
+		p.updates <- preferenceUpdate{settings: next, edits: edits}
 	}
 }
 
@@ -67,6 +82,8 @@ func (c *clientCore) syncPreferences() {
 	p.capture(v)
 	select {
 	case settings := <-p.loaded:
+		settings = settings.ApplyEdits(p.current, p.edits)
+		p.edits = 0
 		p.loaded = nil
 		p.current = settings
 		if v != nil {

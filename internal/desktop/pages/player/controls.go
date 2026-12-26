@@ -23,6 +23,10 @@ func (v *View) popup(anchor gui.Element, open *gui.Signal[bool], key string, con
 		if open.Peek() {
 			v.setMenu(nil)
 		} else {
+			// A popup can consume Space and close before the next client tick.
+			if v.Player.State().AwaitingNextVideo {
+				v.action(v.Player.Pause)
+			}
 			v.setMenu(open)
 		}
 		v.clearClick()

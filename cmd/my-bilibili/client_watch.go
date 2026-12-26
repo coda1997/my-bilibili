@@ -27,7 +27,10 @@ func (a *clientApplication) syncWatch(g *clientScope, v *clientVideo, state app.
 	if panel == nil {
 		return
 	}
-	if state.AwaitingNextVideo {
+	if state.AwaitingNextVideo && v.player.BlocksCommands() {
+		v.session.CancelNextVideo()
+		v.nextVideoAt = time.Time{}
+	} else if state.AwaitingNextVideo {
 		v.readWatch(g, state.Video, false)
 		a.advanceRelated(v, state.Video.ID, time.Now())
 	} else {

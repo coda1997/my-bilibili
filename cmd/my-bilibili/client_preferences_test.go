@@ -3,6 +3,7 @@ package main
 import (
 	"testing"
 
+	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/adapters/localprefs"
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/danmaku"
@@ -69,6 +70,9 @@ func (s *slowPreferences) Load() (app.Preferences, error) {
 	<-s.release
 	settings := app.DefaultPreferences()
 	settings.Playback.Rate = 2
+	settings.Playback.Modes.Loop = true
+	settings.Playback.Muted = true
+	settings.Danmaku.Opacity = .5
 	return settings, nil
 }
 
@@ -77,7 +81,8 @@ func (s *slowPreferences) Save(p app.Preferences) error {
 	return nil
 }
 
-func TestLatePreferencesDoNotBlockOrOverwriteUserInput(t *testing.T) {
+func startSlowPreferences(t *testing.T) (*coreHarness, *slowPreferences) {
+	t.Helper()
 	h := newCoreHarness(t, false)
 	store := &slowPreferences{release: make(chan struct{})}
 	h.core.config.preferenceStore = store
@@ -87,6 +92,63 @@ func TestLatePreferencesDoNotBlockOrOverwriteUserInput(t *testing.T) {
 		}
 	})
 	startCore(t, h)
+	return h, store
+}
+
+func TestOpenModeMenuFollowsLatePreferences(t *testing.T) {
+	h, store := startSlowPreferences(t)
+	a := shellForCore(h)
+	ui := gui.NewTester(a.testView, 800, 600)
+	t.Cleanup(ui.Close)
+	openCore(t, h, "BV0000000001")
+	a.syncViews()
+	ui.Frame()
+	if err := ui.Click("播放模式"); err != nil {
+		t.Fatal(err)
+	}
+	if loop, ok := ui.AccessNamed("单集循环（优先）"); !ok || loop.Checked {
+		t.Fatal("expected the initial loop switch to be off")
+	}
+	close(store.release)
+	waitCore(t, h.core, func() bool { return h.core.preferences.loaded == nil })
+	a.syncViews()
+	a.refresh()
+	ui.Frame()
+	if loop, ok := ui.AccessNamed("单集循环（优先）"); !ok || !loop.Checked {
+		t.Fatal("open switch did not show restored loop mode")
+	}
+	if err := ui.Click("自动播放下一集"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.core.group.video.session.State().Modes; got != (app.PlaybackModes{Loop: true, NextPart: true}) {
+		t.Fatal("editing another mode discarded restored loop mode", got)
+	}
+}
+
+func TestLatePreferencesRespectExplicitDefaultRate(t *testing.T) {
+	h, store := startSlowPreferences(t)
+	openCore(t, h, "BV0000000001")
+	session := h.core.group.video.session
+	if err := session.SetRate(1); err != nil {
+		t.Fatal(err)
+	}
+	close(store.release)
+	waitCore(t, h.core, func() bool { return h.core.preferences.loaded == nil })
+	if session.State().Rate != 1 || h.opener.engines[0].state.Rate != 1 {
+		t.Fatal("late read replaced an explicit choice of the default speed")
+	}
+	if !session.Settings().Muted || !session.Settings().Modes.Loop || h.core.group.video.overlay.Settings().Opacity != .5 {
+		t.Fatal("choosing a rate discarded other saved settings")
+	}
+	h.core.RequestClose(false)
+	waitCore(t, h.core, func() bool { return h.core.closed })
+	if store.saved.Playback.Rate != 1 || !store.saved.Playback.Muted || !store.saved.Playback.Modes.Loop {
+		t.Fatal("explicit default was not persisted", store.saved)
+	}
+}
+
+func TestLatePreferencesDoNotBlockOrOverwriteUserInput(t *testing.T) {
+	h, store := startSlowPreferences(t)
 	openCore(t, h, "BV0000000001")
 	for _, rate := range []float64{.5, 1.25, 1.5} {
 		if err := h.core.group.video.session.SetRate(rate); err != nil {
@@ -97,7 +159,7 @@ func TestLatePreferencesDoNotBlockOrOverwriteUserInput(t *testing.T) {
 	h.core.RequestClose(false)
 	close(store.release)
 	waitCore(t, h.core, func() bool { return h.core.closed })
-	if store.saved.Playback.Rate != 1.5 {
+	if store.saved.Playback.Rate != 1.5 || !store.saved.Playback.Muted || store.saved.Danmaku.Opacity != .5 {
 		t.Fatal("last user input lost to slow load", store.saved)
 	}
 }

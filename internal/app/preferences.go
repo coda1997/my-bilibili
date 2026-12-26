@@ -67,6 +67,39 @@ func (p PlaybackSettings) level() float64 {
 
 func (s *Session) Settings() PlaybackSettings { return s.settings }
 
+// PreferenceEdits tracks explicit choices even when they match the startup
+// defaults. The client combines edits across visits during a slow device read.
+type PreferenceEdits uint8
+
+const (
+	EditedRate PreferenceEdits = 1 << iota
+	EditedAudio
+	EditedQuality
+	EditedModes
+	EditedDanmaku
+)
+
+func (s *Session) SettingsEdits() PreferenceEdits { return s.edits }
+
+func (p Preferences) ApplyEdits(next Preferences, edits PreferenceEdits) Preferences {
+	if edits&EditedRate != 0 {
+		p.Playback.Rate = next.Playback.Rate
+	}
+	if edits&EditedAudio != 0 {
+		p.Playback.Volume, p.Playback.Muted = next.Playback.Volume, next.Playback.Muted
+	}
+	if edits&EditedQuality != 0 {
+		p.Playback.Quality = next.Playback.Quality
+	}
+	if edits&EditedModes != 0 {
+		p.Playback.Modes = next.Playback.Modes
+	}
+	if edits&EditedDanmaku != 0 {
+		p.Danmaku = next.Danmaku
+	}
+	return p
+}
+
 func (s *Session) sendSettings() error {
 	if err := s.command(playback.Command{Kind: playback.Volume, Value: s.settings.level()}); err != nil {
 		return err
