@@ -36,16 +36,19 @@ func (c *clientCore) observeHistory(v *clientVideo) {
 		return
 	}
 	if c.watchedNavigation != v.navigation.Sequence || c.watchedSequence != s.WatchSequence {
+		if c.group.cloud != nil {
+			c.group.cloud.finishVisit()
+		}
 		c.visit++
 		v.artwork = c.group.catalog.ArtworkKey(s.Video.CoverID)
 		c.watchedNavigation, c.watchedSequence = v.navigation.Sequence, s.WatchSequence
 	}
-	if c.history.Status().Phase != history.Ready {
-		return
-	}
 	// A late load must use the same device vs. cloud ordering as initial
 	// selection. Only protect device progress if it would have won there.
 	if v.lateHistory {
+		if !c.history.Loaded() {
+			return
+		}
 		previous, local := c.history.ResumeTarget(catalog.LibraryVideo{
 			Summary:   catalog.Summary{ID: s.Video.ID},
 			WatchedAt: v.cloudWatchedAt,
@@ -58,6 +61,10 @@ func (c *clientCore) observeHistory(v *clientVideo) {
 	for _, part := range s.Video.Parts {
 		if part.ID != s.PlaybackPart {
 			continue
+		}
+		c.observeCloudHistory(s, part.Duration)
+		if c.history.Status().Phase != history.Ready {
+			return
 		}
 		record := history.Record{
 			Ref:       catalog.PartRef{Video: s.Video.ID, Part: part.ID},

@@ -90,6 +90,14 @@ func (a *clientApplication) syncLibrary(g *clientScope) {
 		a.shell.SetLibrary(browse.State{})
 		return
 	}
+	if g.cloud != nil && g.cloud.changed.Swap(false) {
+		// A report can move an archive across pages, invalidating old cursors.
+		delete(l.positions, catalog.CloudHistory)
+		if l.section == catalog.CloudHistory {
+			l.cancel()
+			l.libraryPosition, l.failed = libraryPosition{}, nil
+		}
+	}
 	if section == 0 || l.section != section {
 		l.cancel()
 	}

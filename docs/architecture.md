@@ -42,7 +42,7 @@ for Darwin arm64 and Windows amd64.
 | Owner | Responsibility |
 | --- | --- |
 | `internal/account`; `internal/adapters/credentials` | Login, restore and revocation; the platform adapter stores and verifies session material in Keychain. |
-| `internal/adapters/bilibili` | Private session encoding, scoped web reads and signed-in favorite and watch later changes. Catalog, playback and danmaku adapters turn service responses into plain feature types. |
+| `internal/adapters/bilibili` | Private session encoding, scoped web reads and signed-in history, favorite and watch later changes. Catalog, playback and danmaku adapters turn service responses into plain feature types. |
 | `internal/catalog` | Parse direct entries, search and paginate, and replace recommendation batches. Own video and part identities, results and the cover boundary. |
 | `internal/app` | Own one video's details, selected versus playing part/quality, source requests and confirmed resume seek. |
 | `internal/adapters/localprefs` | Load and atomically replace device playback and danmaku preferences in the user config directory. |
@@ -175,6 +175,16 @@ for the previous session worker. Images, retired panel reads and danmaku
 drain independently. The scope joins those workers at shutdown. Each tick advances the
 active session before updating [danmaku](../cmd/my-bilibili/client_danmaku.go)
 and [history](../cmd/my-bilibili/client_history.go).
+
+The normal signed-in client sends confirmed progress through one
+[history worker](../cmd/my-bilibili/client_cloud_history.go) per account scope.
+It uses the same late-load protection as local history. Playing samples are
+reported every 15 seconds when progress changes. Pause, confirmed user seeks,
+EOF and leaving a part or video flush the last sample. The queue retains the
+latest sample per part for up to four pending parts. Sign-out cancels the
+worker; app close allows one second for a final drain before revoking the
+scope. Reports are best effort, never persisted for retry. Guest, fixture
+and read-only verification clients do not enable reporting.
 
 The [home feed](../cmd/my-bilibili/client_feed.go) admits a signed-in request
 only when the verified account and service scope share the same session epoch.

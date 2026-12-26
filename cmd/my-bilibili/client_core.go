@@ -22,6 +22,7 @@ import (
 // Construction transfers their ownership without starting network or file work.
 type clientConfig struct {
 	fixedReads      bool
+	reportHistory   bool
 	gateway         account.Gateway
 	store           account.Store
 	closeGateway    func()
@@ -284,9 +285,13 @@ func (c *clientCore) RequestClose(discardHistory bool) {
 	if c.preferences.updates != nil {
 		close(c.preferences.updates)
 	}
-	c.account.RequestClose(false)
 	c.history.RequestClose(discardHistory)
-	c.config.service.Close()
+	g := c.group
+	drain := g != nil && g.cloud != nil
+	if !drain {
+		c.account.RequestClose(false)
+		c.config.service.Close()
+	}
 	if c.cancel != nil {
 		c.cancel()
 	}
@@ -294,6 +299,14 @@ func (c *clientCore) RequestClose(discardHistory bool) {
 	joined := make(chan struct{})
 	c.joined = joined
 	go func() {
+		if drain {
+			// Both account close and service close revoke the scope needed by
+			// the last write. Give it one shared deadline, off the UI thread.
+			g.cloud.drain()
+			g.catalog.Close()
+			c.account.RequestClose(false)
+			c.config.service.Close()
+		}
 		for _, done := range owners {
 			<-done
 		}

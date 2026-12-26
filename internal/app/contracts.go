@@ -88,6 +88,8 @@ type State struct {
 	Resuming                         bool
 	ResumeError                      catalog.Code
 	WatchSequence                    uint64
+	Seeking                          bool
+	SeekSequence                     uint64 // Confirmed user seeks in this watch, excluding resume and quality changes.
 	Playback                         playback.Snapshot
 	DesiredPlaying                   bool
 	Modes                            PlaybackModes

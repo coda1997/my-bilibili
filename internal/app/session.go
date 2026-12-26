@@ -50,6 +50,10 @@ type Session struct {
 	hasInput            bool
 	refreshOnRetry      bool
 	watchSequence       uint64
+	seekSequence        uint64
+	seekGeneration      uint64
+	seekTarget          time.Duration
+	seekSubmitted       time.Time
 	resume              resumeState
 	intent, retryIntent bool
 	initializing        bool
@@ -148,6 +152,7 @@ func (s *Session) State() State {
 		PlaybackRetryError: s.playbackRetryError, Playback: s.controller.Snapshot(),
 		SelectedQuality: s.selectedQuality, PlaybackQuality: s.playbackQuality, Qualities: cloneQualities(s.qualities),
 		Resuming: s.resume.active, ResumeError: s.resume.err, WatchSequence: s.watchSequence,
+		Seeking: s.seekGeneration != 0, SeekSequence: s.seekSequence,
 		Modes: s.settings.Modes, AwaitingNextVideo: s.completion == nextVideo,
 		DesiredPlaying: s.intent, Volume: s.settings.level(), Rate: s.settings.Rate}
 	if s.pending != nil && s.pending.request.purpose != detailRequest {
@@ -297,7 +302,7 @@ func (s *Session) SelectPart(id catalog.PartID) error {
 		case playback.Loading, playback.Playing, playback.Ready, playback.Paused:
 			err := s.playAccepted(true)
 			if err == nil {
-				s.watchSequence++
+				s.startWatch()
 			}
 			return err
 		case playback.Ended, playback.Failed:
@@ -342,6 +347,11 @@ func (s *Session) reopen(intent, newWatch, fromZero bool) error {
 	return nil
 }
 
+func (s *Session) startWatch() {
+	s.watchSequence++
+	s.seekSequence, s.seekGeneration = 0, 0
+}
+
 func (s *Session) open(id catalog.PartID, in playback.Input, expiresAt time.Time, intent bool, startAt time.Duration, newWatch bool) error {
 	s.completion = stop
 	if s.closed {
@@ -367,7 +377,7 @@ func (s *Session) open(id catalog.PartID, in playback.Input, expiresAt time.Time
 		s.settingsSent = false
 		s.resume = resumeState{generation: after.Generation, target: startAt, active: startAt > 0, readyDeadline: s.now().Add(10 * time.Second)}
 		if newWatch || s.watchSequence == 0 {
-			s.watchSequence++
+			s.startWatch()
 		}
 		s.playbackRetryError = catalog.None
 		s.observeTerminal(after)
@@ -511,7 +521,29 @@ func (s *Session) Seek(position time.Duration) error {
 	if s.resume.active || s.resume.err != catalog.None || position < 0 || state.Duration <= 0 || (state.State != playback.Ready && state.State != playback.Paused && state.State != playback.Playing) {
 		return playback.Invalid
 	}
-	return s.command(playback.Command{Kind: playback.Seek, Position: position})
+	if err := s.command(playback.Command{Kind: playback.Seek, Position: position}); err != nil {
+		return err
+	}
+	s.seekGeneration, s.seekTarget, s.seekSubmitted = state.Generation, min(position, state.Duration), s.now()
+	return nil
+}
+
+func (s *Session) observeSeek(state playback.Snapshot) {
+	if s.seekGeneration == 0 {
+		return
+	}
+	elapsed := s.now().Sub(s.seekSubmitted)
+	if state.Generation != s.seekGeneration || elapsed >= 5*time.Second ||
+		state.State == playback.Failed || state.State == playback.Ended || state.State == playback.Closed {
+		s.seekGeneration = 0
+		return
+	}
+	// Do not acknowledge a cached snapshot from before the command.
+	delta := state.Position - s.seekTarget
+	if elapsed >= playback.PollInterval && delta >= -250*time.Millisecond && delta <= 250*time.Millisecond {
+		s.seekGeneration = 0
+		s.seekSequence++
+	}
 }
 
 func (s *Session) SetVolume(volume float64) error {
@@ -715,6 +747,7 @@ func (s *Session) Tick() {
 	default:
 	}
 	s.advanceReady(s.controller.Snapshot())
+	s.observeSeek(s.controller.Snapshot())
 }
 
 func (s *Session) stopSource() {

@@ -72,6 +72,9 @@ func (m *Manager) State() State {
 
 func (m *Manager) Done() <-chan struct{} { return m.done }
 
+// Loaded distinguishes an unresolved initial read from a failed later save.
+func (m *Manager) Loaded() bool { return m.loaded }
+
 func (m *Manager) startWorker() {
 	if !m.worker {
 		m.worker = true

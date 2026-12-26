@@ -16,7 +16,8 @@ Guest search can require service verification.
   videos before restoring the original list, scroll position and focus.
 - **History** saves progress, creator names and eligible artwork on this Mac.
   The history page opens on **本机**. Signed-in users can switch to **B 站**
-  for read-only cloud history. Resume uses the newer visit. Watch Later has
+  for cloud history. Signed-in playback also reports progress to Bilibili.
+  Resume uses the newer visit. Watch Later has
   no watch timestamp, so a local visit takes precedence.
 - **Library** includes followed videos, favorite folders and Watch Later.
   Signed-in users can add and remove videos from favorites and Watch Later.

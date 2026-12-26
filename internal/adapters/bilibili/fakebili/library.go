@@ -18,10 +18,14 @@ type user struct {
 	mu          sync.Mutex
 	favorites   []int
 	later       []int
+	history     []visit
 }
 
 func newUser(id int) *user {
 	u := &user{mid: 9000000000000000 + id*100, folder: 10000 + id, csrf: fmt.Sprintf("offline-csrf-%d", id)}
+	for i := 1; i <= archives; i++ {
+		u.history = append(u.history, visit{aid: i, page: 2, progress: 11, at: CloudViewedAt - i + 1})
+	}
 	// Reserve the first video for writes and seed a full page plus one.
 	for i := 2; i <= archives; i++ {
 		u.favorites = append(u.favorites, i)
@@ -50,30 +54,10 @@ func (u *user) library(w http.ResponseWriter, path string, q, form url.Values) {
 			"offset": "202", "has_more": id == 1})
 		return
 	case CloudHistory:
-		if q.Get("type") != "archive" || q.Get("ps") != "20" {
-			break
-		}
-		start := 1
-		if len(q) != 2 {
-			if len(q) != 5 || q.Get("business") != "archive" || number(q.Get("max")) != pageSize ||
-				number(q.Get("view_at")) != CloudViewedAt-pageSize+1 {
-				break
-			}
-			start += pageSize
-		}
-		var rows []object
-		for i := start; i < start+pageSize && i <= archives; i++ {
-			rows = append(rows, object{
-				"history": object{"business": "archive", "oid": i, "bvid": bvid(i), "cid": i*100 + 2, "page": 2, "part": "Blue signal"},
-				"title":   title(i), "author_name": creator, "author_mid": ownerID,
-				"duration": 60, "view_at": CloudViewedAt - i + 1, "progress": 11,
-			})
-		}
-		cursor := object{"max": 0, "view_at": 0}
-		if start == 1 {
-			cursor = object{"max": pageSize, "view_at": CloudViewedAt - pageSize + 1, "business": "archive"}
-		}
-		reply(w, 0, object{"list": rows, "cursor": cursor})
+		u.cloudHistory(w, q)
+		return
+	case HistoryReport:
+		u.reportHistory(w, form)
 		return
 	case WatchLater:
 		if len(q) != 0 {

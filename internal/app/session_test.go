@@ -499,6 +499,37 @@ func TestStartupSelectionRetryKeepsPausedIntent(t *testing.T) {
 	}
 }
 
+func TestOnlyLatestConfirmedSeekAdvancesSequence(t *testing.T) {
+	h := newHarness(t)
+	h.start(t)
+	h.tick(playback.Playing)
+	h.engine().deferCommands = true
+	requireError(t, h.s.Seek(5*time.Second), nil)
+	requireError(t, h.s.Seek(9*time.Second), nil)
+	h.engine().snapshot.Position = 5 * time.Second
+	h.tick(playback.Playing)
+	if state := h.s.State(); !state.Seeking || state.SeekSequence != 0 {
+		t.Fatal("confirmed superseded seek")
+	}
+	h.engine().snapshot.Position = 9100 * time.Millisecond
+	h.tick(playback.Playing)
+	h.tick(playback.Playing)
+	if state := h.s.State(); state.Seeking || state.SeekSequence != 1 {
+		t.Fatal("latest seek did not settle exactly once")
+	}
+	requireError(t, h.s.Seek(0), nil)
+	h.now = h.now.Add(5 * time.Second)
+	h.tick(playback.Playing)
+	if state := h.s.State(); state.Seeking || state.SeekSequence != 1 {
+		t.Fatal("timed out seek counted as settled")
+	}
+	requireError(t, h.s.SelectPart("p2"), nil)
+	h.settle(t)
+	if state := h.s.State(); state.Seeking || state.SeekSequence != 0 {
+		t.Fatal("new part inherited a seek from the previous watch")
+	}
+}
+
 func TestSeekValidationAndSettings(t *testing.T) {
 	h := newHarness(t)
 	h.start(t)
