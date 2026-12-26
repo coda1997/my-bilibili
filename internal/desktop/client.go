@@ -43,6 +43,7 @@ const (
 	cloudTab
 	laterTab
 	favoritesTab
+	creatorTab
 )
 
 // Client mounts the feature views on the UI thread. It never starts or closes
@@ -54,6 +55,7 @@ type Client struct {
 	SaveAction                 SaveAction
 	save                       saveDialog
 	OpenCreator                func(int64) error
+	CreatorAction              func(*CreatorVisit, CreatorAction) error
 	VideoLink                  func(catalog.VideoID, bool) error
 	Catalog                    *catalogview.View
 	Account                    *accountview.View
@@ -96,6 +98,7 @@ type Client struct {
 	canRetry, suspendFailed bool
 	feed                    browse.Feed
 	library                 browse.Library
+	creator, pendingCreator *CreatorVisit
 }
 
 type clientPane struct {
@@ -145,6 +148,11 @@ func (v *Client) show(tab clientRoute) {
 		}
 	case feedTab:
 		v.feed.Hide()
+	case creatorTab:
+		v.creator.view.Hide()
+		if tab != accountTab {
+			v.creator = nil
+		}
 	case followingTab, cloudTab, laterTab, favoritesTab:
 		v.library.Hide()
 	case accountTab:
@@ -370,6 +378,8 @@ func (v *Client) renderPane(context *gui.Context, pane clientPane, width, height
 		v.feed.Render(width, height, pane.closing, v.cardOptions())
 	case followingTab, laterTab, favoritesTab:
 		v.renderLibrary(width, height, pane.closing)
+	case creatorTab:
+		v.renderCreator(width, height, pane.closing)
 	default:
 		if pane.catalog != nil {
 			pane.catalog.Wake = v.Wake

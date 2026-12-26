@@ -30,8 +30,9 @@ func (s *shellSearch) State() catalog.SearchState {
 	value.Results = slices.Clone(value.Results)
 	return value
 }
-func (s *shellSearch) Search(query string) error {
+func (s *shellSearch) SearchWithOptions(query string, options catalog.SearchOptions) error {
 	s.calls = append(s.calls, "search:"+query)
+	s.state.Options = options
 	return nil
 }
 func (s *shellSearch) NextPage() error { s.calls = append(s.calls, "next"); return nil }

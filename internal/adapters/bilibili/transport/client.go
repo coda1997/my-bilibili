@@ -49,11 +49,16 @@ const (
 	FavoriteFolders
 	FavoriteVideos
 	Relation
+	CreatorInfo
+	CreatorStats
+	CreatorVideos
 )
 
 func (r Route) library() bool { return r >= LibraryAccount && r <= Relation }
 
-func (r Route) scopedComments() bool { return r == CommentPage || r == CommentReplies }
+func (r Route) scopedRead() bool {
+	return r.library() || r == CommentPage || r == CommentReplies || r >= CreatorInfo && r <= CreatorVideos
+}
 
 type Client struct {
 	mu                     sync.Mutex
@@ -320,7 +325,7 @@ func (s *Scope) get(parent context.Context, route Route, params url.Values, json
 		}
 		query = sign(request.params, keys.mixin, now.Unix())
 	}
-	options := requestOptions{browser: request.needs&browserPreparation != 0, credentials: route != Related && route != Comments, feed: route.library() || route.scopedComments()}
+	options := requestOptions{browser: request.needs&browserPreparation != 0, credentials: route != Related && route != Comments, feed: route.scopedRead()}
 	if route == Recommendations {
 		options = requestOptions{feed: true, credentials: s.epoch != 0, anonymousFeed: s.epoch == 0}
 	}

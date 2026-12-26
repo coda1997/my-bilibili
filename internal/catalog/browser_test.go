@@ -12,6 +12,7 @@ import (
 type searchCall struct {
 	ctx      context.Context
 	query    string
+	options  SearchOptions
 	page     int
 	response chan searchResult
 }
@@ -22,12 +23,12 @@ type controlledSearch struct {
 	active, peak atomic.Int32
 }
 
-func (s *controlledSearch) Search(ctx context.Context, query string, page int) (Page, error) {
+func (s *controlledSearch) SearchWithOptions(ctx context.Context, query string, page int, options SearchOptions) (Page, error) {
 	active := s.active.Add(1)
 	for old := s.peak.Load(); active > old && !s.peak.CompareAndSwap(old, active); old = s.peak.Load() {
 	}
 	defer s.active.Add(-1)
-	call := &searchCall{ctx: ctx, query: query, page: page, response: make(chan searchResult, 1)}
+	call := &searchCall{ctx: ctx, query: query, options: options, page: page, response: make(chan searchResult, 1)}
 	select {
 	case s.calls <- call:
 	case <-s.abort:
@@ -98,6 +99,48 @@ func answerSearch(t *testing.T, b *Browser, call *searchCall, ids ...string) {
 	call.response <- searchResult{page: page}
 	searchResultReady(t, b)
 	b.Tick()
+}
+
+func TestSearchOptionsReplacePendingAndSurviveRetry(t *testing.T) {
+	b, s := browserHarness(t, true)
+	if b.Start(t.Context()) != nil || b.Search("same") != nil {
+		t.Fatal("start")
+	}
+	old := nextSearch(t, s, "same", 1)
+	opts := SearchOptions{Creators: true, Order: ByFans}
+	if b.SearchWithOptions("same", opts) != nil || old.ctx.Err() == nil {
+		t.Fatal("old search not canceled")
+	}
+	answerSearch(t, b, old, "stale")
+	creator := Creator{ID: 42, Name: "Studio"}
+	for _, step := range []struct {
+		page int
+		err  error
+	}{{1, nil}, {2, VerificationRequired}, {2, nil}} {
+		call := nextSearch(t, s, "same", step.page)
+		if call.options != opts || len(b.State().Results) != 0 {
+			t.Fatal("wrong options or stale videos")
+		}
+		rows := []Creator{creator, {ID: int64(step.page), Name: "Offline"}}
+		call.response <- searchResult{page: Page{Number: step.page, TotalPages: 2, Creators: rows}, err: step.err}
+		searchResultReady(t, b)
+		b.Tick()
+		if step.page == 1 {
+			if b.NextPage() != nil {
+				t.Fatal("next page")
+			}
+		} else if step.err != nil && (b.State().Error != VerificationRequired || b.Retry() != nil) {
+			t.Fatal("retry")
+		}
+	}
+	got := b.State()
+	if len(got.Creators) != 3 || got.Creators[2].ID != 2 {
+		t.Fatal(got)
+	}
+	got.Creators[0].Name = "changed"
+	if b.State().Creators[0] != creator {
+		t.Fatal("creator snapshot aliases browser state")
+	}
 }
 
 func TestBrowserExplicitActionsCopyAndPageRetry(t *testing.T) {

@@ -42,6 +42,8 @@ func (v *Client) VisibleCoverIDs() []string {
 	switch v.tab {
 	case feedTab:
 		return v.feed.VisibleCoverIDs()
+	case creatorTab:
+		return v.creator.view.VisibleCoverIDs()
 	case followingTab, cloudTab, laterTab, favoritesTab:
 		if v.LibrarySection() == v.library.State().Section {
 			return v.library.VisibleCoverIDs()
@@ -63,6 +65,8 @@ func (v *Client) NearbyCoverIDs() []string {
 	switch v.tab {
 	case feedTab:
 		return v.feed.NearbyCoverIDs()
+	case creatorTab:
+		return v.creator.view.NearbyCoverIDs()
 	case followingTab, cloudTab, laterTab, favoritesTab:
 		if v.LibrarySection() == v.library.State().Section {
 			return v.library.NearbyCoverIDs()

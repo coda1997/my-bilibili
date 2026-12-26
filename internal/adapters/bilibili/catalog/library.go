@@ -141,18 +141,26 @@ func (c *Client) FavoriteFolders(parent context.Context) ([]domain.Folder, error
 	return folders, nil
 }
 
-func (c *Client) favoriteFolders(ctx context.Context, aid int64) ([]domain.Destination, error) {
+func (c *Client) accountMID(ctx context.Context) (int64, error) {
 	mid := c.scope.VerifiedMID()
 	if mid <= 0 {
 		body, err := c.scope.JSON(ctx, transport.LibraryAccount, nil)
 		if err != nil {
-			return nil, err
+			return 0, err
 		}
 		nav, _ := dataObject(body)
 		mid, _ = number(nav["mid"])
 		if mid <= 0 {
-			return nil, domain.InvalidResponse
+			return 0, domain.InvalidResponse
 		}
+	}
+	return mid, nil
+}
+
+func (c *Client) favoriteFolders(ctx context.Context, aid int64) ([]domain.Destination, error) {
+	mid, err := c.accountMID(ctx)
+	if err != nil {
+		return nil, err
 	}
 	params := url.Values{"up_mid": {strconv.FormatInt(mid, 10)}}
 	if aid > 0 {

@@ -159,7 +159,7 @@ func serviceCode(code int64) catalog.Code {
 }
 
 func (s *Scope) acceptJSON(ctx context.Context, route Route, body []byte) (envelope, error) {
-	return s.acceptJSONResponse(ctx, route, body, route == Recommendations || route.library() || route.scopedComments())
+	return s.acceptJSONResponse(ctx, route, body, route == Recommendations || route.scopedRead())
 }
 
 // Feed preparation shares envelope validation but not P0 error classification.
@@ -180,7 +180,7 @@ func (s *Scope) acceptJSONResponse(ctx context.Context, route Route, body []byte
 	}
 	if route != Nav && route != LibraryAccount {
 		if code := classify(value.code); code != catalog.None {
-			if (route == Recommendations || route.library() || route.scopedComments() || route == saveReceipt) && code == catalog.LoginRequired {
+			if (route == Recommendations || route.scopedRead() || route == saveReceipt) && code == catalog.LoginRequired {
 				return value, s.expireSession(ctx)
 			}
 			return value, code

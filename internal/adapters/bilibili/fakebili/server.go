@@ -94,6 +94,11 @@ func (s *Server) SetFault(path string, fault Fault) {
 }
 
 func host(path string) string {
+	if id, ok := strings.CutPrefix(path, "/bfs/face/"); ok {
+		if n := number(strings.TrimSuffix(id, ".jpg@96w_96h_1c.jpg")); n > 0 && n <= archives && id == strconv.Itoa(n)+".jpg@96w_96h_1c.jpg" {
+			return "i1.hdslb.com"
+		}
+	}
 	switch path {
 	case Browser:
 		return "www.bilibili.com"
@@ -201,7 +206,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	method := http.MethodGet
 	switch path {
-	case FavoriteDeal, WatchAdd, WatchDelete, HistoryReport, Like, Coin, Triple, CommentLike, CommentAdd:
+	case FavoriteDeal, WatchAdd, WatchDelete, HistoryReport, Like, Coin, Triple, CommentLike, CommentAdd, ModifyRelation:
 		method = http.MethodPost
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
@@ -209,13 +214,17 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	if r.Host == "media.invalid" {
+	if r.Host == "media.invalid" || r.Host == "i1.hdslb.com" {
 		if len(q) != 0 || r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		if !s.intercepted(w, r) {
-			http.ServeFileFS(w, r, s.assets, path[1:])
+			asset := path[1:]
+			if r.Host == "i1.hdslb.com" {
+				asset = "cover.png"
+			}
+			http.ServeFileFS(w, r, s.assets, asset)
 		}
 		return
 	}
@@ -223,7 +232,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	if path == Search || path == PlayURL || path == Recommendations {
+	if path == Search || path == PlayURL || path == Recommendations || path == CreatorInfo || path == CreatorVideos {
 		if !validSignature(q) {
 			reply(w, -403, nil)
 			return
@@ -249,6 +258,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.prepare(w, path, q, u)
 	case Relation, Like, Coin, Triple:
 		u.engage(w, path, q, r.PostForm)
+	case CreatorInfo, CreatorStats, CreatorVideos, ModifyRelation:
+		u.space(w, path, q, r.PostForm)
 	case Comments, CommentReplies, CommentLike, CommentAdd:
 		s.serveComments(w, path, q, r.PostForm, u)
 	case Following, CloudHistory, HistoryReport, WatchLater, FavoriteFolders, FavoriteVideos, WatchAdd, WatchDelete, FavoriteDeal:

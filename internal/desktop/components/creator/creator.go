@@ -29,7 +29,7 @@ func Action(name string, id int64, open func(int64) error, avatar bool, content 
 		if failed.Get() {
 			return "打开失败，点击重试"
 		}
-		return "在浏览器中" + label
+		return label
 	})
 	b.Children(content)
 	b.OnClick(func() { failed.Set(open(id) != nil) })

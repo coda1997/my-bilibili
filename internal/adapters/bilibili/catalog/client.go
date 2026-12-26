@@ -144,8 +144,12 @@ func (c *Client) operation(parent context.Context) (context.Context, func()) {
 }
 
 func (c *Client) Search(parent context.Context, query string, page int) (domain.Page, error) {
+	return c.SearchWithOptions(parent, query, page, domain.SearchOptions{})
+}
+
+func (c *Client) SearchWithOptions(parent context.Context, query string, page int, options domain.SearchOptions) (domain.Page, error) {
 	query, err := domain.ValidateQuery(query)
-	if err != nil || page < 1 || page > 50 {
+	if err != nil || page < 1 || page > 50 || !options.Valid() {
 		return domain.Page{}, domain.Invalid
 	}
 	if err := c.check(parent); err != nil {
@@ -153,11 +157,24 @@ func (c *Client) Search(parent context.Context, query string, page int) (domain.
 	}
 	ctx, finish := c.operation(parent)
 	defer finish()
-	body, err := c.browseJSON(ctx, transport.Search, url.Values{"keyword": {query}, "page": {strconv.Itoa(page)}})
+	params := url.Values{"keyword": {query}, "page": {strconv.Itoa(page)}}
+	if options.Order != "" {
+		params.Set("order", string(options.Order))
+	}
+	if options.Creators {
+		params.Set("search_type", "bili_user")
+		if options.Ascending {
+			params.Set("order_sort", "1")
+		}
+	} else {
+		params.Set("duration", strconv.Itoa(options.Duration))
+		params.Set("tids", strconv.Itoa(options.Category))
+	}
+	body, err := c.browseJSON(ctx, transport.Search, params)
 	if err != nil {
 		return domain.Page{}, err
 	}
-	result, locations, err := decodeSearch(body, page)
+	result, locations, err := decodeSearch(body, page, options.Creators)
 	if err != nil {
 		return domain.Page{}, err
 	}
@@ -165,6 +182,10 @@ func (c *Client) Search(parent context.Context, query string, page int) (domain.
 		return domain.Page{}, err
 	}
 	for i, location := range locations {
+		if options.Creators {
+			result.Creators[i].AvatarID = c.rememberAvatar(location.avatar)
+			continue
+		}
 		result.Videos[i].CoverID = c.rememberCover(location.cover)
 		result.Videos[i].AvatarID = c.rememberAvatar(location.avatar)
 	}

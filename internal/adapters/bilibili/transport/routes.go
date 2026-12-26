@@ -18,7 +18,7 @@ type requestSpec struct {
 
 func routeRequest(route Route, input url.Values, json bool) (requestSpec, error) {
 	r := requestSpec{params: make(url.Values), limit: jsonLimit}
-	if route < Nav || route > Relation || json == (route == DanmakuView || route == DanmakuSegment) {
+	if route < Nav || route > CreatorVideos || json == (route == DanmakuView || route == DanmakuSegment) {
 		return r, catalog.Invalid
 	}
 	for key, values := range input {
@@ -33,11 +33,25 @@ func routeRequest(route Route, input url.Values, json bool) (requestSpec, error)
 	switch route {
 	case Nav, LibraryAccount:
 		r.path = "/x/web-interface/nav"
+	case CreatorInfo, CreatorStats, CreatorVideos:
+		allowed = []string{"mid"}
+		valid = decimal(r.params.Get("mid"), false, 63)
+		switch route {
+		case CreatorInfo:
+			r.path, r.needs = "/x/space/wbi/acc/info", wbiPreparation
+		case CreatorStats:
+			r.path = "/x/relation/stat"
+		case CreatorVideos:
+			r.path, r.needs = "/x/space/wbi/arc/search", wbiPreparation
+			allowed = append(allowed, "pn", "ps", "order")
+			constants["ps"], constants["order"] = strconv.Itoa(catalog.CreatorPageSize), "pubdate"
+			page, err := strconv.ParseUint(r.params.Get("pn"), 10, 8)
+			valid = valid && err == nil && page > 0 && page <= catalog.CreatorMaxPages
+		}
 	case Search:
 		r.path, r.needs = "/x/web-interface/wbi/search/type", wbiPreparation|browserPreparation
-		allowed = []string{"keyword", "page", "search_type", "order"}
-		constants["search_type"], constants["order"] = "video", "totalrank"
-		valid = queryValue(r.params.Get("keyword")) && decimal(r.params.Get("page"), false, 31)
+		allowed = []string{"keyword", "page", "search_type", "order", "duration", "tids", "order_sort"}
+		valid = normalizeSearchParams(r.params)
 	case Detail, Relation:
 		r.path = "/x/web-interface/view"
 		if route == Relation {
@@ -143,6 +157,58 @@ func routeRequest(route Route, input url.Values, json bool) (requestSpec, error)
 		r.params.Set(key, fixed)
 	}
 	return r, nil
+}
+
+func normalizeSearchParams(q url.Values) bool {
+	if !queryValue(q.Get("keyword")) || !decimal(q.Get("page"), false, 31) {
+		return false
+	}
+	if !q.Has("search_type") {
+		q.Set("search_type", "video")
+	}
+	var options catalog.SearchOptions
+	switch q.Get("search_type") {
+	case "video":
+		if q.Has("order_sort") {
+			return false
+		}
+		if !q.Has("order") {
+			q.Set("order", "totalrank")
+		}
+		if q.Get("order") != "totalrank" {
+			options.Order = catalog.SearchOrder(q.Get("order"))
+		}
+		for key, dst := range map[string]*int{"duration": &options.Duration, "tids": &options.Category} {
+			if q.Has(key) {
+				value, err := strconv.Atoi(q.Get(key))
+				if err != nil || strconv.Itoa(value) != q.Get(key) {
+					return false
+				}
+				*dst = value
+			}
+		}
+	case "bili_user":
+		if q.Has("duration") || q.Has("tids") {
+			return false
+		}
+		options.Creators = true
+		if !q.Has("order") {
+			q.Set("order", "0")
+		}
+		if q.Get("order") != "0" {
+			options.Order = catalog.SearchOrder(q.Get("order"))
+		}
+		if !q.Has("order_sort") {
+			q.Set("order_sort", "0")
+		}
+		if q.Get("order_sort") != "0" && q.Get("order_sort") != "1" {
+			return false
+		}
+		options.Ascending = q.Get("order_sort") == "1"
+	default:
+		return false
+	}
+	return q.Get("order") != "" && options.Valid()
 }
 
 func positiveUint64(value string) bool {
