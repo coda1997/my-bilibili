@@ -33,7 +33,7 @@ func TestLiveRecommendationStatesAvailabilityAndControls(t *testing.T) {
 	refresh := func(s, r uint64) error { actions = append(actions, action{s, r, false}); return nil }
 	retry := func(s, r uint64) error { actions = append(actions, action{s, r, true}); return nil }
 	set := func(eligible bool, notice string) {
-		h.client.SetRecommendationFeed(1, state, eligible, notice, shellCovers{}, nil, refresh, retry)
+		h.client.SetRecommendationFeed(1, state, eligible, notice, shellCovers{}, nil, refresh, retry, nil)
 		h.ui.Frame()
 	}
 	set(true, "")
@@ -87,7 +87,7 @@ func TestLiveRecommendationReplacementViewportFocusAndBack(t *testing.T) {
 			refreshes := 0
 			open := func(catalog.Entry) error { h.client.AcceptOpen(NavigationID{1, h.client.sequence + 1}); return nil }
 			set := func() {
-				h.client.SetRecommendationFeed(1, state, true, "", shellCovers{}, open, func(uint64, uint64) error { refreshes++; return nil }, func(uint64, uint64) error { return nil })
+				h.client.SetRecommendationFeed(1, state, true, "", shellCovers{}, open, func(uint64, uint64) error { refreshes++; return nil }, func(uint64, uint64) error { return nil }, nil)
 				h.ui.Frame()
 			}
 			set()
@@ -190,7 +190,7 @@ func TestLibraryListAccessibleNameFollowsSection(t *testing.T) {
 		{cloudTab, catalog.CloudHistory, "B 站历史列表"},
 	} {
 		h.client.show(tc.tab)
-		h.client.SetLibrary(browse.State{Section: tc.section, Page: page, Number: 1, Covers: shellCovers{}})
+		h.client.SetLibrary(browse.State{Section: tc.section, Page: page, Covers: shellCovers{}})
 		h.ui.Frame()
 		if tc.tab != cloudTab {
 			title := libraryTitle(tc.tab)
@@ -218,7 +218,7 @@ func TestLibraryTabRestoresScrollOnlyWithinScope(t *testing.T) {
 	}
 	favorites := func() {
 		h.client.show(favoritesTab)
-		h.client.SetLibrary(browse.State{Section: catalog.Favorites, Page: page, Number: 1, Covers: shellCovers{}})
+		h.client.SetLibrary(browse.State{Section: catalog.Favorites, Page: page, Covers: shellCovers{}})
 		h.ui.Frame()
 	}
 	favorites()
@@ -227,7 +227,7 @@ func TestLibraryTabRestoresScrollOnlyWithinScope(t *testing.T) {
 	h.ui.Frame()
 	before := h.client.VisibleCoverIDs()[0]
 	h.client.show(laterTab)
-	h.client.SetLibrary(browse.State{Section: catalog.WatchLater, Page: &catalog.LibraryPage{}, Number: 1})
+	h.client.SetLibrary(browse.State{Section: catalog.WatchLater, Page: &catalog.LibraryPage{}})
 	h.ui.Frame()
 	favorites()
 	if before == "1" || h.client.VisibleCoverIDs()[0] != before {
@@ -247,11 +247,11 @@ func TestLongFolderNameAvailableInHeaderAndMenu(t *testing.T) {
 	const name = "Folder 2026 · 长收藏夹名 · Travel and documentary videos for the weekend · 01"
 	page := &catalog.LibraryPage{Folder: 1, Folders: []catalog.Folder{{ID: 1, Title: name}}}
 	h.client.show(favoritesTab)
-	h.client.SetLibrary(browse.State{Section: catalog.Favorites, Page: page, Number: 2})
+	h.client.SetLibrary(browse.State{Section: catalog.Favorites, Page: page})
 	h.ui.Frame()
 	trigger := access(t, h.harness, "切换收藏夹")
-	if trigger.Description != name || !trigger.Bounds.Intersect(rect(t, h.harness, "上一页")).Empty() {
-		t.Fatalf("folder description=%q trigger=%v pager=%v", trigger.Description, trigger.Bounds, rect(t, h.harness, "上一页"))
+	if trigger.Description != name || !trigger.Bounds.Intersect(rect(t, h.harness, "刷新")).Empty() {
+		t.Fatalf("folder description=%q trigger=%v refresh=%v", trigger.Description, trigger.Bounds, rect(t, h.harness, "刷新"))
 	}
 	click(t, h.harness, "切换收藏夹")
 	option := access(t, h.harness, name)
@@ -269,7 +269,7 @@ func TestLibraryLoadingDoesNotMoveCurrentPage(t *testing.T) {
 	h := newClientHarness(t, 800, 600)
 	h.client.LibraryAction = func(browse.State, browse.Action) error { return nil }
 	h.client.show(favoritesTab)
-	state := browse.State{Section: catalog.Favorites, Loading: true, Number: 1, Covers: shellCovers{}}
+	state := browse.State{Section: catalog.Favorites, Loading: true, Covers: shellCovers{}}
 	set := func() {
 		h.client.SetLibrary(state)
 		h.ui.Frame()
@@ -284,12 +284,11 @@ func TestLibraryLoadingDoesNotMoveCurrentPage(t *testing.T) {
 	if !h.ui.HasText("这个收藏夹里还没有视频") {
 		t.Fatal("missing empty folder feedback")
 	}
-	state.Number = 2
+	state.Page = &catalog.LibraryPage{Folder: 1, Next: catalog.LibraryRequest{Section: catalog.Favorites, Folder: 1, Page: 2}}
 	set()
-	if !h.ui.HasText("本页已空，请返回上一页") || access(t, h.harness, "上一页").Disabled {
-		t.Fatal("empty last page hid the previous favorites")
+	if !h.ui.HasText("加载更多") || h.ui.HasText("下一页") {
+		t.Fatal("empty page with a cursor lost the manual continuation")
 	}
-	state.Number = 1
 	state.Page = &catalog.LibraryPage{Folder: 1, Videos: []catalog.LibraryVideo{{Summary: liveGridCards(1)[0]}}}
 	set()
 	const card = "推荐 01 · 作者 · 00:30"
@@ -297,7 +296,7 @@ func TestLibraryLoadingDoesNotMoveCurrentPage(t *testing.T) {
 	state.Loading = true
 	set()
 	if rect(t, h.harness, card) != before || !access(t, h.harness, card).Disabled {
-		t.Fatal("refresh moved or enabled a pending library card")
+		t.Fatal("refresh moved or enabled a pending library card", before, rect(t, h.harness, card), access(t, h.harness, card).Disabled)
 	}
 }
 
@@ -305,17 +304,20 @@ func TestCanceledRecommendationReplacementRetainsViewportAcrossRouteReturn(t *te
 	h := newClientHarness(t, 800, 600)
 	state := catalog.RecommendationState{Phase: catalog.RecommendationReady, Generation: 1, LifecycleRevision: 1, Videos: liveGridCards(1)}
 	set := func() {
-		h.client.SetRecommendationFeed(1, state, true, "", shellCovers{}, nil, func(uint64, uint64) error { return nil }, nil)
+		h.client.SetRecommendationFeed(1, state, true, "", shellCovers{}, nil, func(uint64, uint64) error { return nil }, nil, nil)
 		h.ui.Frame()
 	}
 	set()
 	grid := rect(t, h.harness, "推荐视频列表")
-	h.ui.Scroll(gui.Point{X: grid.X + 60, Y: grid.Y + 80}, 0, 350)
+	h.ui.Scroll(gui.Point{X: grid.X + 60, Y: grid.Y + 80}, 0, 3000)
 	h.ui.Frame()
 	offset := h.client.feed.Offset()
 	click(t, h.harness, "换一换")
 	state.Generation, state.Refreshing = 2, true
 	set()
+	if h.client.feed.Offset() != offset {
+		t.Fatal("pending replacement collapsed the bottom row")
+	}
 	h.client.ShowCatalog()
 	state.Generation, state.LifecycleRevision, state.Refreshing = 3, 2, false
 	set()
@@ -336,7 +338,7 @@ func TestFeedLayoutAndDurationFilterSurvivePlayerReturn(t *testing.T) {
 		return nil
 	}
 	set := func() {
-		h.client.SetRecommendationFeed(1, state, true, "", shellCovers{}, open, nil, nil)
+		h.client.SetRecommendationFeed(1, state, true, "", shellCovers{}, open, nil, nil, nil)
 		h.ui.Frame()
 	}
 	set()
@@ -465,7 +467,7 @@ func TestDurationFilterSurvivesEmptyRefresh(t *testing.T) {
 	h := newClientHarness(t, 800, 600)
 	state := catalog.RecommendationState{Phase: catalog.RecommendationReady, LifecycleRevision: 1, Videos: liveGridCards(1)}
 	set := func() {
-		h.client.SetRecommendationFeed(1, state, true, "", shellCovers{}, nil, func(uint64, uint64) error { return nil }, nil)
+		h.client.SetRecommendationFeed(1, state, true, "", shellCovers{}, nil, func(uint64, uint64) error { return nil }, nil, nil)
 		h.ui.Frame()
 	}
 	set()
@@ -489,6 +491,47 @@ func TestDurationFilterSurvivesEmptyRefresh(t *testing.T) {
 	click(t, h.harness, "查看全部")
 	if len(h.client.feed.Cards()) != 12 {
 		t.Fatal("clear did not restore videos")
+	}
+}
+
+func TestFeedManualContinuationForEmptyFilterAndRetry(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	defer h.ui.Close()
+	state := catalog.RecommendationState{Phase: catalog.RecommendationReady, BatchRevision: 1, LifecycleRevision: 1, Videos: liveGridCards(1)[:1], HasMore: true}
+	requests, retries := 0, 0
+	set := func() {
+		h.client.SetRecommendationFeed(1, state, true, "", shellCovers{}, nil, nil,
+			func(uint64, uint64) error { retries++; return nil },
+			func(uint64, uint64) error { requests++; return nil })
+		h.ui.Frame()
+	}
+	set()
+	if requests != 0 || access(t, h.harness, "加载更多").Offscreen {
+		t.Fatal("short feed must offer manual continuation without fetching")
+	}
+	click(t, h.harness, "全部时长")
+	click(t, h.harness, "30 分钟以上")
+	if !h.ui.HasText("查看全部") || requests != 0 {
+		t.Fatal("empty filter auto-fetched or hid clear action")
+	}
+	click(t, h.harness, "加载更多")
+	if requests != 1 || !h.ui.HasText("正在加载更多") {
+		t.Fatal("manual append missing")
+	}
+	state.LifecycleRevision++
+	state.AppendFailed, state.Retryable, state.Error = true, true, catalog.Network
+	set()
+	click(t, h.harness, "查看全部")
+	for range 3 {
+		h.ui.Scroll(rect(t, h.harness, "推荐视频列表").Center(), 0, 500)
+		h.ui.Frame()
+	}
+	if !h.ui.HasText("推荐 01") || requests != 1 || retries != 0 || !h.ui.HasText(feedback.ContentMessage(catalog.Network)) {
+		t.Fatal("error lost the first card or retried automatically")
+	}
+	click(t, h.harness, "重试")
+	if requests != 1 || retries != 1 {
+		t.Fatal("wrong retry intent")
 	}
 }
 

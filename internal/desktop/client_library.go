@@ -55,7 +55,7 @@ func (v *Client) renderLibrary(width, height float32, closing bool) {
 	}
 	v.library.Render(width, height, closing, browse.LibraryOptions{
 		CardOptions: options, Section: section, Title: libraryTitle(v.tab), SignedIn: v.presentation.Peek().AccountPhase == account.SignedIn,
-		SignIn: func() { v.temporary(AccountPane) }, TrackPopup: v.trackPopup, LocalHistory: v.LocalHistory, Do: v.doLibrary, Changed: v.libraryChanged,
+		SignIn: func() { v.temporary(AccountPane) }, TrackPopup: v.trackPopup, LocalHistory: v.LocalHistory, Do: v.doLibrary,
 	})
 }
 

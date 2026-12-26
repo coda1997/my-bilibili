@@ -15,36 +15,35 @@ import (
 )
 
 type State struct {
-	Section catalog.LibrarySection
-	Page    *catalog.LibraryPage
-	Number  int
-	Loading bool
-	Error   catalog.Code
-	Covers  video.Images
+	Section             catalog.LibrarySection
+	Page                *catalog.LibraryPage
+	Generation          uint64
+	Loading             bool
+	LoadingMore, Capped bool
+	Error               catalog.Code
+	MoreError           catalog.Code
+	Covers              video.Images
 }
 
 type Action struct {
 	Video          catalog.VideoID
 	Folder         int64
-	Direction      int
+	LoadMore       bool
 	Refresh, Retry bool
 }
 
 type Library struct {
 	state State
 	grid
-	localPage int
 	positions map[catalog.LibrarySection]libraryScroll
 }
 
 type libraryScroll struct {
-	page      *catalog.LibraryPage
-	scroll    *gui.ScrollState
-	localPage int
+	page   *catalog.LibraryPage
+	scroll *gui.ScrollState
 }
 
-// Pages are immutable and scoped. A repaint or a trip to the player keeps the
-// grid's scroll position. A new page (including a scope reset) retires it.
+// Appends publish new immutable snapshots without changing the list generation.
 func (l *Library) Update(state State) bool {
 	if l.state == state {
 		return false
@@ -57,22 +56,28 @@ func (l *Library) Update(state State) bool {
 			if l.positions == nil {
 				l.positions = make(map[catalog.LibrarySection]libraryScroll)
 			}
-			l.positions[previous.Section] = libraryScroll{previous.Page, l.grid.scroll, l.localPage}
-		}
-		if state.Section != catalog.WatchLater || l.state.Section != state.Section {
-			l.localPage = 0
-		} else if state.Page != nil {
-			l.localPage = min(l.localPage, max(0, len(state.Page.Videos)-1)/libraryPageSize)
+			l.positions[previous.Section] = libraryScroll{previous.Page, l.grid.scroll}
 		}
 		scroll := gui.NewScrollState()
 		if saved, ok := l.positions[state.Section]; ok && saved.page == state.Page {
-			scroll, l.localPage = saved.scroll, saved.localPage
+			scroll = saved.scroll
 		}
 		delete(l.positions, state.Section)
-		if previous.Page != nil && state.Page != nil && previous.Section == state.Section && previous.Number == state.Number && previous.Page.Folder == state.Page.Folder {
-			scroll = l.grid.scroll
+		if previous.Page == nil || state.Page == nil || previous.Section != state.Section || previous.Generation != state.Generation || previous.Page.Folder != state.Page.Folder {
+			next := grid{batch: l.grid.batch + 1, scroll: scroll}
+			if previous.Section == state.Section && previous.Page == nil {
+				next.restore = l.grid.restore
+			}
+			l.grid = next
+		} else {
+			l.grid.batch++
 		}
-		l.grid = grid{batch: l.grid.batch + 1, scroll: scroll}
+		if state.Page != nil {
+			l.grid.cards = make([]catalog.Summary, len(state.Page.Videos))
+			for i, item := range state.Page.Videos {
+				l.grid.cards[i] = item.Summary
+			}
+		}
 	}
 	l.state = state
 	return true
@@ -87,12 +92,9 @@ type LibraryOptions struct {
 	TrackPopup   func(*gui.Signal[bool])
 	LocalHistory func() []history.Record
 	Do           func(State, Action) error
-	Changed      func()
 }
 
 func (l *Library) State() State { return l.state }
-
-const libraryPageSize = 20
 
 func (l *Library) Render(width, height float32, closing bool, opts LibraryOptions) {
 	state := l.state
@@ -108,20 +110,11 @@ func (l *Library) Render(width, height float32, closing bool, opts LibraryOption
 	}
 	page := state.Page
 	var videos []catalog.LibraryVideo
-	number := state.Number
-	more := false
 	if page != nil {
 		videos = page.Videos
-		more = page.Next.Section != 0
-		if state.Section == catalog.WatchLater {
-			start := l.localPage * libraryPageSize
-			end := min(start+libraryPageSize, len(videos))
-			more = end < len(videos)
-			videos = videos[start:end]
-			number = l.localPage + 1
-		}
 	}
-	busy := closing || state.Loading
+	busy := closing || state.Loading || state.LoadingMore
+	more := page != nil && page.Next.Section != 0
 	list := state.Section == catalog.CloudHistory || state.Section == catalog.WatchLater
 	gui.Column().Style(style.Width(width), style.Height(height)).Children(func() {
 		const header = 44
@@ -140,11 +133,6 @@ func (l *Library) Render(width, height float32, closing bool, opts LibraryOption
 					basic.Spinner().Label("正在加载" + opts.Title).Style(style.Size(15))
 				}
 			}
-			if number > 1 || more {
-				basic.IconButton("library-previous", "上一页", basic.BackIcon).Disabled(busy || number == 1).OnClick(func() { l.turnPage(opts, state, -1) })
-				basic.Text(fmt.Sprintf("第 %d 页", number)).Style(basic.Secondary)
-				basic.IconButton("library-next", "下一页", basic.ForwardIcon).Disabled(busy || !more).OnClick(func() { l.turnPage(opts, state, 1) })
-			}
 			basic.IconButton("library-refresh", "刷新", basic.RefreshIcon).Disabled(busy).OnClick(func() { opts.Do(state, Action{Refresh: true}) })
 		})
 		remaining := height - header
@@ -155,14 +143,12 @@ func (l *Library) Render(width, height float32, closing bool, opts LibraryOption
 				feedback.Retry("library-retry", "重试").Style(style.Height(30)).Disabled(busy).OnClick(func() { opts.Do(state, Action{Retry: true}) })
 			})
 		}
-		if len(videos) == 0 {
+		if len(videos) == 0 && (!more || state.Loading || state.Error != catalog.None) {
 			switch {
 			case state.Loading:
 				feedback.Skeleton(width, remaining, list)
 			case state.Error != catalog.None:
 				return
-			case state.Section == catalog.Favorites && number > 1:
-				feedback.Centered(width, remaining, basic.FavoriteIcon, "本页已空，请返回上一页")
 			case state.Section == catalog.Favorites && page != nil && page.Folder != 0:
 				feedback.Centered(width, remaining, basic.FavoriteIcon, "这个收藏夹里还没有视频")
 			case state.Section == catalog.Favorites:
@@ -180,66 +166,66 @@ func (l *Library) Render(width, height float32, closing bool, opts LibraryOption
 		}
 		g := &l.grid
 		g.list = list
-		g.cards = nil
-		if busy || state.Section == catalog.CloudHistory {
+		if closing || state.Loading || state.Section == catalog.CloudHistory {
 			opts.Actions = nil
 		}
-		var records []history.Record
 		if list {
-			opts.Progress = make(map[catalog.VideoID]video.Progress)
+			var records []history.Record
 			if opts.LocalHistory != nil {
 				records = opts.LocalHistory()
 			}
-		}
-		for _, item := range videos {
-			g.cards = append(g.cards, item.Summary)
-			if state.Section == catalog.Following && opts.Progress[item.ID].Label == "" && item.Published > 0 {
-				if age := time.Since(time.Unix(item.Published, 0)); age >= 0 && age <= 24*time.Hour {
-					opts.Progress[item.ID] = video.Progress{Label: "24 小时内发布"}
+			opts.progressAt = func(i int) video.Progress { return libraryProgress(videos[i], records) }
+		} else if state.Section == catalog.Following {
+			opts.progressAt = func(i int) video.Progress {
+				item := videos[i]
+				progress := opts.Progress[item.ID]
+				if age := time.Since(time.Unix(item.Published, 0)); progress.Label == "" && item.Published > 0 && age >= 0 && age <= 24*time.Hour {
+					progress.Label = "24 小时内发布"
 				}
+				return progress
 			}
-			if !list {
-				continue
-			}
-			item, local := history.ResumeTarget(item, records)
-			details := ""
-			if item.Completed {
-				details = "已看完 · 重新播放"
-			} else if item.Position > 0 {
-				details = "继续播放 · " + format.Clock(item.Position) + " / " + format.Clock(item.Duration)
-			}
-
-			if item.PartTitle != "" && item.PartTitle != item.Title {
-				details += " · " + item.PartTitle
-			}
-			if local {
-				details = "本机" + details
-			}
-			if item.WatchedAt > 0 {
-				details = time.Unix(item.WatchedAt, 0).Format("2006-01-02 15:04") + "  " + details
-			}
-			opts.Progress[item.ID] = video.Progress{Label: details, Position: item.Position, Duration: item.Duration, Completed: item.Completed}
 		}
 		g.covers = state.Covers
 		g.open = func(entry catalog.Entry) error {
 			return opts.Do(state, Action{Video: catalog.VideoID(entry.ID)})
 		}
-		g.renderGrid(opts.Title+"列表", width, max(1, remaining), busy, opts.CardOptions, nil)
+		footer := &continuation{paused: true}
+		if !state.Loading && state.Error == catalog.None {
+			footer = &continuation{loading: state.LoadingMore, capped: state.Capped, err: state.MoreError}
+			if state.MoreError != catalog.None {
+				footer.retry = func() { opts.Do(state, Action{Retry: true}) }
+			} else if more && !busy {
+				footer.more = func() { opts.Do(state, Action{LoadMore: true}) }
+			}
+		}
+		mark := g.restore
+		g.renderGrid(opts.Title+"列表", width, max(1, remaining), closing || state.Loading, opts.CardOptions, footer, nil)
+		if state.Loading {
+			// A disabled cached card cannot take focus until revalidation settles.
+			g.restore = mark
+		}
 	})
 }
 
-func (l *Library) turnPage(opts LibraryOptions, state State, direction int) {
-	if err := opts.Do(state, Action{Direction: direction}); err != nil || state.Section != catalog.WatchLater {
-		return
+func libraryProgress(item catalog.LibraryVideo, records []history.Record) video.Progress {
+	item, local := history.ResumeTarget(item, records)
+	details := ""
+	if item.Completed {
+		details = "已看完 · 重新播放"
+	} else if item.Position > 0 {
+		details = "继续播放 · " + format.Clock(item.Position) + " / " + format.Clock(item.Duration)
 	}
 
-	next := l.localPage + direction
-	if state != l.state || next < 0 || next*libraryPageSize >= len(state.Page.Videos) {
-		return
+	if item.PartTitle != "" && item.PartTitle != item.Title {
+		details += " · " + item.PartTitle
 	}
-	l.localPage = next
-	l.grid.resetLayout()
-	opts.Changed()
+	if local {
+		details = "本机" + details
+	}
+	if item.WatchedAt > 0 {
+		details = time.Unix(item.WatchedAt, 0).Format("2006-01-02 15:04") + "  " + details
+	}
+	return video.Progress{Label: details, Position: item.Position, Duration: item.Duration, Completed: item.Completed}
 }
 
 func (opts LibraryOptions) folderMenu(state State, width float32, busy bool) {

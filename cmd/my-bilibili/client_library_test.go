@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -11,6 +12,29 @@ import (
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/catalog"
 )
+
+func TestLibraryAppendKeepsFirstCopyAndBoundsSnapshot(t *testing.T) {
+	var l clientLibrary
+	first := catalog.LibraryVideo{Summary: catalog.Summary{ID: "BV0000000001", Title: "first"}}
+	next := catalog.LibraryRequest{Section: catalog.Favorites, Folder: 7, Page: 2}
+	l.accept(&libraryRead{request: catalog.LibraryRequest{Section: catalog.Favorites}, page: catalog.LibraryPage{
+		Folder: 7, Folders: []catalog.Folder{{ID: 7}}, Videos: []catalog.LibraryVideo{first}, Next: next,
+	}})
+	original := l.page
+	page := catalog.LibraryPage{Folder: 7, Next: catalog.LibraryRequest{Section: catalog.Favorites, Folder: 7, Page: 3}}
+	for n := 1; n <= libraryLimit+1; n++ {
+		page.Videos = append(page.Videos, catalog.LibraryVideo{Summary: catalog.Summary{ID: catalog.VideoID(fmt.Sprintf("BV%010d", n))}})
+	}
+	l.accept(&libraryRead{request: next, mode: libraryAppend, page: page})
+	if len(original.Videos) != 1 || len(l.page.Folders) != 1 || len(l.page.Videos) != libraryLimit || l.page.Videos[0] != first ||
+		l.page.Videos[1] != page.Videos[1] || !l.capped || l.page.Next.Section != 0 {
+		t.Fatal("append lost snapshot, folder metadata, order, or upper bound")
+	}
+	l.accept(&libraryRead{request: catalog.LibraryRequest{Section: catalog.WatchLater}, page: catalog.LibraryPage{Videos: page.Videos}})
+	if len(l.page.Videos) != len(page.Videos) || l.capped {
+		t.Fatal("watch later was truncated")
+	}
+}
 
 func TestLibraryRetryLeaveAndCloseJoin(t *testing.T) {
 	var count atomic.Int32

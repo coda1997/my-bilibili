@@ -110,7 +110,7 @@ func validClientObservation(o ClientObservation) bool {
 		return false
 	}
 	if !clientCalls(o.SourceCalls, o.SourceActive, o.SourcePeak, 1) ||
-		!clientCalls(o.FeedCalls, o.FeedActive, o.FeedPeak, 1) || !clientCount(o.FeedCount, 18) ||
+		!clientCalls(o.FeedCalls, o.FeedActive, o.FeedPeak, 1) || !clientCount(o.FeedCount, catalog.RecommendationLimit) ||
 		!clientCalls(o.SearchCalls, o.SearchActive, o.SearchPeak, 1) ||
 		!clientCalls(o.APIRequests, o.APIActive, o.APIPeak, 4) ||
 		!clientCount(o.CoverRequests, math.MaxInt32) || !clientCount(o.CoverActive, catalog.ImageWorkers) ||

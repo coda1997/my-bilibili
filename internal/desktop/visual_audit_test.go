@@ -60,7 +60,7 @@ func visualFixture(t *testing.T, page string, size image.Point) *gui.Tester {
 	c.search.state.Results[0].AvatarID = "synthetic-avatar"
 	c.client.SetRecommendationFeed(1, catalog.RecommendationState{
 		Phase: catalog.RecommendationReady, Videos: visualCards(),
-	}, true, "", shellCovers{}, func(catalog.Entry) error { return nil }, func(uint64, uint64) error { return nil }, nil)
+	}, true, "", shellCovers{}, func(catalog.Entry) error { return nil }, func(uint64, uint64) error { return nil }, nil, nil)
 	c.ui.Frame()
 	switch page {
 	case "browse":

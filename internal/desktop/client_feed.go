@@ -25,9 +25,9 @@ func (v *Client) SetRecommendations(cards []catalog.Summary, covers video.Images
 // SetRecommendationFeed accepts only presentation state. Controls capture both
 // revisions; composition rechecks them and route eligibility before admission.
 func (v *Client) SetRecommendationFeed(scope uint64, state catalog.RecommendationState, eligible bool, notice string,
-	covers video.Images, open func(catalog.Entry) error, refresh, retry func(uint64, uint64) error) {
+	covers video.Images, open func(catalog.Entry) error, refresh, retry, more func(uint64, uint64) error) {
 	first := !v.feed.Available()
-	v.feed.Update(scope, state, eligible, notice, covers, open, refresh, retry)
+	v.feed.Update(scope, state, eligible, notice, covers, open, refresh, retry, more)
 	if first && v.tab == catalogTab {
 		v.show(feedTab)
 	}

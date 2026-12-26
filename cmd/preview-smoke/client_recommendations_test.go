@@ -42,10 +42,10 @@ func recommendationsTestTree(t *testing.T, first int, scroll float64, focus stri
 	}
 	tree := treeResult{Window: 1, Focus: focus, Nodes: []node{{ID: "grid", Key: browseGridKey,
 		Bounds: rectangle{X: 168, Y: 180, Width: 952, Height: 580, complete: true}}}}
-	for i := 0; i < 12; i++ {
+	for i := 0; i < o.FeedCount; i++ {
 		tree.Nodes = append(tree.Nodes, node{ID: fmt.Sprintf("card-%d", first+i), Key: browseCardKey(first + i),
 			Label: fmt.Sprintf("原创推荐视频 %02d · 测试 UP 主 · 00:30", first+i),
-			Bounds: rectangle{X: 186 + float64(i%3)*310, Y: 188 + float64(i/3)*228 - scroll,
+			Bounds: rectangle{X: 186 + float64(i%3)*310, Y: 188 + float64(i/3)*232 - scroll,
 				Width: 296, Height: 214, complete: true}})
 	}
 	tree.Nodes = append(tree.Nodes,
@@ -367,7 +367,7 @@ func TestRecommendationsSceneRequiresIsolatedMemoryHistory(t *testing.T) {
 func TestRecommendationsFeedRequiresExactAdmissionsAndGuestState(t *testing.T) {
 	for _, calls := range []int{1, 2} {
 		good := recommendationsSample(calls)
-		if !recommendationsFeedReady(good, calls, account.SignedOut) {
+		if !recommendationsFeedReady(good, calls, recommendationsCards, account.SignedOut) {
 			t.Fatal("settled recording feed rejected")
 		}
 		for name, mutate := range map[string]func(*clientObserved){
@@ -388,7 +388,7 @@ func TestRecommendationsFeedRequiresExactAdmissionsAndGuestState(t *testing.T) {
 			t.Run(fmt.Sprintf("call%d/%s", calls, name), func(t *testing.T) {
 				bad := good
 				mutate(&bad)
-				if recommendationsFeedReady(bad, calls, account.SignedOut) {
+				if recommendationsFeedReady(bad, calls, recommendationsCards, account.SignedOut) {
 					t.Fatal("invalid feed state passed")
 				}
 			})
@@ -397,9 +397,9 @@ func TestRecommendationsFeedRequiresExactAdmissionsAndGuestState(t *testing.T) {
 }
 
 func TestRecommendationsRequireRestoredAccountAndStableScope(t *testing.T) {
-	guest, initial, replaced := recommendationsSample(1), signedInRecommendationsSample(1), signedInRecommendationsSample(2)
-	if !recommendationsFeedReady(initial, 1, account.SignedIn) || !recommendationsReplacementReady(replaced, initial) ||
-		recommendationsFeedReady(guest, 1, account.SignedIn) || recommendationsFeedReady(initial, 1, account.SignedOut) {
+	guest, initial, replaced := recommendationsSample(1), signedInRecommendationsSample(1), signedInRecommendationsSample(3)
+	if !recommendationsFeedReady(initial, 1, recommendationsCards, account.SignedIn) || !recommendationsSameScope(replaced, initial, 3, recommendationsCards) ||
+		recommendationsFeedReady(guest, 1, recommendationsCards, account.SignedIn) || recommendationsFeedReady(initial, 1, recommendationsCards, account.SignedOut) {
 		t.Fatal("cold start accepted the wrong account or rejected the restored account")
 	}
 	if !recommendationsRefreshSettled(recommendationsTestTree(t, 13, 0, "refresh", replaced), initial) {
@@ -415,12 +415,12 @@ func TestRecommendationsRequireRestoredAccountAndStableScope(t *testing.T) {
 		"new account":  func(o *clientObserved) { o.AccountEpoch++ },
 		"new scope":    func(o *clientObserved) { o.ScopeRevision++ },
 		"extra call":   func(o *clientObserved) { o.FeedCalls++ },
-		"guest":        func(o *clientObserved) { *o = recommendationsSample(2) },
+		"guest":        func(o *clientObserved) { *o = recommendationsSample(3) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			bad := replaced
 			mutate(&bad)
-			if recommendationsReplacementReady(bad, initial) || recommendationsRefreshSettled(recommendationsTestTree(t, 13, 0, "refresh", bad), initial) {
+			if recommendationsSameScope(bad, initial, 3, recommendationsCards) || recommendationsRefreshSettled(recommendationsTestTree(t, 13, 0, "refresh", bad), initial) {
 				t.Fatal("signed-in stage accepted a changed account or feed")
 			}
 		})
@@ -466,22 +466,43 @@ func TestRecommendationsRenderedBatchRejectsAppendReorderMissingAndWrongLabels(t
 	}
 }
 
-func TestRecommendationsRefreshRequiresTopResetCoherentFocusAndSecondCall(t *testing.T) {
+func TestRecommendationsMountedWindowAcrossBatches(t *testing.T) {
+	o := recommendationsSample(2)
+	o.FeedCount, o.CoverRetained = 24, 12
+	tree := recommendationsTestTree(t, 1, 620, "card-13", o)
+	tree.Nodes = slices.Delete(tree.Nodes, 19, 25)
+	tree.Nodes = slices.Delete(tree.Nodes, 1, 4)
+	v, err := renderedRecommendations(tree, 1)
+	if err != nil || v.anchor != browseCardKey(7) || v.focus != browseCardKey(13) || !recommendationsAppendSettled(tree, recommendationsSample(1)) {
+		t.Fatal("mounted window of appended feed rejected", v, err)
+	}
+	replaced := recommendationsTestTree(t, 13, 0, "grid", recommendationsSample(2))
+	replaced.Nodes[len(replaced.Nodes)-1] = tree.Nodes[len(tree.Nodes)-1]
+	if recommendationsAppendSettled(replaced, recommendationsSample(1)) {
+		t.Fatal("replacement with an inflated count passed as an append")
+	}
+	tree.Nodes = slices.Delete(tree.Nodes, 7, 10)
+	if _, err := renderedRecommendations(tree, 1); err == nil {
+		t.Fatal("gap across batches accepted")
+	}
+}
+
+func TestRecommendationsRefreshRequiresTopResetCoherentFocusAndThirdCall(t *testing.T) {
 	initial := recommendationsSample(1)
 	for _, focus := range []string{"refresh", "grid"} {
-		if !recommendationsRefreshSettled(recommendationsTestTree(t, 13, 0, focus, recommendationsSample(2)), initial) {
+		if !recommendationsRefreshSettled(recommendationsTestTree(t, 13, 0, focus, recommendationsSample(3)), initial) {
 			t.Fatal("settled keyboard refresh rejected")
 		}
 	}
 	for name, tree := range map[string]treeResult{
-		"old batch":     recommendationsTestTree(t, 1, 0, "refresh", recommendationsSample(2)),
-		"old scroll":    recommendationsTestTree(t, 13, 470, "refresh", recommendationsSample(2)),
-		"small scroll":  recommendationsTestTree(t, 13, 2, "refresh", recommendationsSample(2)),
-		"card focus":    recommendationsTestTree(t, 13, 0, "card-13", recommendationsSample(2)),
-		"stale focus":   recommendationsTestTree(t, 13, 0, "retired-refresh", recommendationsSample(2)),
-		"no focus":      recommendationsTestTree(t, 13, 0, "", recommendationsSample(2)),
-		"no admission":  recommendationsTestTree(t, 13, 0, "refresh", recommendationsSample(1)),
-		"extra request": recommendationsTestTree(t, 13, 0, "refresh", recommendationsSample(3)),
+		"old batch":     recommendationsTestTree(t, 1, 0, "refresh", recommendationsSample(3)),
+		"old scroll":    recommendationsTestTree(t, 13, 470, "refresh", recommendationsSample(3)),
+		"small scroll":  recommendationsTestTree(t, 13, 2, "refresh", recommendationsSample(3)),
+		"card focus":    recommendationsTestTree(t, 13, 0, "card-13", recommendationsSample(3)),
+		"stale focus":   recommendationsTestTree(t, 13, 0, "retired-refresh", recommendationsSample(3)),
+		"no focus":      recommendationsTestTree(t, 13, 0, "", recommendationsSample(3)),
+		"no admission":  recommendationsTestTree(t, 13, 0, "refresh", recommendationsSample(2)),
+		"extra request": recommendationsTestTree(t, 13, 0, "refresh", recommendationsSample(4)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if recommendationsRefreshSettled(tree, initial) {
@@ -490,7 +511,7 @@ func TestRecommendationsRefreshRequiresTopResetCoherentFocusAndSecondCall(t *tes
 		})
 	}
 	for _, state := range []string{"disabled", "offscreen"} {
-		tree := recommendationsTestTree(t, 13, 0, "refresh", recommendationsSample(2))
+		tree := recommendationsTestTree(t, 13, 0, "refresh", recommendationsSample(3))
 		tree.Nodes[13].States = []string{state}
 		if recommendationsRefreshSettled(tree, initial) {
 			t.Fatal("unavailable refresh control passed")
@@ -499,7 +520,7 @@ func TestRecommendationsRefreshRequiresTopResetCoherentFocusAndSecondCall(t *tes
 }
 
 func recommendationsBackSample() clientObserved {
-	o := recommendationsSample(2)
+	o := recommendationsSample(4)
 	o.CoverRequests, o.CoverRetained = 2, 1
 	o.PlaybackPart, o.PlaybackQuality, o.Qualities = 0, 0, 0
 	o.SelectedQuality = 0
@@ -510,7 +531,7 @@ func recommendationsBackSample() clientObserved {
 }
 
 func TestRecommendationsBackRequiresSameBatchFocusAnchorAndNoReload(t *testing.T) {
-	player := recommendationsSample(2)
+	player := recommendationsSample(4)
 	player.CoverRequests = 1
 	o := recommendationsBackSample()
 	tree := recommendationsTestTree(t, 13, 470, "card-19", o)
@@ -575,7 +596,7 @@ func TestRecommendationsBackRequiresSameBatchFocusAnchorAndNoReload(t *testing.T
 
 func TestRecommendationsClosedReceiptRequiresJoinedFeedAndExactAdmissions(t *testing.T) {
 	good := closedClientSample()
-	good.FeedCalls, good.FeedPeak, good.FeedPhase = 2, 1, "closed"
+	good.FeedCalls, good.FeedPeak, good.FeedPhase = 4, 1, "closed"
 	r := newClientReceipts()
 	r.Write(clientReceiptBytes(t, previewbundle.ClientWindowClosed, good))
 	closed, err := clientClosed(&ownedProcess{clientReceipts: r})
@@ -587,8 +608,8 @@ func TestRecommendationsClosedReceiptRequiresJoinedFeedAndExactAdmissions(t *tes
 		"pending":     func(o *clientObserved) { o.PendingOwners = 1 },
 		"phase":       func(o *clientObserved) { o.FeedPhase = "ready" },
 		"absent feed": func(o *clientObserved) { o.FeedPhase = "" },
-		"extra call":  func(o *clientObserved) { o.FeedCalls = 3 },
-		"no refresh":  func(o *clientObserved) { o.FeedCalls = 1 },
+		"extra call":  func(o *clientObserved) { o.FeedCalls = 5 },
+		"no append":   func(o *clientObserved) { o.FeedCalls = 3 },
 		"native":      func(o *clientObserved) { o.Resources.Cores = 1 },
 	} {
 		t.Run(name, func(t *testing.T) {

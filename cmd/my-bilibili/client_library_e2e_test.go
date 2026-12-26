@@ -10,10 +10,48 @@ import (
 
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/cmd/my-bilibili/internal/liveverify"
+	"my-bilibili/internal/adapters/bilibili/fakebili"
 	"my-bilibili/internal/catalog"
 	accountview "my-bilibili/internal/desktop/pages/account"
 	"my-bilibili/internal/playback"
 )
+
+func TestFakeBiliLibraryAppendErrorRequiresManualRetry(t *testing.T) {
+	server := offlineServer(t)
+	a := offlineClient(t, server)
+	ui := gui.NewTester(a.testView, 1120, 760)
+	defer ui.Close()
+	wait := func(text string) {
+		t.Helper()
+		waitCore(t, a.core, func() bool { a.syncViews(); ui.Frame(); return ui.HasText(text) })
+	}
+	if err := ui.Click("关注动态"); err != nil {
+		t.Fatal(err)
+	}
+	wait("加载更多")
+	l := &a.core.group.library
+	first := l.page
+	server.SetFault(fakebili.Following, fakebili.Fault{Status: 503})
+	if err := ui.Click("加载更多"); err != nil {
+		t.Fatal(err)
+	}
+	wait("重试")
+	server.SetFault(fakebili.Following, fakebili.Fault{})
+	for range 5 {
+		ui.Scroll(gui.Point{X: 400, Y: 300}, 0, 800)
+		ui.Frame()
+	}
+	if l.page != first || l.failed == nil || l.pending != nil || !ui.HasText(first.Videos[0].Title) {
+		t.Fatal("append error retried or discarded the previous page")
+	}
+	if err := ui.Click("重试"); err != nil {
+		t.Fatal(err)
+	}
+	wait("已显示全部视频")
+	if len(l.page.Videos) != 2 || l.page.Videos[0] != first.Videos[0] || l.page.Videos[1].ID == first.Videos[0].ID {
+		t.Fatal("retry did not append from the failed cursor")
+	}
+}
 
 func TestLibrarySignedInBrowseResumeAndBack(t *testing.T) {
 	c, backend, _ := syntheticCore(t, signedInRecommendations, "")
@@ -28,6 +66,29 @@ func TestLibrarySignedInBrowseResumeAndBack(t *testing.T) {
 			t.Fatalf("%s: %v", label, err)
 		}
 		ui.Frame()
+	}
+	scroll := func(label string, delta float32) {
+		t.Helper()
+		list, ok := ui.Find(label)
+		if !ok {
+			t.Fatal("list missing", label)
+		}
+		ui.Scroll(list.Center(), 0, delta)
+		ui.Frame()
+	}
+	appendVideos := func(section catalog.LibrarySection, label string) {
+		t.Helper()
+		scroll(label, 3000)
+		waitCore(t, c, func() bool {
+			a.syncViews()
+			ui.Frame()
+			l := &c.group.library
+			return l.pending == nil && l.page != nil && len(l.page.Videos) == 12
+		})
+		l := &c.group.library
+		if l.section != section || l.page.Videos[0].ID != "BV0000000001" || l.page.Videos[8].ID != "BV0000000009" || l.page.Next.Section != 0 {
+			t.Fatal("append lost order or retained the cursor")
+		}
 	}
 	loaded := func(section catalog.LibrarySection, first catalog.VideoID) {
 		t.Helper()
@@ -46,12 +107,15 @@ func TestLibrarySignedInBrowseResumeAndBack(t *testing.T) {
 	}
 	click("关注动态")
 	loaded(catalog.Following, "BV0000000001")
-	click("下一页")
-	loaded(catalog.Following, "BV0000000009")
-	click("上一页")
+	appendVideos(catalog.Following, "关注动态列表")
+	click("刷新")
 	loaded(catalog.Following, "BV0000000001")
+	if len(c.group.library.page.Videos) != 8 || !ui.HasText("原创测试视频 01") {
+		t.Fatal("refresh did not replace the list at the top")
+	}
 	click("我的收藏")
 	loaded(catalog.Favorites, "BV0000000001")
+	appendVideos(catalog.Favorites, "我的收藏列表")
 	click("切换收藏夹")
 	click("周末片单")
 	loaded(catalog.Favorites, "BV0000000005")
@@ -62,9 +126,12 @@ func TestLibrarySignedInBrowseResumeAndBack(t *testing.T) {
 	if !ui.HasText("继续播放 · 00:03") {
 		t.Fatal("watch later progress missing")
 	}
-	click("下一页")
-	if !ui.HasText("原创测试视频 21") || ui.HasText("原创测试视频 01") {
-		t.Fatal("local pagination")
+	if len(c.group.library.page.Videos) != 24 || ui.HasText("原创测试视频 21") {
+		t.Fatal("watch later should mount only the viewport of a complete snapshot")
+	}
+	scroll("稍后再看列表", 3000)
+	if !ui.HasText("原创测试视频 21") || ui.HasText("原创测试视频 01") || !ui.HasText("已显示全部视频") {
+		t.Fatal("watch later did not scroll to the final row")
 	}
 	before := c.config.metrics.api.snapshot().calls
 	click("我的收藏")
@@ -75,14 +142,30 @@ func TestLibrarySignedInBrowseResumeAndBack(t *testing.T) {
 	if !ui.HasText("原创测试视频 21") || c.config.metrics.api.snapshot().calls != before {
 		t.Fatal("switching cached sections lost the page or triggered a read")
 	}
-	click("上一页")
+	c.group.library.accepted = time.Now().Add(-3 * time.Minute)
+	const deep = "原创测试视频 22 · 测试 UP 主 · 00:30"
+	card, found := ui.Find(deep)
+	if !found {
+		t.Fatal("missing deep watch later card")
+	}
+	click(deep)
+	waitCore(t, c, func() bool { a.syncViews(); ui.Frame(); return a.mounted != nil })
+	click("返回")
+	waitCore(t, c, func() bool {
+		a.syncViews()
+		ui.Frame()
+		return c.group.library.pending == nil && ui.Focused(deep)
+	})
+	if after, found := ui.Find(deep); !found || after != card {
+		t.Fatal("automatic revalidation moved the restored card", card, after)
+	}
+	ui.Advance(200 * time.Millisecond)
+	scroll("稍后再看列表", -3000)
 	click("历史")
 	click("B 站")
 	loaded(catalog.CloudHistory, "BV0000000001")
-	click("下一页")
-	loaded(catalog.CloudHistory, "BV0000000009")
-	click("上一页")
-	loaded(catalog.CloudHistory, "BV0000000001")
+	appendVideos(catalog.CloudHistory, "B 站历史列表")
+	scroll("B 站历史列表", -3000)
 	if !ui.HasText("已看完") || !ui.HasText("继续播放 · 00:03") {
 		t.Fatal("history progress missing")
 	}
@@ -108,7 +191,7 @@ func TestLibrarySignedInBrowseResumeAndBack(t *testing.T) {
 	if err := (clientAccountController{c}).Logout(); err != nil {
 		t.Fatal(err)
 	}
-	click("下一页")
+	click("刷新")
 	if ui.HasText("原创测试视频") || len(a.shell.VisibleCoverIDs()) > 0 || len(c.coverDemand) > 0 {
 		t.Fatal("logout exposed another cached page")
 	}

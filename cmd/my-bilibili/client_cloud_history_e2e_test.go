@@ -182,7 +182,11 @@ func TestFakeBiliCloudHistoryFailureRetriesOnlyOnNewEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.library.section = catalog.CloudHistory
-	g.library.libraryPosition = libraryPosition{page: &last, current: first.Next, previous: []catalog.LibraryRequest{{Section: catalog.CloudHistory}}}
+	g.library.accept(&libraryRead{page: first})
+	g.library.accept(&libraryRead{page: last, request: first.Next, mode: libraryAppend})
+	if len(g.library.page.Videos) <= len(first.Videos) {
+		t.Fatal("history fixture did not append")
+	}
 	started := make(chan struct{}, 4)
 	s.SetFault(fakebili.HistoryReport, fakebili.Fault{Status: 503, Started: started})
 	e := playOffline(t, c, "BV0000000022")
@@ -206,7 +210,7 @@ func TestFakeBiliCloudHistoryFailureRetriesOnlyOnNewEvent(t *testing.T) {
 	waitCore(t, c, func() bool { return g.cloud.changed.Load() })
 	assertCloudVisit(t, g.catalog, "BV0000000022", "2201", 8, false)
 	a.syncLibrary(g)
-	if g.library.page != nil || g.library.current.Max != 0 || len(g.library.previous) != 0 {
+	if g.library.page != nil || g.library.firstRequest().Max != 0 {
 		t.Fatal("retained a stale cursor after reordering the cloud page")
 	}
 }
