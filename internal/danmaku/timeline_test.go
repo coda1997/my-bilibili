@@ -146,7 +146,7 @@ func TestInputValidationIsTransactionalAndIncludesEmptyText(t *testing.T) {
 		"mode unsupported":   {comment(0, 2, "x")},
 		"empty invalid mode": {comment(0, 0, "")},
 		"negative time":      {comment(-time.Nanosecond, ScrollRTL, "")},
-		"time headroom":      {comment(maxStart+time.Nanosecond, ScrollRTL, "")},
+		"time headroom":      {comment(math.MaxInt64-32*time.Second+time.Nanosecond, ScrollRTL, "")},
 		"color":              {{Mode: ScrollRTL, Text: "", Color: 0x1000000}},
 	}
 	for name, invalid := range cases {
@@ -173,7 +173,8 @@ func TestInclusiveInputBoundsAndOverflowSafeTime(t *testing.T) {
 	if err := timeline.SetEntries(1, repeatedEntries(MaxWindowBytes/MaxTextBytes, strings.Repeat("x", MaxTextBytes))); err != nil {
 		t.Fatal("exact text bounds rejected", err)
 	}
-	if err := timeline.SetEntries(1, []Entry{comment(maxStart, ScrollRTL, "末尾")}); err != nil {
+	const lastStart = math.MaxInt64 - 32*time.Second
+	if err := timeline.SetEntries(1, []Entry{comment(lastStart, ScrollRTL, "末尾")}); err != nil {
 		t.Fatal("safe last start rejected", err)
 	}
 	settings := timeline.Settings()
@@ -181,12 +182,28 @@ func TestInclusiveInputBoundsAndOverflowSafeTime(t *testing.T) {
 	if err := timeline.Configure(settings); err != nil {
 		t.Fatal(err)
 	}
-	frame := frameAt(t, timeline, maxStart+8*time.Second, 800, 34)
-	if len(frame.Items) != 1 || frame.Items[0].Progress != .5 {
+	frame := frameAt(t, timeline, lastStart+16*time.Second, 800, 34)
+	if len(frame.Items) != 1 || frame.Items[0].Lifetime != 32*time.Second || frame.Items[0].Progress != .5 {
 		t.Fatal("largest interval overflowed", frame.Items)
 	}
-	if got := frameAt(t, timeline, time.Duration(1<<63-1), 800, 34); len(got.Items) != 0 {
+	if got := frameAt(t, timeline, math.MaxInt64, 800, 34); len(got.Items) != 0 {
 		t.Fatal("half-open maximum interval retained its end")
+	}
+}
+
+func TestDefaultLifetimesByMode(t *testing.T) {
+	for mode, life := range map[Mode]time.Duration{
+		ScrollRTL: 16 * time.Second, ScrollLTR: 16 * time.Second,
+		FixedTop: 4 * time.Second, FixedBottom: 4 * time.Second,
+	} {
+		timeline := installed(t, []Entry{comment(0, mode, "弹幕")})
+		frame := frameAt(t, timeline, life/2, 800, 34)
+		if len(frame.Items) != 1 || frame.Items[0].Lifetime != life || frame.Items[0].Progress != .5 {
+			t.Errorf("mode %d: expected halfway through %v, got %+v", mode, life, frame.Items)
+		}
+		if end := frameAt(t, timeline, life, 800, 34); len(end.Items) != 0 {
+			t.Errorf("mode %d: still visible at %v", mode, life)
+		}
 	}
 }
 
@@ -365,7 +382,7 @@ func TestSharedLaneSpacingAndSeek(t *testing.T) {
 		if len(before.Items) != 3 || before.Items[1].Index != 2 || before.Items[2].Index != 3 || before.Stats.Overflow != 1 {
 			t.Fatalf("wrong follower admission: %+v", before)
 		}
-		if end := frameAt(t, timeline, 8*time.Second, 400, 34); len(end.Items) != 2 || end.Items[0].Index != 2 {
+		if end := frameAt(t, timeline, 16*time.Second, 400, 34); len(end.Items) != 2 || end.Items[0].Index != 2 {
 			t.Fatalf("lost trailing items: %+v", end)
 		}
 		if narrowed := frameAt(t, timeline, 5*time.Second, 80, 34); len(narrowed.Items) >= len(before.Items) {
@@ -400,10 +417,10 @@ func TestSharedLaneRejectsFastFollowerAndOppositeDirection(t *testing.T) {
 func TestSharedLaneCapacityAndInvalidation(t *testing.T) {
 	var entries []Entry
 	for i := range 40 {
-		entries = append(entries, comment(time.Duration(i)*150*time.Millisecond, ScrollRTL, "字"))
+		entries = append(entries, comment(time.Duration(i)*300*time.Millisecond, ScrollRTL, "字"))
 	}
 	timeline := installed(t, entries)
-	frame := frameAt(t, timeline, 6*time.Second, 2000, 34)
+	frame := frameAt(t, timeline, 12*time.Second, 2000, 34)
 	if len(frame.Items) != MaxLanes || frame.Stats.Overflow != len(entries)-MaxLanes {
 		t.Fatal("shared lane exceeded layout budget or lost safe followers", len(frame.Items), frame.Stats)
 	}
@@ -411,7 +428,7 @@ func TestSharedLaneCapacityAndInvalidation(t *testing.T) {
 	settings.FontSize = 26
 	// Two ems and the gap fit exactly at 24 pt. Enlarging the font
 	// invalidates that decision even when the lane count is unchanged.
-	pair := installed(t, []Entry{comment(0, ScrollRTL, "先"), comment(time.Second, ScrollRTL, "后来")})
+	pair := installed(t, []Entry{comment(0, ScrollRTL, "先"), comment(2*time.Second, ScrollRTL, "后来")})
 	if got := frameAt(t, pair, 2*time.Second, 400, 40); len(got.Items) != 2 {
 		t.Fatal("lost exact-fit pair")
 	}
@@ -432,33 +449,33 @@ func TestSharedLaneCapacityAndInvalidation(t *testing.T) {
 
 func TestWholeLifetimeAdmissionAndHalfOpenIntervals(t *testing.T) {
 	timeline := installed(t, []Entry{
-		comment(12*time.Second, ScrollLTR, "last"),
+		comment(20*time.Second, ScrollLTR, "last"),
 		comment(0, ScrollRTL, "first"),
-		comment(4*time.Second, FixedTop, "must drop"),
-		comment(8*time.Second, FixedBottom, "middle"),
+		comment(8*time.Second, FixedTop, "must drop"),
+		comment(16*time.Second, FixedBottom, "middle"),
 	})
 	for _, tc := range []struct {
 		at       time.Duration
 		index    int
 		progress float64
 	}{
-		{0, 1, 0}, {4 * time.Second, 1, .5},
-		{8*time.Second - time.Nanosecond, 1, float64(8*time.Second-time.Nanosecond) / float64(8*time.Second)},
-		{8 * time.Second, 3, 0}, {10 * time.Second, 3, .5},
-		{12 * time.Second, 0, 0}, {16 * time.Second, 0, .5},
+		{0, 1, 0}, {8 * time.Second, 1, .5},
+		{16*time.Second - time.Nanosecond, 1, float64(16*time.Second-time.Nanosecond) / float64(16*time.Second)},
+		{16 * time.Second, 3, 0}, {18 * time.Second, 3, .5},
+		{20 * time.Second, 0, 0}, {28 * time.Second, 0, .5},
 	} {
 		frame := frameAt(t, timeline, tc.at, 800, 34)
 		if len(frame.Items) != 1 || frame.Items[0].Index != tc.index || frame.Items[0].Progress != tc.progress || frame.Stats.Overflow != 1 {
 			t.Fatal("whole-life admission or half-open interval violated", tc, frame)
 		}
 	}
-	if frame := frameAt(t, timeline, 20*time.Second, 800, 34); len(frame.Items) != 0 || frame.Stats.Overflow != 1 {
+	if frame := frameAt(t, timeline, 36*time.Second, 800, 34); len(frame.Items) != 0 || frame.Stats.Overflow != 1 {
 		t.Fatal("ended entry remained or overflow accumulated", frame)
 	}
 	if err := timeline.Configure(Settings{Visible: true, Opacity: .9, FontSize: 24, Speed: 2}); err != nil {
 		t.Fatal(err)
 	}
-	frame := frameAt(t, timeline, 4*time.Second, 800, 34)
+	frame := frameAt(t, timeline, 8*time.Second, 800, 34)
 	if frame.Stats.Overflow != 0 || len(frame.Items) != 1 || frame.Items[0].Index != 2 || frame.Items[0].Progress != 0 {
 		t.Fatal("speed did not rebuild admission at the same media position", frame)
 	}
@@ -472,7 +489,7 @@ func TestSampledPositionIsTheOnlyClockAndSeekIsDeterministic(t *testing.T) {
 		for _, state := range []playback.State{playback.Playing, playback.Paused, playback.Ready} {
 			for _, rate := range []float64{.5, 1, 2, 3} {
 				got, err := timeline.Frame(playback.Snapshot{Generation: 1, State: state, Position: 2 * time.Second, Rate: rate}, 800, 450)
-				if err != nil || !reflect.DeepEqual(before, got) || got.Items[0].Progress != .25 {
+				if err != nil || !reflect.DeepEqual(before, got) || got.Items[0].Progress != .125 {
 					t.Fatal("wall time, state or native rate moved fixed-position comments", state, rate, got, err)
 				}
 			}
@@ -584,7 +601,7 @@ func maximumTimeline(tb testing.TB) *Timeline {
 	tb.Helper()
 	entries := make([]Entry, MaxEntries)
 	for i := range entries {
-		entries[i] = comment(time.Duration(i)*8*time.Second, ScrollRTL, "大量条目")
+		entries[i] = comment(time.Duration(i)*scrollLifetime, ScrollRTL, "大量条目")
 	}
 	return installed(tb, entries)
 }
@@ -592,7 +609,7 @@ func maximumTimeline(tb testing.TB) *Timeline {
 func TestMaximumWindowUsesCachedBinarySearchSchedule(t *testing.T) {
 	started := time.Now()
 	timeline := maximumTimeline(t)
-	lastPosition := time.Duration(MaxEntries-1)*8*time.Second + 4*time.Second
+	lastPosition := time.Duration(MaxEntries-1)*scrollLifetime + scrollLifetime/2
 	frame := frameAt(t, timeline, lastPosition, 800, 1000)
 	if len(frame.Items) != 1 || frame.Items[0].Index != MaxEntries-1 || frame.Items[0].Progress != .5 || frame.Stats.Overflow != 0 {
 		t.Fatal("maximum window lookup lost the last entry", frame)
@@ -608,7 +625,7 @@ func TestMaximumWindowUsesCachedBinarySearchSchedule(t *testing.T) {
 	prior, builds := timeline.schedule, 0
 	started = time.Now()
 	for i := range 10000 {
-		frameAt(t, timeline, time.Duration(i)*8*time.Second+4*time.Second, 800, 1000)
+		frameAt(t, timeline, time.Duration(i)*scrollLifetime+scrollLifetime/2, 800, 1000)
 		if timeline.schedule != prior {
 			builds++
 			prior = timeline.schedule
@@ -628,6 +645,6 @@ func BenchmarkFrameMaximumInput(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := range b.N {
-		frameAt(b, timeline, time.Duration(i%MaxEntries)*8*time.Second+4*time.Second, 800, 1000)
+		frameAt(b, timeline, time.Duration(i%MaxEntries)*scrollLifetime+scrollLifetime/2, 800, 1000)
 	}
 }

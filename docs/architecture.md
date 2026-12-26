@@ -243,6 +243,9 @@ quality supplies the initial aspect ratio. Sampled playback positions govern
 danmaku admission and observed layout. The overlay owns one [presentation clock](../internal/desktop/danmaku/motion.go)
 bounded by the latest confirmed media time. Each display frame derives the
 scrolling positions from that clock and the comments' start times and lifetimes.
+At 1× danmaku speed, scrolling comments cross in 16 seconds and fixed comments
+stay for 4 seconds. The loader retains the previous segment for 32 seconds
+after a segment boundary so a 0.5× scroll can finish.
 An outgoing layout can survive a sample boundary until the clock reaches its
 end. A stall stops motion within 150 ms. Pause and discontinuities reset the
 clock to the confirmed position.

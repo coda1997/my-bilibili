@@ -288,17 +288,17 @@ func TestLoaderAbsoluteWindowsBoundariesAndDeterministicCopies(t *testing.T) {
 		if state := h.loader.State(); state.Segment != 1 || state.CachedSegments != 2 || state.Entries != 5 || len(window.Entries) != 4 || window.Entries[3].At != 361250*time.Millisecond {
 			t.Fatal("prefetch, boundary dedupe or absolute time changed", state)
 		}
-		h.loader.Tick(h.sample(365 * time.Second))
+		h.loader.Tick(h.sample(392*time.Second - time.Nanosecond))
 		if state := h.loader.State(); state.Segment != 2 || state.CachedSegments != 2 {
-			t.Fatal("first sixteen seconds did not retain previous/current", state)
+			t.Fatal("previous segment evicted before the slowest scroll could finish", state)
 		}
 		h.quiet(t)
-		h.loader.Tick(h.sample(376 * time.Second))
+		h.loader.Tick(h.sample(392 * time.Second))
 		third := h.next(t, 3)
 		if state := h.loader.State(); state.CachedSegments != 1 || state.Entries != 2 {
 			t.Fatal("old segment retained after the overlap boundary", state)
 		}
-		h.finish(t, third, loadReply{segment: segment(3, loadEntry("third", 725*time.Second, "third"))}, 376*time.Second)
+		h.finish(t, third, loadReply{segment: segment(3, loadEntry("third", 725*time.Second, "third"))}, 392*time.Second)
 		if h.loader.State().CachedSegments != 2 || len(h.loader.Window().Entries) != 3 {
 			t.Fatal("current/next window not installed")
 		}
@@ -401,17 +401,17 @@ func TestLoaderCurrentPriorityKeepsOneActualCallAndLatestRequest(t *testing.T) {
 		old := h.next(t, 2)
 		h.loader.Tick(h.sample(720 * time.Second))
 		queued := h.loader.pending
-		h.loader.Tick(h.sample(1098 * time.Second))
+		h.loader.Tick(h.sample(1112 * time.Second))
 		if old.ctx.Err() != context.Canceled || queued.request.ctx.Err() != context.Canceled || len(h.loader.requests) != 1 || h.loader.pending.request.index != 4 || h.loader.State().ActiveRequests != 1 {
 			t.Fatal("current priority, cancellation or latest mailbox failed")
 		}
 		h.quiet(t)
-		h.finish(t, old, loadReply{segment: segment(2, loadEntry("old", 361*time.Second, "old"))}, 1098*time.Second)
+		h.finish(t, old, loadReply{segment: segment(2, loadEntry("old", 361*time.Second, "old"))}, 1112*time.Second)
 		current := h.next(t, 4)
 		if len(h.loader.Window().Entries) != 0 || h.source.peak.Load() != 1 {
 			t.Fatal("obsolete data published or calls overlapped")
 		}
-		h.finish(t, current, loadReply{segment: segment(4, loadEntry("current", 1090*time.Second, "current"))}, 1098*time.Second)
+		h.finish(t, current, loadReply{segment: segment(4, loadEntry("current", 1090*time.Second, "current"))}, 1112*time.Second)
 		if state := h.loader.State(); state.Phase != LoadReady || state.CachedSegments != 1 || state.ActiveRequests != 0 || h.source.count.Load() != 4 {
 			t.Fatal("latest current request was not the only follow-up", state)
 		}
@@ -544,8 +544,8 @@ func TestLoaderFailedSlotCanLoadAgainOnlyAfterEviction(t *testing.T) {
 		h := newLoadHarness(t, false)
 		h.finish(t, h.begin(t, 1080*time.Second), loadReply{segment: segment(1)}, 18*time.Second)
 		h.finish(t, h.next(t, 2), loadReply{err: catalog.Network}, 18*time.Second)
-		h.loader.Tick(h.sample(738 * time.Second))
-		h.finish(t, h.next(t, 3), loadReply{segment: segment(3)}, 738*time.Second)
+		h.loader.Tick(h.sample(752 * time.Second))
+		h.finish(t, h.next(t, 3), loadReply{segment: segment(3)}, 752*time.Second)
 		h.loader.Tick(h.sample(365 * time.Second))
 		call := h.next(t, 2)
 		if call.ctx.Err() != nil || h.loader.State().Error != catalog.None {

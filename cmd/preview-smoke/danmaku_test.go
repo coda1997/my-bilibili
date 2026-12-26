@@ -35,7 +35,7 @@ func danmakuSample(t *testing.T, position time.Duration) observed {
 	} {
 		seconds := 4.0
 		if item.mode == danmaku.ScrollRTL || item.mode == danmaku.ScrollLTR {
-			seconds = 8
+			seconds = 16
 		}
 		progress := (position - item.at).Seconds() / seconds
 		x := (640 - item.width) / 2
@@ -136,14 +136,14 @@ func TestDanmakuMovementUsesMeasuredWidthAndPositionOnce(t *testing.T) {
 		for name, change := range map[string]func(observed, *observed){
 			"no movement": func(a observed, b *observed) { *b = a },
 			"wrong direction": func(a observed, b *observed) {
-				b.Danmaku.Items[1].X = a.Danmaku.Items[1].X + 50.5
+				b.Danmaku.Items[1].X = a.Danmaku.Items[1].X + 25.25
 			},
 			"without shaped width": func(a observed, b *observed) {
-				b.Danmaku.Items[1].X = a.Danmaku.Items[1].X - .5/8*640
+				b.Danmaku.Items[1].X = a.Danmaku.Items[1].X - .5/16*640
 			},
 			"rate applied twice": func(a observed, b *observed) {
 				for i := 1; i <= 2; i++ {
-					b.Danmaku.Items[i].Progress = a.Danmaku.Items[i].Progress + .5/8*2
+					b.Danmaku.Items[i].Progress = a.Danmaku.Items[i].Progress + .5/16*2
 					b.Danmaku.Items[i].X = a.Danmaku.Items[i].X + (b.Danmaku.Items[i].X-a.Danmaku.Items[i].X)*2
 				}
 			},
@@ -189,7 +189,7 @@ func TestDanmakuSettingsNeedMeasuredEffect(t *testing.T) {
 	if changedDanmakuSpeed(a, b) {
 		t.Fatal("speed setting alone became recomputed progress evidence")
 	}
-	p := float64(time.Second) / 5333333333
+	p := float64(time.Second) / 10_666_666_666
 	b.Danmaku.Items[1].Progress = p
 	b.Danmaku.Items[1].X = 640 - p*(640+168)
 	if !changedDanmakuSpeed(a, b) {
