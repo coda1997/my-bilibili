@@ -1,0 +1,45 @@
+{
+  "code": 0,
+  "data": {
+    "has_more": true,
+    "items": [
+      {
+        "modules": {
+          "module_author": {
+            "avatar": {
+              "mid": "0"
+            },
+            "face": "https://example.invalid/redacted",
+            "mid": 0,
+            "name": "REDACTED",
+            "pub_ts": "1700000000",
+            "type": "REDACTED"
+          },
+          "module_dynamic": {
+            "desc": null,
+            "major": {
+              "archive": {
+                "aid": "1",
+                "bvid": "BV0000000001",
+                "cover": "https://example.invalid/redacted",
+                "desc": "REDACTED",
+                "duration_text": "01:00",
+                "stat": {
+                  "danmaku": "REDACTED",
+                  "play": "REDACTED"
+                },
+                "title": "REDACTED",
+                "type": 0
+              },
+              "type": "REDACTED"
+            }
+          }
+        },
+        "type": "DYNAMIC_TYPE_AV"
+      }
+    ],
+    "offset": "202"
+  },
+  "message": "REDACTED",
+  "ttl": 0
+}

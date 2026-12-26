@@ -1,0 +1,61 @@
+{
+  "code": 0,
+  "data": {
+    "accept_description": [
+      "REDACTED"
+    ],
+    "accept_format": "REDACTED",
+    "accept_quality": [
+      64
+    ],
+    "dash": {
+      "audio": [
+        {
+          "bandwidth": 1,
+          "baseUrl": "https://example.invalid/audio",
+          "base_url": "https://example.invalid/audio",
+          "codecid": 0,
+          "codecs": "mp4a.40.2",
+          "height": 0,
+          "id": 30280,
+          "mimeType": "audio/mp4",
+          "mime_type": "audio/mp4",
+          "width": 0
+        }
+      ],
+      "duration": 60,
+      "video": [
+        {
+          "bandwidth": 1,
+          "baseUrl": "https://example.invalid/video",
+          "base_url": "https://example.invalid/video",
+          "codecid": 7,
+          "codecs": "avc1.64001f",
+          "height": 720,
+          "id": 64,
+          "mimeType": "video/mp4",
+          "mime_type": "video/mp4",
+          "width": 1280
+        }
+      ]
+    },
+    "format": "REDACTED",
+    "message": "REDACTED",
+    "quality": 64,
+    "result": "REDACTED",
+    "support_formats": [
+      {
+        "codecs": [
+          "REDACTED"
+        ],
+        "display_desc": "REDACTED",
+        "format": "REDACTED",
+        "new_description": "REDACTED",
+        "quality": 64,
+        "superscript": "REDACTED"
+      }
+    ]
+  },
+  "message": "REDACTED",
+  "ttl": 0
+}

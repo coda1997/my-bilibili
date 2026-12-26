@@ -1,0 +1,50 @@
+{
+  "code": 0,
+  "data": {
+    "page": {
+      "count": 1
+    },
+    "replies": [
+      {
+        "attr": 0,
+        "content": {
+          "message": "REDACTED"
+        },
+        "count": 1,
+        "member": {
+          "avatar": "https://example.invalid/redacted",
+          "mid": "0",
+          "uname": "REDACTED"
+        },
+        "mid": 0,
+        "oid": 1,
+        "replies": [
+          {
+            "attr": 0,
+            "content": {
+              "message": "REDACTED"
+            },
+            "count": 0,
+            "member": {
+              "avatar": "https://example.invalid/redacted",
+              "mid": "0",
+              "uname": "REDACTED"
+            },
+            "mid": 0,
+            "oid": 1,
+            "replies": null,
+            "state": 0,
+            "type": 0
+          }
+        ],
+        "state": 0,
+        "type": 0
+      }
+    ],
+    "upper": {
+      "mid": 0
+    }
+  },
+  "message": "REDACTED",
+  "ttl": 0
+}

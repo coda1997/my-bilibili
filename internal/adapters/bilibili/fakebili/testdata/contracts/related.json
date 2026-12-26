@@ -1,0 +1,34 @@
+{
+  "code": 0,
+  "data": [
+    {
+      "aid": 2,
+      "bvid": "BV0000000002",
+      "cid": 201,
+      "desc": "REDACTED",
+      "duration": 60,
+      "owner": {
+        "face": "https://example.invalid/redacted",
+        "mid": 0,
+        "name": "REDACTED"
+      },
+      "pic": "https://example.invalid/redacted",
+      "pubdate": 0,
+      "rights": {
+        "arc_pay": 0,
+        "movie": 0,
+        "pay": 0,
+        "ugc_pay": 0,
+        "ugc_pay_preview": 0
+      },
+      "stat": {
+        "aid": 2,
+        "danmaku": 0,
+        "view": 0
+      },
+      "state": 0,
+      "title": "REDACTED"
+    }
+  ],
+  "message": "REDACTED"
+}

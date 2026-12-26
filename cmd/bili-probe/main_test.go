@@ -276,14 +276,17 @@ func TestRunReportAndRecordedFixturesDoNotLeakPrivateData(t *testing.T) {
 }
 
 func verifySanitizedFixture(data []byte) error {
-	var fixture map[string]any
+	var fixture fixtureResponse
 	if err := json.Unmarshal(data, &fixture); err != nil {
 		return err
 	}
-	if fixture["method"] != "GET" || fixture["path"] == nil {
+	if fixture.Method != "GET" || fixture.Path == "" {
 		return errors.New("missing safe request metadata")
 	}
-	return verifySanitized(data, nil)
+	if len(fixture.Body) != 0 {
+		return verifySanitized(fixture.Body, nil)
+	}
+	return nil
 }
 
 func TestFailureClassificationAndDeadline(t *testing.T) {
@@ -436,7 +439,7 @@ func TestRecorderNeverOverwritesConcurrentFixture(t *testing.T) {
 		go func(i int, recorder *responseRecorder) {
 			defer wg.Done()
 			<-start
-			body := []byte(fmt.Sprintf(`{"generation":%d}`, i+1))
+			body := []byte(fmt.Sprintf(`{"code":%d}`, i+1))
 			errs <- recorder.write(fixtureResponse{Method: "GET", Path: "/test", Status: 200}, body, false, nil)
 		}(i, recorder)
 	}
@@ -455,7 +458,7 @@ func TestRecorderNeverOverwritesConcurrentFixture(t *testing.T) {
 		t.Fatalf("same-name fixture publication: successes=%d failures=%d", successes, failures)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "response-0001.json"))
-	if err != nil || !(bytes.Contains(data, []byte(`"generation":1`)) || bytes.Contains(data, []byte(`"generation":2`))) {
+	if err != nil || !(bytes.Contains(data, []byte(`"code":1`)) || bytes.Contains(data, []byte(`"code":2`))) {
 		t.Fatalf("fixture was missing or overwritten with invalid content: %s (%v)", data, err)
 	}
 }

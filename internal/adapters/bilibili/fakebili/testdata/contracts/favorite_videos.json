@@ -1,0 +1,50 @@
+{
+  "code": 0,
+  "data": {
+    "has_more": false,
+    "info": {
+      "attr": 0,
+      "cnt_info": {
+        "play": 0
+      },
+      "cover": "https://example.invalid/redacted",
+      "fav_state": 0,
+      "id": 10001,
+      "media_count": 1,
+      "mid": 0,
+      "state": 0,
+      "title": "REDACTED",
+      "type": 0,
+      "upper": {
+        "face": "https://example.invalid/redacted",
+        "mid": 0,
+        "name": "REDACTED"
+      }
+    },
+    "medias": [
+      {
+        "attr": 0,
+        "bv_id": "BV0000000001",
+        "bvid": "BV0000000001",
+        "cnt_info": {
+          "danmaku": 0,
+          "play": 0
+        },
+        "cover": "https://example.invalid/redacted",
+        "duration": 60,
+        "id": 1,
+        "page": 1,
+        "title": "REDACTED",
+        "type": 2,
+        "upper": {
+          "face": "https://example.invalid/redacted",
+          "mid": 0,
+          "name": "REDACTED"
+        }
+      }
+    ],
+    "ttl": 0
+  },
+  "message": "REDACTED",
+  "ttl": 0
+}

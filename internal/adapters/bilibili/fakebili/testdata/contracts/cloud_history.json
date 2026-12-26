@@ -1,0 +1,32 @@
+{
+  "code": 0,
+  "data": {
+    "cursor": {
+      "business": "archive",
+      "max": 1,
+      "view_at": 1700000000
+    },
+    "list": [
+      {
+        "author_face": "https://example.invalid/redacted",
+        "author_mid": 0,
+        "author_name": "REDACTED",
+        "cover": "https://example.invalid/redacted",
+        "duration": 60,
+        "history": {
+          "business": "archive",
+          "bvid": "BV0000000001",
+          "cid": 101,
+          "oid": 1,
+          "page": 1,
+          "part": "REDACTED"
+        },
+        "progress": 11,
+        "title": "REDACTED",
+        "view_at": 1700000000
+      }
+    ]
+  },
+  "message": "REDACTED",
+  "ttl": 0
+}
