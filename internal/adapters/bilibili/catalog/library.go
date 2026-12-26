@@ -116,6 +116,31 @@ func (c *Client) Library(parent context.Context, req domain.LibraryRequest) (dom
 	return page, nil
 }
 
+// FavoriteFolders reads folder metadata independently from a selected folder's
+// videos, so callers can report the two fixed routes separately.
+func (c *Client) FavoriteFolders(parent context.Context) ([]domain.Folder, error) {
+	if err := c.check(parent); err != nil {
+		return nil, err
+	}
+	if !c.scope.State().Authenticated {
+		return nil, domain.LoginRequired
+	}
+	ctx, finish := c.operation(parent)
+	defer finish()
+	destinations, err := c.favoriteFolders(ctx, 0)
+	if err != nil {
+		return nil, err
+	}
+	folders := make([]domain.Folder, 0, len(destinations))
+	for _, destination := range destinations {
+		folders = append(folders, destination.Folder)
+	}
+	if err := c.check(ctx); err != nil {
+		return nil, err
+	}
+	return folders, nil
+}
+
 func (c *Client) favoriteFolders(ctx context.Context, aid int64) ([]domain.Destination, error) {
 	mid := c.scope.VerifiedMID()
 	if mid <= 0 {

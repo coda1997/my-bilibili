@@ -12,14 +12,16 @@ import (
 )
 
 var (
-	ipv4Pattern   = regexp.MustCompile(`\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b`)
-	ipv6Pattern   = regexp.MustCompile(`(?i)(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}`)
-	urlPattern    = regexp.MustCompile(`(?i)https?://[^\s"'<>]+`)
-	cookiePattern = regexp.MustCompile(`(?i)\b(?:SESSDATA|bili_jct|buvid[0-9]*|DedeUserID|sid|csrf)\s*=\s*[^;&\s]+`)
-	tokenPattern  = regexp.MustCompile(`(?i)\b(sign|auth_key|os|deadline|w_rid|token)=([^&\s"'<>]+)`)
+	ipv4Pattern        = regexp.MustCompile(`\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b`)
+	ipv6Pattern        = regexp.MustCompile(`(?i)(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}`)
+	urlPattern         = regexp.MustCompile(`(?i)https?://[^\s"'<>]+`)
+	protocolURLPattern = regexp.MustCompile(`(?i)//[^\s"'<>]+`)
+	cookiePattern      = regexp.MustCompile(`(?i)\b(?:SESSDATA|bili_jct|buvid[0-9]*|DedeUserID|sid|csrf)\s*=\s*[^;&\s]+`)
+	tokenPattern       = regexp.MustCompile(`(?i)\b(sign|auth_key|os|deadline|w_rid|token)=([^&\s"'<>]+)`)
 )
 
 const sanitizedURL = "https://example.invalid/redacted"
+const urlReplacementMarker = "\x00bili-probe-url-redacted\x00"
 
 func sanitizeJSON(data []byte) ([]byte, []string, error) {
 	return sanitizeJSONForResponse(data, "", nil)
@@ -69,6 +71,7 @@ func collectSensitive(value any) []string {
 			if strings.Contains(item, "://") {
 				values = append(values, item)
 			}
+			values = append(values, protocolURLPattern.FindAllString(item, -1)...)
 			for _, match := range append(ipv4Pattern.FindAllString(item, -1), ipv6Pattern.FindAllString(item, -1)...) {
 				if net.ParseIP(match) != nil {
 					values = append(values, match)
@@ -149,9 +152,11 @@ func scrubString(value string) string {
 	if parsed, err := url.Parse(value); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != "" {
 		return sanitizedURL
 	}
-	value = urlPattern.ReplaceAllString(value, sanitizedURL)
+	value = urlPattern.ReplaceAllString(value, urlReplacementMarker)
+	value = protocolURLPattern.ReplaceAllString(value, urlReplacementMarker)
+	value = strings.ReplaceAll(value, urlReplacementMarker, sanitizedURL)
 	value = cookiePattern.ReplaceAllString(value, "[REDACTED]")
-	value = tokenPattern.ReplaceAllString(value, "$1=[REDACTED]")
+	value = tokenPattern.ReplaceAllString(value, "[REDACTED]")
 	value = ipv4Pattern.ReplaceAllStringFunc(value, func(candidate string) string {
 		if net.ParseIP(candidate) != nil {
 			return "0.0.0.0"
@@ -214,7 +219,7 @@ func isPrivateText(key string) bool {
 	case "name", "uname", "username", "nickname", "nick", "face", "avatar", "avatarurl",
 		"cookie", "authorization", "token", "csrf", "bilijct", "sessdata", "buvid", "buvid3",
 		"sign", "authkey", "ip", "clientip", "remoteip", "message", "author", "authorname",
-		"creator", "creatorname", "title", "description", "desc", "part":
+		"creator", "creatorname", "title", "description", "desc", "part", "b3", "b4", "bnut", "vvoucher":
 		return true
 	}
 	return strings.Contains(key, "avatar") || strings.Contains(key, "face")
@@ -295,6 +300,18 @@ func verifySanitizedForResponse(data []byte, banned []string, path string) error
 	}
 	if cookiePattern.Match(data) || tokenPattern.Match(data) {
 		return fmt.Errorf("sanitized data retained a credential token")
+	}
+	for _, match := range urlPattern.FindAllString(text, -1) {
+		parsed, err := url.Parse(match)
+		if err != nil || parsed.Host != "example.invalid" {
+			return fmt.Errorf("sanitized data retained an absolute URL")
+		}
+	}
+	for _, match := range protocolURLPattern.FindAllString(text, -1) {
+		parsed, err := url.Parse("https:" + match)
+		if err != nil || parsed.Host != "example.invalid" {
+			return fmt.Errorf("sanitized data retained a protocol-relative URL")
+		}
 	}
 	for _, match := range ipv4Pattern.FindAll(data, -1) {
 		if net.ParseIP(string(match)) != nil && string(match) != "0.0.0.0" {

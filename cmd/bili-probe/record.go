@@ -149,11 +149,6 @@ func (r *responseRecorder) write(entry fixtureResponse, body []byte, oversize bo
 	defer r.mu.Unlock()
 	r.count++
 	name := filepath.Join(r.dir, fmt.Sprintf("response-%04d.json", r.count))
-	if _, err := os.Lstat(name); err == nil {
-		return fmt.Errorf("fixture already exists")
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("fixture path unavailable")
-	}
 	temp, err := os.CreateTemp(r.dir, ".bili-probe-*.tmp")
 	if err != nil {
 		return fmt.Errorf("create fixture")
@@ -175,7 +170,10 @@ func (r *responseRecorder) write(entry fixtureResponse, body []byte, oversize bo
 	if err := temp.Close(); err != nil {
 		return fmt.Errorf("close fixture")
 	}
-	if err := os.Rename(tempName, name); err != nil {
+	if err := os.Link(tempName, name); err != nil {
+		if os.IsExist(err) {
+			return fmt.Errorf("fixture already exists")
+		}
 		return fmt.Errorf("publish fixture")
 	}
 	return nil

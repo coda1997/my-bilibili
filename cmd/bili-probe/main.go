@@ -34,6 +34,7 @@ type options struct {
 	signedIn bool
 	query    string
 	bvid     string
+	budget   time.Duration
 }
 
 type result struct {
@@ -120,8 +121,12 @@ func run(args []string, out, diagnostics io.Writer, deps dependencies) int {
 	} else {
 		writeTable(out, results)
 	}
+	return reportExitCode(results)
+}
+
+func reportExitCode(results []result) int {
 	for _, item := range results {
-		if item.Status == "fail" {
+		if item.Status == "fail" || item.Error == "budget-exhausted" {
 			return 1
 		}
 	}
@@ -140,9 +145,6 @@ func transportRoundTripper() http.RoundTripper {
 }
 
 func execute(parent context.Context, o options, deps dependencies) ([]result, error) {
-	ctx, cancel := context.WithTimeout(parent, probeBudget)
-	defer cancel()
-
 	service := transport.New(deps.roundTripper)
 	defer func() {
 		service.Close()
@@ -153,12 +155,27 @@ func execute(parent context.Context, o options, deps dependencies) ([]result, er
 		return nil, err
 	}
 	var sessionErr error
+	var material account.Material
 	if o.signedIn {
 		if deps.store == nil {
 			sessionErr = account.Missing
-		} else if material, loadErr := deps.store.Load(); loadErr != nil {
-			sessionErr = loadErr
-		} else if activateErr := service.Activate(1, material); activateErr != nil {
+		} else {
+			loaded, loadErr := deps.store.Load()
+			if loadErr != nil {
+				sessionErr = loadErr
+			} else {
+				material = loaded
+			}
+		}
+	}
+	budget := o.budget
+	if budget <= 0 {
+		budget = probeBudget
+	}
+	ctx, cancel := context.WithTimeout(parent, budget)
+	defer cancel()
+	if o.signedIn && sessionErr == nil {
+		if activateErr := service.Activate(1, material); activateErr != nil {
 			sessionErr = activateErr
 		} else {
 			scope, err = service.Bind()
@@ -307,12 +324,16 @@ func execute(parent context.Context, o options, deps dependencies) ([]result, er
 		return err
 	})
 	var folders []domain.Folder
+	foldersReady := false
 	add("FavoriteFolders", func(ctx context.Context) error {
-		page, err := catalogClient.Library(ctx, domain.LibraryRequest{Section: domain.Favorites, ReloadFolders: true})
-		folders = page.Folders
+		var err error
+		folders, err = catalogClient.FavoriteFolders(ctx)
+		foldersReady = err == nil
 		return err
 	})
-	if len(folders) == 0 {
+	if !foldersReady {
+		skip("FavoriteVideos", "favorite-folders-unavailable")
+	} else if len(folders) == 0 {
 		skip("FavoriteVideos", "no-favorite-folder")
 	} else {
 		add("FavoriteVideos", func(ctx context.Context) error {

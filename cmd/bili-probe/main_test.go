@@ -43,6 +43,16 @@ func (s fakeStore) Load() (account.Material, error) { return s.material, s.err }
 func (fakeStore) Save(account.Material) error       { panic("probe attempted a credential write") }
 func (fakeStore) Delete() error                     { panic("probe attempted a credential delete") }
 
+type delayedStore struct {
+	account.Store
+	delay time.Duration
+}
+
+func (s delayedStore) Load() (account.Material, error) {
+	time.Sleep(s.delay)
+	return s.Store.Load()
+}
+
 type fakeAPI struct {
 	mu       sync.Mutex
 	requests []string
@@ -97,7 +107,9 @@ func fixtureAPI(t *testing.T, mutate func(*http.Request) (*http.Response, error)
 			}
 			return jsonResponse(envelope(nav)), nil
 		case "/x/frontend/finger/spi":
-			return jsonResponse(envelope(map[string]any{"b_3": testBuvid})), nil
+			return jsonResponse(envelope(map[string]any{
+				"b_3": testBuvid, "b_4": "PRIVATE_B4_SENTINEL", "b_nut": "PRIVATE_BNUT_SENTINEL",
+			})), nil
 		case "/x/web-interface/wbi/index/top/feed/rcmd":
 			return jsonResponse(envelope(map[string]any{"item": []any{}})), nil
 		case "/x/web-interface/wbi/search/type":
@@ -325,6 +337,28 @@ func TestFailureClassificationAndDeadline(t *testing.T) {
 	}
 }
 
+func TestProbeBudgetStartsAfterKeychainRestoreAndExhaustionFails(t *testing.T) {
+	api := fixtureAPI(t, nil)
+	results, err := execute(context.Background(), options{
+		signedIn: true, query: defaultQuery, budget: 3 * time.Second,
+	}, dependencies{
+		roundTripper: api,
+		store:        delayedStore{Store: store(), delay: 3100 * time.Millisecond},
+	})
+	if err != nil {
+		t.Fatal("probe execution failed")
+	}
+	if got := findResult(results, "Nav"); got.Status != "pass" {
+		t.Fatalf("slow Keychain restore consumed the probe budget: %+v", got)
+	}
+	if reportExitCode([]result{{Route: "Nav", Status: "skipped", Error: "budget-exhausted"}}) == 0 {
+		t.Fatal("budget exhaustion incorrectly returned success")
+	}
+	if reportExitCode([]result{{Route: "Following", Status: "skipped", Error: "signed-in-not-requested"}}) != 0 {
+		t.Fatal("normal guest-mode signed-in skips should remain successful")
+	}
+}
+
 func TestSignedInWithoutStoredSessionReportsFailuresWithoutLibraryRequests(t *testing.T) {
 	api := fixtureAPI(t, nil)
 	results, err := execute(context.Background(), options{signedIn: true, query: defaultQuery}, dependencies{
@@ -346,6 +380,27 @@ func TestSignedInWithoutStoredSessionReportsFailuresWithoutLibraryRequests(t *te
 	}
 }
 
+func TestFavoriteFoldersAndVideosReportIndependently(t *testing.T) {
+	api := fixtureAPI(t, func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/x/v3/fav/resource/list" {
+			return jsonResponse([]byte(`{"code":-352,"data":{}}`)), nil
+		}
+		return nil, nil
+	})
+	results, err := execute(context.Background(), options{signedIn: true, query: defaultQuery}, dependencies{
+		roundTripper: api, store: store(),
+	})
+	if err != nil {
+		t.Fatal("probe execution failed")
+	}
+	if got := findResult(results, "FavoriteFolders"); got.Status != "pass" {
+		t.Fatalf("folder route should pass independently: %+v", got)
+	}
+	if got := findResult(results, "FavoriteVideos"); got.Status != "fail" || got.Error != "verification-required" {
+		t.Fatalf("video route failure was not reported independently: %+v", got)
+	}
+}
+
 func TestRecordDirectoryRejectsNonDirectoryAndSymlink(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(file, []byte("x"), 0600); err != nil {
@@ -360,6 +415,86 @@ func TestRecordDirectoryRejectsNonDirectoryAndSymlink(t *testing.T) {
 	}
 	if _, err := newResponseRecorder(link); err == nil {
 		t.Fatal("symlink accepted as recording directory")
+	}
+}
+
+func TestRecorderNeverOverwritesConcurrentFixture(t *testing.T) {
+	dir := t.TempDir()
+	first, err := newResponseRecorder(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := newResponseRecorder(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	errs := make(chan error, 2)
+	var wg sync.WaitGroup
+	for i, recorder := range []*responseRecorder{first, second} {
+		wg.Add(1)
+		go func(i int, recorder *responseRecorder) {
+			defer wg.Done()
+			<-start
+			body := []byte(fmt.Sprintf(`{"generation":%d}`, i+1))
+			errs <- recorder.write(fixtureResponse{Method: "GET", Path: "/test", Status: 200}, body, false, nil)
+		}(i, recorder)
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	successes, failures := 0, 0
+	for err := range errs {
+		if err == nil {
+			successes++
+		} else {
+			failures++
+		}
+	}
+	if successes != 1 || failures != 1 {
+		t.Fatalf("same-name fixture publication: successes=%d failures=%d", successes, failures)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "response-0001.json"))
+	if err != nil || !(bytes.Contains(data, []byte(`"generation":1`)) || bytes.Contains(data, []byte(`"generation":2`))) {
+		t.Fatalf("fixture was missing or overwritten with invalid content: %s (%v)", data, err)
+	}
+}
+
+func TestGuestSPIRecordingSanitizesBrowserIdentifiers(t *testing.T) {
+	dir := t.TempDir()
+	api := fixtureAPI(t, nil)
+	var stdout, stderr bytes.Buffer
+	exit := run([]string{"-json", "-record-dir", dir}, &stdout, &stderr, dependencies{
+		roundTripper: api,
+	})
+	if exit != 0 {
+		t.Fatalf("guest probe exit %d: %s", exit, stderr.String())
+	}
+	foundSPI := false
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, secret := range []string{testBuvid, "PRIVATE_B4_SENTINEL", "PRIVATE_BNUT_SENTINEL"} {
+			if bytes.Contains(data, []byte(secret)) {
+				t.Fatalf("guest SPI fixture leaked %q", secret)
+			}
+		}
+		var fixture fixtureResponse
+		if json.Unmarshal(data, &fixture) == nil && fixture.Path == "/x/frontend/finger/spi" {
+			foundSPI = true
+			if !bytes.Contains(fixture.Body, []byte(`"b_3":"REDACTED"`)) {
+				t.Fatalf("SPI schema was not preserved with a redacted buvid: %s", fixture.Body)
+			}
+		}
+	}
+	if !foundSPI {
+		t.Fatal("guest SPI response was not captured")
 	}
 }
 

@@ -70,3 +70,60 @@ func TestPersonalLibraryFixtureScrubsHistoryAndFolderIdentifiers(t *testing.T) {
 		}
 	}
 }
+
+func TestSanitizeProtocolRelativeImageURL(t *testing.T) {
+	raw := []byte(`{"pic":"//i0.hdslb.com/bfs/archive/Example_1-A.jpg"}`)
+	clean, banned, err := sanitizeJSON(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifySanitized(clean, banned); err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"i0.hdslb.com", "Example_1-A.jpg"} {
+		if bytes.Contains(clean, []byte(secret)) {
+			t.Fatalf("protocol-relative URL leaked %q: %s", secret, clean)
+		}
+	}
+	if !bytes.Contains(clean, []byte("https://example.invalid/redacted")) {
+		t.Fatalf("safe URL placeholder missing: %s", clean)
+	}
+	if err := verifySanitized([]byte(`{"pic":"//i0.hdslb.com/bfs/archive/leak.jpg"}`), nil); err == nil {
+		t.Fatal("safety verifier accepted an unsanitized protocol-relative URL")
+	}
+}
+
+func TestSanitizeInlineTokenDoesNotRejectItsRedactedOutput(t *testing.T) {
+	raw := []byte(`{"note":"token=PRIVATE_INLINE_TOKEN"}`)
+	clean, banned, err := sanitizeJSON(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifySanitized(clean, banned); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(clean, []byte("PRIVATE_INLINE_TOKEN")) || tokenPattern.Match(clean) {
+		t.Fatalf("inline token was not safely redacted: %s", clean)
+	}
+}
+
+func TestSanitizeVisitorAndChallengeFields(t *testing.T) {
+	raw := []byte(`{"data":{"b_3":"PRIVATE_B3_VALUE","b_4":"PRIVATE_B4_VALUE","b_nut":"PRIVATE_BNUT_VALUE","v_voucher":"PRIVATE_VOUCHER_VALUE"}}`)
+	clean, banned, err := sanitizeJSON(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifySanitized(clean, banned); err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"PRIVATE_B3_VALUE", "PRIVATE_B4_VALUE", "PRIVATE_BNUT_VALUE", "PRIVATE_VOUCHER_VALUE"} {
+		if bytes.Contains(clean, []byte(secret)) {
+			t.Errorf("sanitized payload retains %q: %s", secret, clean)
+		}
+	}
+	for _, field := range []string{`"b_3":"REDACTED"`, `"b_4":"REDACTED"`, `"b_nut":"REDACTED"`, `"v_voucher":"REDACTED"`} {
+		if !bytes.Contains(clean, []byte(field)) {
+			t.Errorf("sanitized payload lost field %s: %s", field, clean)
+		}
+	}
+}
