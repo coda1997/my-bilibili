@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,6 +30,140 @@ func openEngagement(t *testing.T, a *clientApplication, ui *gui.Tester, id strin
 	})
 	ui.Advance(300 * time.Millisecond)
 	return a.mounted
+}
+
+// Hold a response after fakebili has applied the request. Even if the visit
+// is canceled, the test controls when the transport hands the receipt back.
+func holdResponse() (hold func(), started <-chan struct{}, release func()) {
+	ready, resume := make(chan struct{}), make(chan struct{})
+	release = sync.OnceFunc(func() { close(resume) })
+	return func() { close(ready); <-resume }, ready, release
+}
+
+func TestFakeBiliEngagementUncertainFavorite(t *testing.T) {
+	for _, first := range []string{"save", "relation"} {
+		t.Run(first+" first", func(t *testing.T) {
+			s := offlineServer(t)
+			holdRead, reading, releaseRead := holdResponse()
+			holdWrite, writing, releaseWrite := holdResponse()
+			var delayRead atomic.Bool
+			a := offlineClient(t, metricsRoundTripper(func(r *http.Request) (*http.Response, error) {
+				resp, err := s.RoundTrip(r)
+				if err == nil && r.URL.Path == fakebili.Relation && delayRead.Swap(false) {
+					holdRead()
+				}
+				if err == nil && r.URL.Path == fakebili.FavoriteDeal {
+					holdWrite()
+					resp.Body.Close()
+					return nil, errors.New("lost favorite receipt")
+				}
+				return resp, err
+			}))
+			defer releaseRead()
+			defer releaseWrite()
+			ui := gui.NewTester(a.testView, 1120, 760)
+			defer ui.Close()
+			v := openEngagement(t, a, ui, "BV0000000002")
+			g := a.core.group
+			click := func(label string) {
+				t.Helper()
+				if err := ui.Click(label); err != nil {
+					t.Fatal(err)
+				}
+				ui.Frame()
+			}
+			pump := func(ready func() bool) {
+				t.Helper()
+				waitCore(t, a.core, func() bool { a.syncViews(); ui.Frame(); return ready() })
+			}
+			const button = "收藏 · Offline 2"
+			click(button)
+			pump(func() bool { return g.saving == nil })
+			delayRead.Store(true)
+			if err := v.player.Engage(catalog.EngagementChange{Action: catalog.Like}); err != nil {
+				t.Fatal(err)
+			}
+			pump(func() bool { return channelDone(reading) })
+			click("从Offline favorites移除")
+			pump(func() bool { return channelDone(writing) })
+			click("关闭")
+			ui.Advance(250 * time.Millisecond)
+			if first == "save" {
+				releaseWrite()
+				pump(func() bool { return g.saving == nil })
+				releaseRead()
+			} else {
+				releaseRead()
+				pump(func() bool { return g.engaging == nil })
+				releaseWrite()
+			}
+			pump(func() bool { return g.saving == nil && g.engaging == nil })
+			fav, ok := ui.AccessNamed(button)
+			if state := v.player.Engagement; state.Busy || state.Verified || !ok || fav.Selected || !ui.HasText("收藏更改待确认") {
+				t.Fatalf("stale favorite after %s: %+v, selected=%t", first, state, fav.Selected)
+			}
+			click("重新核对")
+			pump(func() bool { return g.engaging == nil })
+			if state := v.player.Engagement; !state.Verified || state.Relation.Favorite || !state.Relation.Liked {
+				t.Fatalf("fresh relation did not restore state: %+v", state)
+			}
+		})
+	}
+}
+
+func TestFakeBiliEngagementPartialTriple(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		actual catalog.Relation
+		next   string
+	}{
+		{"like and favorite only", catalog.Relation{Liked: true, Favorite: true}, "投币 · 302"},
+		{"coins only", catalog.Relation{Coins: 2}, "点赞 · 1.3万"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := offlineServer(t)
+			var partial atomic.Bool
+			want := tc.actual
+			a := offlineClient(t, metricsRoundTripper(func(r *http.Request) (*http.Response, error) {
+				resp, err := s.RoundTrip(r)
+				if err == nil && r.URL.Path == fakebili.Triple {
+					resp.Body.Close()
+					partial.Store(true)
+					return syntheticEnvelope(map[string]any{"like": want.Liked, "fav": want.Favorite, "coin": want.Coins > 0, "multiply": want.Coins})
+				}
+				if err == nil && r.URL.Path == fakebili.Relation && partial.Load() {
+					resp.Body.Close()
+					return syntheticEnvelope(map[string]any{"like": want.Liked, "favorite": want.Favorite, "coin": want.Coins})
+				}
+				return resp, err
+			}))
+			ui := gui.NewTester(a.testView, 1120, 760)
+			defer ui.Close()
+			v := openEngagement(t, a, ui, offlineVideo)
+			if err := v.player.Engage(catalog.EngagementChange{Action: catalog.Triple}); err != nil {
+				t.Fatal(err)
+			}
+			waitCore(t, a.core, func() bool {
+				a.syncViews()
+				ui.Frame()
+				return !v.player.Engagement.Busy
+			})
+			state := v.player.Engagement
+			fav, ok := ui.AccessNamed("收藏 · Offline 1")
+			if !state.Verified || state.Relation != want || !ui.HasText("三连未全部完成") || !ok || fav.Selected != want.Favorite {
+				t.Fatalf("partial triple published incorrect state: %+v, selected=%t", state, fav.Selected)
+			}
+			if floor := a.core.group.coinFloor[offlineVideo]; floor != want.Coins {
+				t.Fatalf("coin floor %d, want %d", floor, want.Coins)
+			}
+			if want.Coins == 2 && v.player.Engage(catalog.EngagementChange{Action: catalog.Coin, Coins: 1}) != catalog.CoinLimit {
+				t.Fatal("offered more coins after partial triple")
+			}
+			if next, ok := ui.AccessNamed(tc.next); !ok || next.Disabled {
+				t.Fatalf("blocked missing action: %s", tc.next)
+			}
+		})
+	}
 }
 
 func TestFakeBiliEngagementRoundTrip(t *testing.T) {
@@ -120,6 +255,81 @@ func TestFakeBiliEngagementRoundTrip(t *testing.T) {
 func TestFakeBiliEngagementStaleCoinReadRequiresRecheck(t *testing.T) {
 	for _, action := range []catalog.EngagementChange{{Action: catalog.Coin, Coins: 1}, {Action: catalog.Triple}} {
 		testStalePayment(t, action)
+	}
+}
+
+func TestFakeBiliEngagementBackDuringPayment(t *testing.T) {
+	for name, action := range map[string]catalog.EngagementChange{
+		"coin": {Action: catalog.Coin, Coins: 1}, "triple": {Action: catalog.Triple},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := offlineServer(t)
+			hold, processed, release := holdResponse()
+			var posts atomic.Int32
+			var stale atomic.Bool
+			a := offlineClient(t, metricsRoundTripper(func(r *http.Request) (*http.Response, error) {
+				resp, err := s.RoundTrip(r)
+				if err == nil && (r.URL.Path == fakebili.Coin || r.URL.Path == fakebili.Triple) && posts.Add(1) == 1 {
+					hold()
+				}
+				if err == nil && r.URL.Path == fakebili.Relation && stale.Swap(false) {
+					resp.Body.Close()
+					return syntheticEnvelope(map[string]any{"like": false, "coin": 0, "favorite": false})
+				}
+				return resp, err
+			}))
+			defer release()
+			ui := gui.NewTester(a.testView, 800, 600)
+			defer ui.Close()
+			old := openEngagement(t, a, ui, offlineVideo)
+			g := a.core.group
+			if err := old.player.Engage(action); err != nil {
+				t.Fatal(err)
+			}
+			waitCore(t, a.core, func() bool { return channelDone(processed) })
+			if err := ui.Click("返回"); err != nil {
+				t.Fatal(err)
+			}
+			if old.ctx.Err() == nil || g.engaging == nil || channelDone(g.engaging.done) {
+				t.Fatal("Back did not cancel the visit while retaining its pending receipt")
+			}
+			if err := a.core.OpenEntry(catalog.Entry{Kind: catalog.BVEntry, ID: offlineVideo}); err != nil {
+				t.Fatal(err)
+			}
+			waitCore(t, a.core, func() bool {
+				a.syncViews()
+				ui.Frame()
+				return a.mounted != nil && a.mounted != old && a.shell.PlayerVisible()
+			})
+			current := a.mounted
+			if current.player.Engagement.Verified || old.player.Engage(action) != catalog.Canceled {
+				t.Fatal("reopened visit accepted the old payment state")
+			}
+			stale.Store(true)
+			release()
+			waitCore(t, a.core, func() bool {
+				a.syncViews()
+				ui.Frame()
+				return current.player.Engage != nil && g.engaging == nil
+			})
+			if g.coinFloor[offlineVideo] < 1 || current.player.Engagement.Verified || current.player.Engage(action) != catalog.Invalid || !ui.HasText("投币结果待确认") {
+				t.Fatalf("late receipt or stale read unlocked payment: %+v", current.player.Engagement)
+			}
+			if err := ui.Click("重新核对"); err != nil {
+				t.Fatal(err)
+			}
+			waitCore(t, a.core, func() bool {
+				a.syncViews()
+				return g.engaging == nil
+			})
+			want := catalog.Relation{Coins: 1}
+			if action.Action == catalog.Triple {
+				want = catalog.Relation{Liked: true, Coins: 2, Favorite: true}
+			}
+			if state := current.player.Engagement; !state.Verified || state.Relation != want || posts.Load() != 1 {
+				t.Fatalf("recheck: %+v, POSTs: %d", state, posts.Load())
+			}
+		})
 	}
 }
 

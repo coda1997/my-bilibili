@@ -38,6 +38,7 @@ func (a *clientApplication) saveAction(target *desktop.SaveTarget, from *desktop
 	}
 	ctx, cancel := context.WithCancel(g.scope.Context())
 	op := &saveOperation{target: target, folder: folder, cancel: cancel, done: make(chan struct{})}
+	op.result.Changing = from != nil
 	g.saving, g.saved, g.savedTarget = op, nil, nil
 	a.wake()
 	a.shell.SetSaveBusy(true)
@@ -47,7 +48,6 @@ func (a *clientApplication) saveAction(target *desktop.SaveTarget, from *desktop
 		if from == nil {
 			op.result.Item, err = g.catalog.Saved(ctx, target.Video, target.Section)
 		} else {
-			op.result.Changing = true
 			op.result.Item, err = g.catalog.ChangeSaved(ctx, from.Item, folder, !destination.Saved)
 			if err == nil {
 				op.result.Message = savedFeedback(target.Section, destination)

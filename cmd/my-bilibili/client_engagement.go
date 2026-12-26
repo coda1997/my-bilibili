@@ -11,13 +11,14 @@ import (
 // One slot per account serializes changes that can touch the same relation.
 // The visit cancels the request; the scope joins it even after Back.
 type engagementOperation struct {
-	visit        *clientVideo
-	video        catalog.VideoID
-	change       catalog.EngagementChange
-	done         chan struct{}
-	result       playerview.EngagementState
-	minCoins     int
-	keepFavorite bool // UI thread: a newer folder result wins over this read.
+	visit               *clientVideo
+	video               catalog.VideoID
+	change              catalog.EngagementChange
+	done                chan struct{}
+	result              playerview.EngagementState
+	minCoins            int
+	keepFavorite        bool // UI thread: a newer folder result wins over this read.
+	favoriteInvalidated bool
 }
 
 func (a *clientApplication) syncEngagement(g *clientScope, v *clientVideo, video catalog.Video) {
@@ -175,7 +176,14 @@ func (a *clientApplication) finishEngagement(g *clientScope) {
 	if v.retiring || g.video != v || a.mounted != v || !a.core.accepts(v.navigation) || !a.libraryEligible(g) {
 		return
 	}
-	if op.keepFavorite {
+	// A relation read overlapping a folder edit cannot confirm that edit.
+	// Only a new read started after the failed edit can restore verification.
+	if op.favoriteInvalidated {
+		v.player.Engagement.Busy = false
+		return
+	}
+	save := g.saving
+	if op.keepFavorite || save != nil && save.result.Changing && save.target.Section == catalog.Favorites && save.target.Video == op.video {
 		op.result.Relation.Favorite = v.player.Engagement.Relation.Favorite
 	} else if op.result.Verified {
 		a.shell.MarkSaved(v.navigation.ScopeRevision, catalog.Favorites, op.video, op.result.Relation.Favorite)
@@ -191,7 +199,10 @@ func (g *clientScope) syncFavorite(op *saveOperation) {
 	state := &v.player.Engagement
 	if op.result.Error != catalog.None {
 		if op.result.Changing {
-			state.Verified, state.Message = false, "收藏更改待确认，请重新核对。"
+			if pending := g.engaging; pending != nil && pending.visit == v {
+				pending.favoriteInvalidated = true
+			}
+			state.Verified, state.Error, state.Message = false, catalog.None, "收藏更改待确认，请重新核对。"
 		}
 		return
 	}
