@@ -59,12 +59,13 @@ func StepSlider(value *gui.Signal[float64], minimum, maximum, step float64) gui.
 		}
 		current := value.Peek()
 		target := max(minimum, min(maximum, current+page))
-		next := minimum + math.Round((target-minimum)/step)*step
-		if next > maximum {
-			next -= step
-		}
+		// Compare decimal ticks, not the binary product (3 * 0.1 can exceed 0.3).
 		scale := math.Pow10(max(decimals(minimum), decimals(step)))
-		next = math.Round(next*scale) / scale
+		ticks := math.Round((target - minimum) / step)
+		next := math.Round((minimum+ticks*step)*scale) / scale
+		if next > maximum {
+			next = math.Round((next-step)*scale) / scale
+		}
 		if next != current {
 			value.Set(next)
 			slider.SetChanged()

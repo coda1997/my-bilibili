@@ -78,6 +78,124 @@ func TestDelayedRelatedResultsRespectNewFocusAndLayout(t *testing.T) {
 	}
 }
 
+func TestRelatedBackRestoresEachRailThenScrolledFeed(t *testing.T) {
+	h := newClientHarness(t, 1120, 760)
+	defer h.ui.Close()
+	defer checkLayoutBindings(t, h.ui)
+	h.ui.SetReduceMotion(true)
+	type visit struct {
+		entry catalog.Entry
+		mark  playerview.RelatedPosition
+	}
+	var previous []visit
+	// The composition root supplies a fresh player and the saved rail
+	// position for each visit, including visits reached through Back.
+	show := func(v visit) {
+		id := NavigationID{1, h.client.sequence + 1}
+		if !h.client.AcceptOpenEntry(id, v.entry) {
+			t.Fatal("rejected visit", v.entry)
+		}
+		next := newRealHarness(t)
+		next.player.Current.Video.ID = catalog.VideoID(v.entry.ID)
+		panel := &playerview.WatchPanel{Restore: v.mark}
+		next.view.Panel = panel
+		panel.Open = func(entry catalog.Entry) error {
+			previous = append(previous, visit{v.entry, panel.Position()})
+			return h.onOpen(entry)
+		}
+		if !h.client.Mount(id, next.view) {
+			t.Fatal("rejected player", id)
+		}
+	}
+	h.onOpen = func(entry catalog.Entry) error {
+		show(visit{entry: entry})
+		return nil
+	}
+	h.client.PreviousVideo = func(id NavigationID) bool {
+		if id != h.client.navigation {
+			t.Fatal("Back used a retired visit", id)
+		}
+		if len(previous) == 0 {
+			return false
+		}
+		i := len(previous) - 1
+		v := previous[i]
+		previous = previous[:i]
+		show(v)
+		return true
+	}
+	h.client.SetRecommendations(liveGridCards(1), shellCovers{}, h.onOpen)
+	h.ui.Frame()
+	h.ui.Scroll(rect(t, h.harness, "推荐视频列表").Center(), 0, 210)
+	h.ui.Frame()
+	const origin = "推荐 05 · 作者 · 00:30"
+	before := rect(t, h.harness, origin)
+	h.ui.Resize(800, 600)
+	if !rect(t, h.harness, "推荐视频列表").Contains(rect(t, h.harness, origin).Center()) {
+		t.Fatal("compact grid lost the scrolled card")
+	}
+	h.ui.Resize(1120, 760)
+	click(t, h.harness, origin)
+
+	rails := []playerview.WatchResult{{Videos: liveGridCards(21)}, {Videos: liveGridCards(41)}}
+	var positions []float32
+	for i, rail := range rails {
+		h.client.player.Panel.Result = &rail
+		h.ui.Frame()
+		h.ui.Scroll(rect(t, h.harness, rail.Videos[0].Title+" · 作者").Center(), 0, float32(460+i*100))
+		h.ui.Frame()
+		label := rail.Videos[9].Title + " · 作者"
+		positions = append(positions, rect(t, h.harness, label).Y)
+		click(t, h.harness, label)
+		if len(previous) != i+1 || previous[i].mark.Focus != rail.Videos[9].ID {
+			t.Fatal("did not open scrolled recommendation", label)
+		}
+	}
+	for i := len(rails) - 1; i >= 0; i-- {
+		retired := h.client.navigation
+		h.ui.Key(0, gui.KeyBack)
+		if !h.client.PlayerVisible() || h.client.navigation == retired {
+			t.Fatal("Back did not mount the previous visit")
+		}
+		panel := h.client.player.Panel
+		h.client.context.Post(func() {
+			if h.client.OpenFailed(retired, catalog.Timeout, true) || h.client.Mount(retired, h.view) {
+				t.Error("retired player replaced Back destination")
+			}
+			panel.Result = &rails[i]
+		})
+		h.ui.Frame()
+		label := rails[i].Videos[9].Title + " · 作者"
+		if !h.ui.Focused(label) || rect(t, h.harness, label).Y != positions[i] {
+			t.Fatalf("Back failed to restore %s at %v", label, positions[i])
+		}
+	}
+	h.ui.Key(0, gui.KeyEscape)
+	if !h.client.RecommendationsVisible() || !h.ui.Focused(origin) || rect(t, h.harness, origin) != before {
+		t.Fatal("final Back lost the original feed card or scroll offset")
+	}
+}
+
+func TestPostedVisitCallbacksAfterScopeChange(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	defer h.ui.Close()
+	old := h.openPlayer(nil)
+	delivered := false
+	h.client.context.Post(func() {
+		delivered = true
+		if h.client.AcceptOpen(NavigationID{old.ScopeRevision, 99}) || h.client.Mount(old, h.view) ||
+			h.client.OpenFailed(old, catalog.Timeout, true) || h.client.Back(old) {
+			t.Error("revoked account changed navigation")
+		}
+	})
+	h.client.SetScope(2)
+	h.client.ShowHistory()
+	h.ui.Frame()
+	if !delivered || !h.ui.HasText("本地历史记录") || h.client.PlayerVisible() {
+		t.Fatal("late completion displaced local history")
+	}
+}
+
 func TestPosterHandoffAndReturn(t *testing.T) {
 	for _, scenario := range []string{"slow", "early picture", "immediate back", "resize", "reduce motion", "retry"} {
 		t.Run(scenario, func(t *testing.T) {

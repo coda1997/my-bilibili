@@ -455,7 +455,7 @@ func (v *View) renderList(content float32) {
 			list.AutoFocus()
 		} else if index < v.first || index >= v.last {
 			v.scroll = gui.NewScrollState()
-			list.ScrollTo(index, 0)
+			list.ScrollTo(index, style.Start)
 		}
 	}
 	list.TrackScroll(v.scroll)
@@ -465,16 +465,18 @@ func (v *View) renderList(content float32) {
 const recordActionsWidth = 3*94 + 2*8
 
 func (v *View) renderRow(content float32, ref catalog.PartRef, current *gui.Memo[history.Record]) {
-	gui.Column().Style(style.Width(content), style.PaddingY(12), style.Gap(10)).Children(func() {
-		if content >= 700 {
-			gui.Row().Style(style.Width(content), style.Gap(24), style.Align(style.Center)).Children(func() {
-				thumbnail := v.recordDetails(content-recordActionsWidth-24, current)
-				v.recordActions(recordActionsWidth, ref, current, thumbnail)
-			})
-			return
-		}
-		thumbnail := v.recordDetails(content, current)
-		v.recordActions(content, ref, current, thumbnail)
+	// Keep the same focus path when the actions move below the details.
+	var row gui.Element
+	details, actions := content, content
+	if content >= 700 {
+		row = gui.Row().Style(style.Gap(24), style.Align(style.Center))
+		details, actions = content-recordActionsWidth-24, recordActionsWidth
+	} else {
+		row = gui.Column().Style(style.Gap(10))
+	}
+	row.Style(style.Width(content), style.PaddingY(12)).Children(func() {
+		thumbnail := v.recordDetails(details, current)
+		v.recordActions(actions, ref, current, thumbnail)
 	})
 }
 

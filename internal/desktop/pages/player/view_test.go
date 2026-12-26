@@ -361,6 +361,32 @@ func TestPlayerSliderPageKeys(t *testing.T) {
 	wantCalls(t, harness, playertest.Call{Name: "seek", Value: .7})
 }
 
+func TestSeekBecomesAvailableAtFractionalDuration(t *testing.T) {
+	h := newHarness()
+	defer h.ui.Close()
+	sample := &h.player.Current.Playback
+	sample.Duration, sample.Position = 0, 0
+	h.refresh()
+	if !access(t, h, "Seek position").Disabled {
+		t.Fatal("seek enabled before the duration was known")
+	}
+	h.ui.Key(0, gui.KeyRight)
+	wantCalls(t, h)
+
+	sample.Duration, sample.Position = 300*time.Millisecond, 200*time.Millisecond
+	h.refresh()
+	if a := access(t, h, "Seek position"); a.Disabled || a.Now != .2 || a.Max != .3 {
+		t.Fatalf("wrong initial seek range: %+v", a)
+	}
+	if err := h.ui.Focus("Seek position"); err != nil {
+		t.Fatal(err)
+	}
+	h.ui.Key(0, gui.KeyPageUp)
+	h.ui.KeyRepeat(0, gui.KeyPageUp)
+	h.ui.Key(0, gui.KeyPageDown)
+	wantCalls(t, h, playertest.Call{Name: "seek", Value: .3}, playertest.Call{Name: "seek", Value: .2})
+}
+
 func TestSeekCaptureRetiresOnDurationChange(t *testing.T) {
 	harness := newHarness()
 	defer harness.ui.Close()
