@@ -149,6 +149,28 @@ Markdown links and fragments, and repository containment. It does not execute
 the semantic behavior of a skill or validate the completeness of a PR
 description.
 
+### Agent context budget
+
+`go run ./cmd/dev check` bounds repository startup text in UTF-8 bytes:
+root instructions, the `STATUS.md` introduction through the line before the
+first level-two heading (reserved once for the Claude and Copilot hooks),
+unscoped Claude and Copilot rules, and each canonical skill name and parsed
+description once. Repeated globstars like `**/**` still match the whole tree.
+Scoped rules, skill bodies, Claude mirrors, personal files such as
+`CLAUDE.local.md` and host plugins are not charged. Keep skill entrypoints under `.agents/skills/`;
+avoid a root `CLAUDE.md` or `AGENTS.override.md` masking `AGENTS.md`.
+
+Run `go test ./internal/check -count=1 -run 'TestRepositoryContextRatchet|TestWorkflow'`.
+When the total shrinks, lower `contextBudget` in [context.go](../internal/check/context.go)
+to the measured value in the same change. The repository test rejects unused
+headroom. Move detail to a scoped rule or skill body instead of raising the
+ceiling. The checker never edits files or reads home directories.
+
+For a routing change, add a temporary unique marker to the scoped rule.
+In two fresh sessions read just a matching file and an unrelated file,
+respectively. Only the matching read should reveal the marker; remove it
+before handoff. Discovery alone is not proof of injection.
+
 For template/skill changes, instantiate templates in an isolated scratch
 checkout, validate through the real CLI, and exercise a realistic workflow.
 When the skill-creator tooling is available, also run its bundled

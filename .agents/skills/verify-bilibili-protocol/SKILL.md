@@ -1,6 +1,6 @@
 ---
 name: verify-bilibili-protocol
-description: Verify Bilibili transport, account and catalog contracts offline with fakebili and probe tests. Use for adapter changes or suspected upstream schema drift.
+description: Test adapter changes or schema drift offline with fakebili and probe contracts.
 ---
 
 # Verify Bilibili protocol contracts

@@ -1,6 +1,6 @@
 ---
 name: verify-ui
-description: Verify desktop UI interaction, layout geometry and optional PNG snapshots headlessly on Linux, and identify changes needing native macOS confirmation.
+description: Check desktop UI interaction, geometry, snapshots and native macOS evidence.
 ---
 
 # Verify desktop UI

@@ -1,9 +1,12 @@
 ---
 name: verify-my-bilibili
-description: Choose focused dev verify loops and run the full offline gate or relevant native checks. Use when verifying my-bilibili changes or preparing a PR.
+description: Select offline gates, race, e2e, cross-builds and native checks for changes and PRs.
 ---
 
 # Verify my-bilibili changes
+
+Default tests use controlled fixtures: no live accounts, cookies, signed
+media URLs, private media or external calls.
 
 Check [prerequisites](../../../docs/testing.md#prerequisites) and the assigned
 acceptance criteria. Start with the relevant [offline loops](../../../docs/testing.md#focused-verification)
@@ -15,8 +18,7 @@ using `go run ./cmd/dev verify --domain <domain> --json`:
 - `playback`: [verify-playback](../verify-playback/SKILL.md) for state,
   rendering, danmaku and continuation.
 
-Rerun failed steps after fixing them, then repeat the affected domains.
-Focused passes do not replace the handoff gate.
+Require passing evidence for the affected domains and the handoff gate.
 
 **Cloud Linux / Ubuntu:** Run the [full offline suite](../../../docs/testing.md#cloud-linux-verification)
 for every change with `go run ./cmd/dev verify --domain cloud`. It runs

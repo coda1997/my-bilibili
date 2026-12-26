@@ -74,41 +74,52 @@ type pathResolution struct {
 }
 
 func Workflow(root string) (int, error) {
-	absolute, err := filepath.Abs(root)
+	files, size, err := inspectWorkflow(root)
 	if err != nil {
 		return 0, err
+	}
+	if size > contextBudget {
+		return 0, fmt.Errorf("agent context budget exceeded: %d bytes > %d; move task-specific guidance out of startup", size, contextBudget)
+	}
+	return files, nil
+}
+
+func inspectWorkflow(root string) (int, int, error) {
+	absolute, err := filepath.Abs(root)
+	if err != nil {
+		return 0, 0, err
 	}
 	resolved, err := filepath.EvalSymlinks(absolute)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	rootFS, err := os.OpenRoot(resolved)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	defer rootFS.Close()
 	paths := workflowPaths{root: rootFS, sourceRoot: absolute}
 	files, skills, err := workflowInventory(paths)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	documents := make(map[string]markdownDocument, len(files))
 	for _, file := range files {
 		data, err := paths.readFile(file)
 		if err != nil {
-			return 0, err
+			return 0, 0, err
 		}
 		documents[file] = parseMarkdownDocument(data)
 	}
 	agents, ok := documents["AGENTS.md"]
 	if !ok {
-		return 0, errors.New("workflow inventory omitted AGENTS.md")
+		return 0, 0, errors.New("workflow inventory omitted AGENTS.md")
 	}
 	if err := validateSkillRoutes(agents, skills); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if err := validateClaudeSkillMirrors(paths, skills, runtime.GOOS == "windows"); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	linkContext := &workflowLinkContext{
 		paths:       paths,
@@ -118,10 +129,11 @@ func Workflow(root string) (int, error) {
 	}
 	for _, file := range files {
 		if err := validateMarkdownLinks(linkContext, file, documents[file]); err != nil {
-			return 0, err
+			return 0, 0, err
 		}
 	}
-	return len(files), nil
+	size, err := contextBytes(paths, documents, skills)
+	return len(files), size, err
 }
 
 func workflowInventory(paths workflowPaths) ([]string, map[string]string, error) {

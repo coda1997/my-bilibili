@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "hooks": {
+    "userPromptSubmitted": [
+      {
+        "type": "command",
+        "bash": "root=$(git rev-parse --show-toplevel) && jq -c --rawfile status \"$root/STATUS.md\" 'select(.prompt | test(\"\\\\b(review|plan(ning)?|architecture|priorities|status)\\\\b|审查|评审|架构|规划|计划|优先级|现状|状态\"; \"i\")) | {additionalContext:($status | split(\"\\n## \")[0])}'"
+      }
+    ]
+  }
+}
