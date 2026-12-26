@@ -32,6 +32,11 @@ restores a saved session from Keychain. To sign in by QR code, open **账号**.
   Switch to **UP 主** to find creators by name and sort by fans or level.
   Changing search options restarts at page one using the submitted keyword.
   If there are no matches, **修改关键词** selects the original query.
+- Click a creator search result, avatar or name to open **UP 主空间** without
+  leaving the app. Scroll through up to 500 submissions. Back from a video
+  restores the list position. Sign in to select **关注** or **已关注** to
+  unfollow. If the result is uncertain, **重新核对** reads the status without
+  repeating the change.
 - Switch between **相关推荐** and **评论** without losing your reading position
   during the current video visit. Sort by **热门** or **最新** and expand
   replies inline. Sign in to like, comment or reply. **发送** or Enter sends

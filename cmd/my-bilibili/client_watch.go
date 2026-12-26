@@ -97,6 +97,22 @@ func (a *clientApplication) advanceRelated(v *clientVideo, current catalog.Video
 	v.session.CancelNextVideo()
 }
 
+func (c *clientCore) currentVisit(v *clientVideo) navigationRequest {
+	previous := *c.lastRequest
+	s := v.session.State()
+	previous.card = catalog.Summary{ID: s.Video.ID, Title: s.Video.Title, Creator: s.Video.Creator, AvatarID: s.Video.AvatarID, CoverID: s.Video.CoverID}
+	if v.player.Panel != nil {
+		previous.related = v.player.Panel.Position()
+	}
+	if s.PlaybackPart != "" {
+		previous.options = app.Options{InitialPart: s.PlaybackPart, StartAt: v.session.ReplacementPosition(), Autoplay: s.DesiredPlaying}
+		if s.Playback.State == playback.Ended {
+			previous.options.StartAt = 0
+		}
+	}
+	return previous
+}
+
 func (a *clientApplication) watchPanel(g *clientScope, v *clientVideo) *playerview.WatchPanel {
 	if a.backend.verify != nil {
 		return nil
@@ -109,16 +125,7 @@ func (a *clientApplication) watchPanel(g *clientScope, v *clientVideo) *playervi
 			if a.mounted != v || !a.shell.PlayerVisible() || !a.core.accepts(v.navigation) {
 				return catalog.Canceled
 			}
-			previous := *a.core.lastRequest
-			s := v.session.State()
-			previous.card = catalog.Summary{ID: s.Video.ID, Title: s.Video.Title, Creator: s.Video.Creator, AvatarID: s.Video.AvatarID, CoverID: s.Video.CoverID}
-			previous.related = v.player.Panel.Position()
-			if s.PlaybackPart != "" && !s.Resuming && s.ResumeError == catalog.None {
-				previous.options = app.Options{InitialPart: s.PlaybackPart, StartAt: s.Playback.Position, Autoplay: s.DesiredPlaying}
-				if s.Playback.State == playback.Ended {
-					previous.options.StartAt = 0
-				}
-			}
+			previous := a.core.currentVisit(v)
 			if err := a.core.OpenEntry(entry); err != nil {
 				return err
 			}

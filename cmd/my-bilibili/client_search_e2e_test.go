@@ -22,8 +22,6 @@ func TestFakeBiliAdvancedSearch(t *testing.T) {
 		}
 		return server.RoundTrip(r)
 	}))
-	var opened int64
-	a.shell.OpenCreator = func(id int64) error { opened = id; return nil }
 	ui := gui.NewTester(a.testView, 800, 600)
 	defer ui.Close()
 	click := func(label string) {
@@ -113,9 +111,34 @@ func TestFakeBiliAdvancedSearch(t *testing.T) {
 		t.Fatal("creator page not appended")
 	}
 	scroll()
-	click("查看Offline Studio 21的投稿")
-	if opened != s.Creators[20].ID || a.core.group.video != nil {
-		t.Fatal("creator action did not use OpenCreator")
+	const card = "查看Offline Studio 21的投稿"
+	before, ok := ui.Find(card)
+	if !ok {
+		t.Fatal("missing second-page creator")
+	}
+	click(card)
+	visit := a.shell.ActiveCreator()
+	want := s.Creators[20]
+	if visit == nil || visit.MID != want.ID || a.core.group.video != nil {
+		t.Fatal("creator search did not open the selected space")
+	}
+	waitCore(t, a.core, func() bool {
+		a.syncViews()
+		ui.Frame()
+		state := visit.State()
+		if state.ProfileError != catalog.None || state.VideoError != catalog.None {
+			t.Fatal(state.ProfileError, state.VideoError)
+		}
+		return state.Profile.MID != 0 && state.Page != nil
+	})
+	space := visit.State()
+	if !ui.HasText("UP 主空间") || space.Profile.Name != want.Name || space.Profile.Followers != want.Fans ||
+		int64(space.Page.TotalResults) != want.Videos || len(space.Page.Videos) == 0 || space.Page.Videos[0].CreatorID != want.ID {
+		t.Fatal("space does not match the selected creator", space.Profile)
+	}
+	click("返回")
+	if after, ok := ui.Find(card); !ok || after != before || a.core.group.browser.State().Options != s.Options || len(requests) != 0 {
+		t.Fatal("lost creator search position or options on return", before, after)
 	}
 	click("视频")
 	check(1, "totalrank", "0", "0", "")

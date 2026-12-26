@@ -98,6 +98,8 @@ func (a *clientApplication) wireShell() {
 	}
 	a.shell.RetryOpen = a.core.retryOpen
 	if a.backend.verify == nil {
+		a.shell.OpenCreator = a.openCreator
+		a.shell.CreatorAction = a.creatorAction
 		a.shell.SaveAction = a.saveAction
 		a.shell.LibraryAction = a.libraryAction
 		a.shell.LibraryRouteChanged = func() {
@@ -164,12 +166,12 @@ func suspendEligible(s app.State) bool {
 }
 
 func (a *clientApplication) suspend(id desktop.NavigationID, pane desktop.TemporaryPane, now time.Time) {
-	if !a.core.accepts(id) || pane != desktop.HistoryPane && pane != desktop.AccountPane && pane != desktop.SaveAccountPane {
+	if !a.core.accepts(id) || pane != desktop.HistoryPane && pane != desktop.AccountPane && pane != desktop.SaveAccountPane && pane != desktop.CreatorPane {
 		return
 	}
 	v := a.core.group.video
 	if v == nil || v.retiring || v.navigation != id || !suspendEligible(v.session.State()) || v.session.Engine() == nil {
-		if pane == desktop.SaveAccountPane {
+		if pane == desktop.SaveAccountPane || pane == desktop.CreatorPane {
 			a.shell.SuspendFailed(id)
 			return
 		}

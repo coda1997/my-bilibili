@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-21.
+Updated 2026-12-26.
 
 Favorites and history are the daily-use priorities. Further work on followed
 videos, Watch Later and other account features is P3. Windows is
@@ -15,6 +15,8 @@ recommendations, filter by duration and switch between grid and list views.
 Use **视频搜索** or the toolbar for keywords, BV/av identifiers and video links.
 Guest search can require service verification.
 
+- **Creator spaces** show a profile, counts and paginated uploads in the app.
+  Guests can browse. Signed-in viewers can follow and unfollow creators.
 - **Playback** supports HD landscape and portrait videos, part and quality
   selection, theater mode and Chinese danmaku. The player shows up to 12
   related videos and paginated hot or latest comments with expandable replies.

@@ -65,6 +65,16 @@ func visualFixture(t *testing.T, page string, size image.Point) *gui.Tester {
 	switch page {
 	case "browse":
 		// The recommendation feed is the landing page.
+	case "creator":
+		c.status.AccountPhase = account.SignedIn
+		c.status.Profile.Name = "Test UP 02"
+		c.client.ShowCreator(9, nil)
+		c.client.SetCreator(c.client.ActiveCreator(), browse.CreatorState{
+			Profile:  catalog.CreatorProfile{MID: 9, Name: "UP 作者 01", Sign: "记录旅途中的风景与美食", Followers: 12345, Following: 32},
+			Page:     &catalog.Page{Videos: visualCards()[:2], Number: 1, TotalPages: 1, TotalResults: 2},
+			SignedIn: true, Covers: shellCovers{},
+		})
+		c.ui.Frame()
 	case "catalog", "filtered", "creators":
 		if page == "filtered" {
 			c.search.state.Options = catalog.SearchOptions{Order: catalog.ByFavorites, Duration: 3, Category: 217}
@@ -129,7 +139,7 @@ func TestVisualLayout(t *testing.T) {
 		}
 	}
 	for _, size := range []image.Point{{800, 600}, {1120, 760}, {1440, 900}} {
-		for _, page := range []string{"browse", "catalog", "filtered", "creators", "empty", "history", "locked", "account", "signed-in", "player", "comments", "gallery"} {
+		for _, page := range []string{"browse", "creator", "catalog", "filtered", "creators", "empty", "history", "locked", "account", "signed-in", "player", "comments", "gallery"} {
 			name := fmt.Sprintf("%s-%dx%d", page, size.X, size.Y)
 			t.Run(name, func(t *testing.T) {
 				ui := visualFixture(t, page, size)
@@ -304,6 +314,8 @@ func checkVisualLandmarks(t *testing.T, ui *gui.Tester, page string, size image.
 		}
 	}
 	switch page {
+	case "creator":
+		require("返回", "UP 主空间", "UP 主资料", "UP 作者 01", "记录旅途中的风景与美食", "粉丝 1.2万   关注 32   投稿 2", "关注", "UP 主投稿列表", visualCardLabel(visualCards()[0]))
 	case "browse":
 		require("为你推荐", "网格视图", "列表视图", "换一换")
 		if size.X == 800 {

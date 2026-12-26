@@ -20,6 +20,7 @@ type user struct {
 	later       []int
 	history     []visit
 	engagement  [archives + 1]engagement
+	followed    [archives + 1]bool
 }
 
 func newUser(id int) *user {
