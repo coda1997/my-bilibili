@@ -3,7 +3,9 @@
 package main
 
 import (
+	"context"
 	"net/http"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -196,6 +198,123 @@ func TestFakeBiliCreatorPlayerAndGuest(t *testing.T) {
 		t.Fatal("failed QR attempt blocked public submissions", err)
 	}
 	h.wait(func() bool { return visit.State().Page.Number == 2 })
+}
+
+func TestFakeBiliCreatorRequestRetirement(t *testing.T) {
+	for _, tc := range []struct {
+		name, path string
+		action     desktop.CreatorAction
+		writes     int32
+	}{
+		{"profile", fakebili.CreatorInfo, desktop.CheckCreator, 0},
+		{"submissions", fakebili.CreatorVideos, desktop.LoadSubmissions, 0},
+		{"follow", fakebili.ModifyRelation, desktop.ToggleFollow, 1},
+	} {
+		for _, transition := range []string{"switch", "close"} {
+			t.Run(tc.name+"/"+transition, func(t *testing.T) {
+				server := offlineServer(t)
+				hold, started, release := holdResponse()
+				defer release()
+				var armed atomic.Bool
+				var writes atomic.Int32
+				var requestCtx context.Context
+				h := creatorClient(t, metricsRoundTripper(func(r *http.Request) (*http.Response, error) {
+					if r.URL.Path == fakebili.ModifyRelation {
+						writes.Add(1)
+					}
+					if r.URL.Path != tc.path || !armed.Swap(false) {
+						return server.RoundTrip(r)
+					}
+					// Let fakebili finish the operation, but deliver the response
+					// even if the original request is canceled during retirement.
+					requestCtx = r.Context()
+					resp, err := server.RoundTrip(r.Clone(t.Context()))
+					if err != nil || resp.StatusCode != http.StatusOK {
+						t.Error("expected a successful response before retirement", err)
+					}
+					hold()
+					return resp, err
+				}))
+				h.click("我的收藏")
+				h.wait(func() bool { return h.ui.HasText("Offline 2") })
+				visit := h.space()
+				c, old := h.core, h.core.group
+				mid := old.scope.VerifiedMID()
+				armed.Store(true)
+				if err := h.creatorAction(visit, tc.action); err != nil {
+					t.Fatal(err)
+				}
+				h.wait(func() bool { return channelDone(started) })
+				if err := requestCtx.Err(); err != nil {
+					t.Fatal("request already canceled before retirement", err)
+				}
+				pending := old.creator.profile
+				if tc.action == desktop.LoadSubmissions {
+					pending = old.creator.videos
+				}
+				if transition == "close" {
+					c.RequestClose(false)
+				} else {
+					controller := clientAccountController{c}
+					if err := controller.Logout(); err != nil {
+						t.Fatal(err)
+					}
+					h.wait(func() bool {
+						s := c.account.Snapshot()
+						return !s.Busy && s.Phase == account.SignedOut
+					})
+					if err := controller.Begin(); err != nil {
+						t.Fatal(err)
+					}
+					h.wait(func() bool {
+						s := c.account.Snapshot()
+						return !s.Busy && s.Phase == account.SignedIn
+					})
+				}
+				waitCore(t, c, func() bool { return requestCtx.Err() != nil })
+				h.syncViews()
+				if requestCtx.Err() != context.Canceled || channelDone(pending.done) || h.shell.ActiveCreator() != nil {
+					t.Fatal("retirement did not cancel and detach the blocked request", requestCtx.Err())
+				}
+				if transition == "close" {
+					if c.closed || c.PendingOwners() == 0 || !slices.Contains(c.ownerChannels(), (<-chan struct{})(pending.done)) {
+						t.Fatal("close abandoned the blocked creator worker")
+					}
+					release()
+					waitCore(t, c, func() bool { return c.closed })
+					if c.PendingOwners() != 0 {
+						t.Fatal("creator worker outlived shutdown")
+					}
+				} else {
+					if c.group != old || !old.retiring {
+						t.Fatal("rebound before the retired creator worker exited")
+					}
+					release()
+					h.wait(func() bool { return h.scope != nil && h.scope != old })
+					if h.scope.scope.VerifiedMID() == mid || h.shell.ActiveCreator() != nil {
+						t.Fatal("replacement account retained the retired visit")
+					}
+					if err := h.openCreator(visit.MID); err != nil {
+						t.Fatal(err)
+					}
+					h.wait(func() bool { return !h.scope.creator.busy() })
+					if h.creatorAction(visit, desktop.ToggleFollow) != catalog.Canceled {
+						t.Fatal("old visit could follow on behalf of the replacement account")
+					}
+					s := h.shell.ActiveCreator().State()
+					if !s.SignedIn || s.Profile.MID != visit.MID || s.Profile.Followed || s.Page == nil || s.Page.Number != 1 || len(s.Page.Videos) != 20 {
+						t.Fatal("replacement account inherited stale creator data", s)
+					}
+				}
+				if !channelDone(pending.done) {
+					t.Fatal("creator worker outlived its scope")
+				}
+				if pending.code != catalog.Canceled || writes.Load() != tc.writes {
+					t.Fatal("retired request was accepted or replayed", pending.code, writes.Load())
+				}
+			})
+		}
+	}
 }
 
 func TestFakeBiliCreatorUncertainFollowAcrossVisits(t *testing.T) {
