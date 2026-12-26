@@ -1,0 +1,251 @@
+package desktop
+
+import (
+	"fmt"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	gui "github.com/egoist/mygo/ui"
+	"my-bilibili/internal/catalog"
+	"my-bilibili/internal/desktop/design/gallery"
+	"my-bilibili/internal/desktop/pages/browse"
+	playerview "my-bilibili/internal/desktop/pages/player"
+)
+
+func visualFixture(t *testing.T, page string, size image.Point) *gui.Tester {
+	t.Helper()
+	if page == "gallery" {
+		ui := gui.NewTester(gallery.Render, float32(size.X), float32(size.Y))
+		t.Cleanup(ui.Close)
+		return ui
+	}
+	c := newClientHarness(t, size.X, size.Y)
+	t.Cleanup(c.ui.Close)
+	c.client.LibraryAction = func(browse.State, browse.Action) error { return nil }
+	c.search.state.Query = "旅行"
+	c.search.state.Results = liveGridCards(1)[:1]
+	c.client.SetRecommendationFeed(1, catalog.RecommendationState{
+		Phase: catalog.RecommendationReady, Videos: liveGridCards(1)[:4],
+	}, true, "", shellCovers{}, func(catalog.Entry) error { return nil }, func(uint64, uint64) error { return nil }, nil)
+	c.ui.Frame()
+	switch page {
+	case "browse":
+		// The recommendation feed is the landing page.
+	case "catalog":
+		click(t, c.harness, "视频搜索")
+		c.ui.Key(0, gui.KeyEscape)
+	case "history":
+		click(t, c.harness, "历史")
+	case "account":
+		click(t, c.harness, "账号")
+	case "player":
+		c.view.Panel = &playerview.WatchPanel{Result: &playerview.WatchResult{}}
+		c.openPlayer(c.view)
+	default:
+		t.Fatalf("unknown visual fixture %q", page)
+	}
+	c.ui.MoveTo(gui.Point{}) // Keep hover effects and delayed tooltips out of the snapshots.
+	return c.ui
+}
+
+// Set BILI_UI_SNAPSHOT_DIR to an absolute directory to inspect every audited frame.
+func TestVisualLayout(t *testing.T) {
+	dir := os.Getenv("BILI_UI_SNAPSHOT_DIR")
+	if dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, size := range []image.Point{{800, 600}, {1120, 760}, {1440, 900}} {
+		for _, page := range []string{"browse", "catalog", "history", "account", "player", "gallery"} {
+			name := fmt.Sprintf("%s-%dx%d", page, size.X, size.Y)
+			t.Run(name, func(t *testing.T) {
+				ui := visualFixture(t, page, size)
+				means := map[string]float64{}
+				for _, mode := range []struct {
+					name  string
+					dark  bool
+					prefs gui.Preferences
+				}{
+					{"light", false, gui.Preferences{}},
+					{"dark", true, gui.Preferences{}},
+					{"opaque", false, gui.Preferences{ReduceTransparency: true}},
+					{"high-contrast", true, gui.Preferences{HighContrast: true}},
+				} {
+					t.Run(mode.name, func(t *testing.T) {
+						ui.SetDark(mode.dark)
+						ui.SetPreferences(mode.prefs)
+						ui.Advance(300 * time.Millisecond)
+						img := ui.Image()
+						if dir != "" {
+							writeSnapshot(t, filepath.Join(dir, name+"-"+mode.name+".png"), img)
+						}
+						checkVisualLayout(t, ui, page, size)
+						means[mode.name] = frameLuma(t, img, size)
+						if page == "gallery" {
+							checkGalleryMaterial(t, ui, img, mode.prefs)
+						}
+					})
+				}
+				if len(means) == 4 && min(means["light"], means["opaque"])-max(means["dark"], means["high-contrast"]) < 40 {
+					t.Errorf("insufficient light/dark separation (0–255): %v", means)
+				}
+			})
+		}
+	}
+}
+
+func checkVisualLayout(t *testing.T, ui *gui.Tester, page string, size image.Point) {
+	// Fixtures fit without scrolling. Only compare leaves: containers such as
+	// the result list and the video surface intentionally enclose controls.
+	var leaves []gui.AccessInfo
+	nodes := ui.AccessAll()
+	count := make(map[string]int)
+	for _, a := range nodes {
+		count[a.Name]++
+	}
+	for _, a := range nodes {
+		switch a.Role {
+		case gui.RoleText:
+			if a.Name == "" {
+				continue
+			}
+		case gui.RoleButton, gui.RoleTab, gui.RoleMenuButton, gui.RoleSlider, gui.RoleComboBox, gui.RoleTextField, gui.RoleSwitch, gui.RoleCheckBox:
+			if a.Bounds.W < 28 || a.Bounds.H < 28 {
+				t.Errorf("%q hit target below 28×28: %v", a.Name, a.Bounds)
+			}
+		default:
+			continue
+		}
+		r := a.Bounds
+		if a.Offscreen || !(r.W > 0 && r.H > 0 && r.X >= 0 && r.Y >= 0 && r.X+r.W <= float32(size.X) && r.Y+r.H <= float32(size.Y)) {
+			t.Errorf("%q missing or outside %v: %v", a.Name, size, r)
+		}
+		// Find returns the first match before clipping. A spinner and its
+		// caption can share a name. Allow fractional DIP rounding in grids.
+		if count[a.Name] == 1 {
+			box, ok := ui.Find(a.Name)
+			if !ok || box.W-r.W > .01 || box.H-r.H > .01 {
+				t.Errorf("%q clipped: %v visible %v", a.Name, box, r)
+			}
+		}
+		for _, other := range leaves {
+			if overlap := a.Bounds.Intersect(other.Bounds); overlap.W > .01 && overlap.H > .01 {
+				t.Errorf("%q %v overlaps %q %v", a.Name, a.Bounds, other.Name, other.Bounds)
+			}
+		}
+		leaves = append(leaves, a)
+	}
+	checkVisualLandmarks(t, ui, page, size)
+}
+
+func checkVisualLandmarks(t *testing.T, ui *gui.Tester, page string, size image.Point) {
+	require := func(names ...string) {
+		t.Helper()
+		for _, name := range names {
+			if a, ok := ui.AccessNamed(name); !ok || a.Offscreen || a.Bounds.Empty() {
+				t.Errorf("missing visible %q", name)
+			}
+		}
+	}
+	if page != "gallery" {
+		require("切换侧栏", toolbarLabel, "搜索", "历史", "账号")
+		if page != "player" {
+			require("推荐", "视频搜索", "关注动态", "稍后再看", "我的收藏")
+		}
+	}
+	switch page {
+	case "browse":
+		require("为你推荐", "网格视图", "列表视图", "换一换", "推荐 01 · 作者 · 00:30", "推荐 04 · 作者 · 00:30")
+		if size.X == 800 {
+			require("全部时长")
+		} else {
+			require("全部", "10 分钟内", "10–30 分钟", "30 分钟以上")
+		}
+	case "catalog":
+		require("搜索视频", "「旅行」", "全部", "10 分钟内", "10–30 分钟", "30 分钟以上", "综合", "最新", "播放量", "播放视频", "加载下一页")
+	case "history":
+		require("历史记录", "本机", "B 站", "本地历史记录", "清空历史记录…", "继续播放", "从头播放", "删除记录…")
+	case "account":
+		require("我的账号", "登录哔哩哔哩", "开始扫码登录", "关闭面板")
+	case "player":
+		require("返回", "视频画面", "测试视频", "00:01 / 00:10", "分集", "相关推荐", "评论")
+		picture, _ := ui.Find("视频画面")
+		for _, label := range []string{"播放进度", "播放", "下一集", "播放速度", "切换弹幕", "弹幕设置", "画质", "静音", "音量", "剧场模式", "全屏"} {
+			control, ok := ui.AccessNamed(label)
+			r := control.Bounds
+			if !ok || r.Empty() || r.Intersect(picture) != r {
+				t.Errorf("%q %v missing or outside picture %v", label, r, picture)
+			}
+		}
+	case "gallery":
+		require("组件预览", "按钮与选择", "确认", "取消", "删除", "刷新", "网格", "列表", "启用操作", "自动播放", "标题", "搜索视频", "音量", "画质", "控制栏", "更多", "对话框", "显示提示")
+	}
+}
+
+func frameLuma(t *testing.T, img *image.RGBA, size image.Point) float64 {
+	if img.Bounds().Size() != size {
+		t.Fatalf("frame size %v, want %v", img.Bounds(), size)
+	}
+	var sum, squares, count float64
+	for y := 0; y < size.Y; y += 4 {
+		for x := 0; x < size.X; x += 4 {
+			c := img.RGBAAt(x, y)
+			luma := float64(299*int(c.R)+587*int(c.G)+114*int(c.B)) / 1000
+			sum += luma
+			squares += luma * luma
+			count++
+		}
+	}
+	mean := sum / count
+	variance := squares/count - mean*mean
+	// Require a standard deviation of at least 5 levels on a 0–255 scale.
+	if variance < 25 {
+		t.Errorf("nearly blank frame: luminance variance %.1f", variance)
+	}
+	return mean
+}
+
+func checkGalleryMaterial(t *testing.T, ui *gui.Tester, img *image.RGBA, prefs gui.Preferences) {
+	// The gallery shows the volume slider over a horizontal gradient. Sample
+	// the backing above the track and the unfilled track beyond the 65% thumb.
+	r, ok := ui.Find("音量")
+	if !ok {
+		t.Fatal("missing gallery volume slider")
+	}
+	green := func(x, y float32) int {
+		return int(img.RGBAAt(int(r.X+x*r.W), int(r.Y+y*r.H)).G)
+	}
+	right := green(.85, .2)
+	gradient := right - green(.15, .2)
+	if prefs.ReduceTransparency || prefs.HighContrast {
+		if gradient < -5 || gradient > 5 {
+			t.Errorf("opaque control bar still shows the gradient: delta %d", gradient)
+		}
+	} else if gradient < 15 {
+		t.Errorf("translucent control bar lost the gradient: delta %d", gradient)
+	}
+	if contrast := green(.85, .5) - right; prefs.HighContrast && contrast < 110 {
+		t.Errorf("high-contrast slider track too close to its backing: delta %d", contrast)
+	}
+}
+
+func writeSnapshot(t *testing.T, path string, img image.Image) {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = png.Encode(f, img)
+	closeErr := f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closeErr != nil {
+		t.Fatal(closeErr)
+	}
+}
