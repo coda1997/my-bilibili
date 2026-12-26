@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -128,8 +129,24 @@ func fixtureAPI(t *testing.T, mutate func(*http.Request) (*http.Response, error)
 			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(""))}, nil
 		case "/x/web-interface/archive/related":
 			return jsonResponse([]byte(`{"code":0,"data":[]}`)), nil
+		case "/x/web-interface/archive/relation":
+			if req.URL.RawQuery != "aid=1" || !strings.Contains(req.Header.Get("Cookie"), testSessdata) {
+				t.Error("relation requires the selected archive and signed-in scope")
+			}
+			return jsonResponse([]byte(`{"code":0,"data":{"like":true,"coin":2,"favorite":true}}`)), nil
 		case "/x/v2/reply":
-			return jsonResponse(envelope(map[string]any{"replies": []any{}})), nil
+			return jsonResponse([]byte(`{"code":0,"data":{"page":{"num":1,"count":1,"size":20},"replies":[{
+				"oid":1,"rpid":987654321,"root":0,"parent":0,"mid":1234567890123,"ctime":1770000000,
+				"like":12345,"action":1,"rcount":1,"member":{"uname":"PRIVATE_AUTHOR"},"content":{"message":"PRIVATE_COMMENT"}
+			}]}}`)), nil
+		case "/x/v2/reply/reply":
+			if req.URL.RawQuery != "oid=1&pn=1&ps=10&root=987654321&type=1" {
+				t.Error("unexpected reply query")
+			}
+			return jsonResponse([]byte(`{"code":0,"data":{"page":{"num":1,"count":1,"size":10},"replies":[{
+				"oid":1,"rpid":987654322,"root":987654321,"parent":987654321,"mid":1234567890123,"ctime":1770000000,
+				"like":0,"action":0,"rcount":0,"member":{"uname":"PRIVATE_AUTHOR"},"content":{"message":"PRIVATE_REPLY"}
+			}]}}`)), nil
 		case "/x/polymer/web-dynamic/v1/feed/all":
 			return jsonResponse(envelope(map[string]any{"items": []any{}, "has_more": false, "offset": ""})), nil
 		case "/x/web-interface/history/cursor":
@@ -203,7 +220,7 @@ func TestExecuteGuestAndSignedReadOnlyReports(t *testing.T) {
 			for _, item := range results {
 				found[item.Route] = item
 			}
-			for _, route := range []string{"Nav", "Recommendations", "Search", "Detail", "PlayURL", "DanmakuSegment", "Related", "Comments"} {
+			for _, route := range []string{"Nav", "Recommendations", "Search", "Detail", "PlayURL", "DanmakuSegment", "Related", "Comments", "CommentPage", "CommentReplies"} {
 				if found[route].Status != "pass" {
 					t.Errorf("%s status = %s (%s)", route, found[route].Status, found[route].Error)
 				}
@@ -220,19 +237,136 @@ func TestExecuteGuestAndSignedReadOnlyReports(t *testing.T) {
 				}
 			}
 			if signedIn {
-				for _, route := range []string{"LibraryAccount", "Following", "CloudHistory", "WatchLater", "FavoriteFolders", "FavoriteVideos"} {
+				for _, route := range []string{"Relation", "LibraryAccount", "Following", "CloudHistory", "WatchLater", "FavoriteFolders", "FavoriteVideos"} {
 					if found[route].Status != "pass" {
 						t.Errorf("%s status = %s (%s)", route, found[route].Status, found[route].Error)
 					}
 				}
 			} else {
-				for _, route := range []string{"LibraryAccount", "Following", "CloudHistory", "WatchLater", "FavoriteFolders", "FavoriteVideos"} {
+				if slices.Contains(api.methodList(), "GET /x/web-interface/archive/relation") {
+					t.Fatal("guest requested account relation")
+				}
+				for _, route := range []string{"Relation", "LibraryAccount", "Following", "CloudHistory", "WatchLater", "FavoriteFolders", "FavoriteVideos"} {
 					if found[route].Status != "skipped" {
 						t.Errorf("%s should be skipped for guests: %+v", route, found[route])
 					}
 				}
 			}
 		})
+	}
+}
+
+func TestReadOnlyTransportBlocksWritesBeforeDispatch(t *testing.T) {
+	rt := readOnlyTransport{roundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("write reached the network transport")
+		return nil, nil
+	})}
+	if _, err := rt.RoundTrip(&http.Request{Method: http.MethodPost}); err == nil {
+		t.Fatal("accepted POST")
+	}
+}
+
+func TestSearchRefusalStillProbesPublicRecommendation(t *testing.T) {
+	recommendations, err := os.ReadFile("../../internal/adapters/bilibili/fakebili/testdata/contracts/recommendations.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var selected string
+	api := fixtureAPI(t, func(req *http.Request) (*http.Response, error) {
+		switch req.URL.Path {
+		case "/x/web-interface/wbi/index/top/feed/rcmd":
+			return jsonResponse(recommendations), nil
+		case "/x/web-interface/wbi/search/type":
+			return jsonResponse([]byte(`{"code":-412,"data":{}}`)), nil
+		case "/x/web-interface/view":
+			selected = req.URL.Query().Get("bvid")
+		}
+		return nil, nil
+	})
+	results, err := execute(t.Context(), options{query: defaultQuery}, dependencies{roundTripper: api})
+	if err != nil || selected != "BV0000000001" || findResult(results, "Search").Error != "verification-required" ||
+		findResult(results, "CommentPage").Status != "pass" {
+		t.Fatalf("search refusal handling: %v, %v", results, err)
+	}
+}
+
+func TestCommentProbeUsesBothSortsAndFollowsContinuations(t *testing.T) {
+	var calls []string
+	api := fixtureAPI(t, func(req *http.Request) (*http.Response, error) {
+		q := req.URL.Query()
+		switch req.URL.Path {
+		case "/x/v2/reply":
+			signed := strings.Contains(req.Header.Get("Cookie"), testSessdata)
+			calls = append(calls, fmt.Sprintf("sort=%s page=%s signed=%t", q.Get("sort"), q.Get("pn"), signed))
+			if !signed {
+				return jsonResponse([]byte(`{"code":0,"data":{"replies":null}}`)), nil
+			}
+			if q.Get("pn") == "1" {
+				return jsonResponse([]byte(`{"code":0,"data":{"page":{"num":1,"count":21},"replies":null}}`)), nil
+			}
+			if q.Get("sort") == "2" {
+				return jsonResponse([]byte(`{"code":0,"data":{"page":{"num":2,"count":21},"replies":null}}`)), nil
+			}
+			return jsonResponse([]byte(`{"code":0,"data":{"page":{"num":2,"count":21},"replies":[
+				{"oid":1,"rpid":7,"mid":1,"ctime":1,"rcount":11,"member":{"uname":"A"},"content":{"message":"B"}}]}}`)), nil
+		case "/x/v2/reply/reply":
+			calls = append(calls, "root="+q.Get("root")+" page="+q.Get("pn"))
+			if q.Get("pn") == "1" {
+				return jsonResponse([]byte(`{"code":0,"data":{"page":{"num":1,"count":11},"replies":null}}`)), nil
+			}
+			return jsonResponse([]byte(`{"code":0,"data":{"page":{"num":2,"count":11},"replies":null}}`)), nil
+		}
+		return nil, nil
+	})
+	results, err := execute(t.Context(), options{signedIn: true, query: defaultQuery}, dependencies{roundTripper: api, store: store()})
+	want := []string{"sort=2 page=1 signed=false", "sort=2 page=1 signed=true", "sort=2 page=2 signed=true",
+		"sort=0 page=1 signed=true", "sort=0 page=2 signed=true", "root=7 page=1", "root=7 page=2"}
+	if err != nil || reportExitCode(results) != 0 || !slices.Equal(calls, want) {
+		t.Fatalf("comment reads: %v, %v, %v", calls, results, err)
+	}
+}
+
+func TestCommentProbeSkipReasons(t *testing.T) {
+	for _, tc := range []struct{ name, data, status, reason string }{
+		{"empty", `{"page":{"count":0,"num":1},"replies":null}`, "pass", "no-replies-in-sampled-pages"},
+		{"wrong page", `{"page":{"count":1,"num":2},"replies":null}`, "fail", "comment-page-unavailable"},
+		{"missing metadata", `{"page":{"count":1},"replies":[{"oid":1,"rpid":1,"member":{"uname":"A"},"content":{"message":"B"}}]}`, "fail", "comment-page-unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := fixtureAPI(t, func(req *http.Request) (*http.Response, error) {
+				if req.URL.Path == "/x/v2/reply" {
+					return jsonResponse([]byte(`{"code":0,"data":` + tc.data + `}`)), nil
+				}
+				return nil, nil
+			})
+			results, err := execute(t.Context(), options{query: defaultQuery}, dependencies{roundTripper: api})
+			replies := findResult(results, "CommentReplies")
+			if err != nil || findResult(results, "CommentPage").Status != tc.status || replies.Status != "skipped" ||
+				replies.Error != tc.reason || slices.Contains(api.methodList(), "GET /x/v2/reply/reply") {
+				t.Fatalf("unexpected probe results: %v, %v", results, err)
+			}
+		})
+	}
+}
+
+func TestGuestCommentPreviewStillChecksLatestAndReplies(t *testing.T) {
+	var latest bool
+	api := fixtureAPI(t, func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/x/v2/reply" {
+			if req.URL.Query().Get("sort") == "2" && req.URL.Query().Get("pn") == "1" {
+				return jsonResponse([]byte(`{"code":0,"data":{"page":{"num":1,"count":21},"replies":[
+					{"oid":1,"rpid":987654321,"mid":1,"ctime":1,"rcount":1,"member":{"uname":"A"},"content":{"message":"B"}}]}}`)), nil
+			}
+			latest = req.URL.Query().Get("sort") == "0"
+			return jsonResponse([]byte(`{"code":0,"data":{"page":{"num":0,"size":0,"count":0,"acount":0},"replies":null}}`)), nil
+		}
+		return nil, nil
+	})
+	results, err := execute(t.Context(), options{query: defaultQuery}, dependencies{roundTripper: api})
+	got := findResult(results, "CommentPage")
+	if err != nil || !latest || got.Status != "skipped" || got.Error != "login-required" ||
+		findResult(results, "CommentReplies").Status != "pass" || reportExitCode(results) != 0 {
+		t.Fatalf("guest boundary: %v, %v", results, err)
 	}
 }
 
@@ -246,7 +380,9 @@ func TestRunReportAndRecordedFixturesDoNotLeakPrivateData(t *testing.T) {
 	if exit != 0 {
 		t.Fatalf("probe exit %d: %s", exit, stderr.String())
 	}
-	for _, private := range []string{testSessdata, testBuvid, testNickname, "1234567890123", "PRIVATE_MEDIA_SIGN", "avatar.example.test"} {
+	secrets := []string{testSessdata, testBuvid, testNickname, "1234567890123", "PRIVATE_MEDIA_SIGN", "avatar.example.test",
+		"PRIVATE_AUTHOR", "PRIVATE_COMMENT", "PRIVATE_REPLY", "98765432", "1770000000"}
+	for _, private := range secrets {
 		if strings.Contains(stdout.String(), private) {
 			t.Fatalf("report leaked %q", private)
 		}
@@ -264,7 +400,7 @@ func TestRunReportAndRecordedFixturesDoNotLeakPrivateData(t *testing.T) {
 		if err != nil {
 			t.Fatal("cannot read fixture")
 		}
-		for _, private := range []string{testSessdata, testBuvid, testNickname, "1234567890123", "PRIVATE_MEDIA_SIGN", "avatar.example.test"} {
+		for _, private := range secrets {
 			if bytes.Contains(data, []byte(private)) {
 				t.Fatalf("fixture %s leaked %q", entry.Name(), private)
 			}
@@ -370,14 +506,14 @@ func TestSignedInWithoutStoredSessionReportsFailuresWithoutLibraryRequests(t *te
 	if err != nil {
 		t.Fatal("missing session should be reported")
 	}
-	for _, route := range []string{"LibraryAccount", "Following", "CloudHistory", "WatchLater", "FavoriteFolders", "FavoriteVideos"} {
+	for _, route := range []string{"Relation", "LibraryAccount", "Following", "CloudHistory", "WatchLater", "FavoriteFolders", "FavoriteVideos"} {
 		got := findResult(results, route)
 		if got.Status != "fail" || got.Error != "session-missing" {
 			t.Errorf("%s status = %s (%s)", route, got.Status, got.Error)
 		}
 	}
 	for _, request := range api.methodList() {
-		if strings.Contains(request, "/x/polymer/") || strings.Contains(request, "/history/") || strings.Contains(request, "/fav/") {
+		if strings.Contains(request, "/x/polymer/") || strings.Contains(request, "/history/") || strings.Contains(request, "/fav/") || strings.Contains(request, "/archive/relation") {
 			t.Fatalf("signed-in request issued without an existing session: %s", request)
 		}
 	}

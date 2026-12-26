@@ -40,11 +40,36 @@ func syntheticContract(value any) bool {
 	switch v := value.(type) {
 	case map[string]any:
 		for key, child := range v {
+			if !contractField(key) {
+				return false
+			}
 			switch key {
 			case "b_3", "b_4", "b_nut", "v_voucher":
 				return false
+			case "size":
+				if child != json.Number("10") && child != json.Number("20") {
+					return false
+				}
+				continue
+			case "root":
+				// A thread carries the root object; rows carry its numeric ID.
+				if _, object := child.(map[string]any); !object && child != json.Number("0") && child != json.Number("1") {
+					return false
+				}
+			case "rpid", "parent", "rcount", "action", "num", "acount", "coin":
+				if child != json.Number("0") && child != json.Number("1") && child != json.Number("2") {
+					return false
+				}
+			case "ctime":
+				if child != json.Number("1700000000") {
+					return false
+				}
+			case "like", "favorite":
+				if _, flag := child.(bool); !flag && child != json.Number("0") && child != json.Number("1") && child != json.Number("7") {
+					return false
+				}
 			}
-			if !contractField(key) || !syntheticContract(child) {
+			if !syntheticContract(child) {
 				return false
 			}
 		}

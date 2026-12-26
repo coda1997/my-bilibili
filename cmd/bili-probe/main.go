@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	probeBudget   = 10 * time.Second
+	probeBudget   = 30 * time.Second
 	probeDeadline = 2500 * time.Millisecond
 	defaultBV     = "BV1xx411c7mD"
 	defaultQuery  = "猫"
@@ -51,6 +51,18 @@ type report struct {
 type dependencies struct {
 	roundTripper http.RoundTripper
 	store        account.Store
+}
+
+type readOnlyTransport struct{ next http.RoundTripper }
+
+func (rt readOnlyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method != http.MethodGet {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, errors.New("probe only permits GET")
+	}
+	return rt.next.RoundTrip(req)
 }
 
 func main() {
@@ -145,7 +157,7 @@ func transportRoundTripper() http.RoundTripper {
 }
 
 func execute(parent context.Context, o options, deps dependencies) ([]result, error) {
-	service := transport.New(deps.roundTripper)
+	service := transport.New(readOnlyTransport{deps.roundTripper})
 	defer func() {
 		service.Close()
 		<-service.Done()
@@ -188,21 +200,27 @@ func execute(parent context.Context, o options, deps dependencies) ([]result, er
 	catalogClient := catalog.New(scope, nil)
 	defer catalogClient.Close()
 
-	results := make([]result, 0, 15)
-	add := func(name string, fn func(context.Context) error) {
+	results := make([]result, 0, 18)
+	timed := func(name string, limit time.Duration, fn func(context.Context) error) {
 		if ctx.Err() != nil {
 			results = append(results, result{Route: name, Status: "skipped", Error: "budget-exhausted"})
 			return
 		}
 		started := time.Now()
-		routeCtx, stop := context.WithTimeout(ctx, probeDeadline)
+		routeCtx, stop := context.WithTimeout(ctx, limit)
 		err := fn(routeCtx)
 		stop()
 		item := result{Route: name, Status: "pass", DurationMS: time.Since(started).Milliseconds(), Error: "none"}
 		if err != nil {
 			item.Status, item.Error = "fail", classify(err)
+			if !signedActive && name == "CommentPage" && err == domain.LoginRequired {
+				item.Status = "skipped"
+			}
 		}
 		results = append(results, item)
+	}
+	add := func(name string, fn func(context.Context) error) {
+		timed(name, probeDeadline, fn)
 	}
 	skip := func(name, reason string) {
 		results = append(results, result{Route: name, Status: "skipped", Error: reason})
@@ -212,25 +230,24 @@ func execute(parent context.Context, o options, deps dependencies) ([]result, er
 		_, err := scope.JSON(ctx, transport.Nav, nil)
 		return err
 	})
+	chosenBV := defaultBV
 	add("Recommendations", func(ctx context.Context) error {
-		_, err := catalogClient.Recommendations(ctx, 1)
+		items, err := catalogClient.Recommendations(ctx, 1)
+		if err == nil && len(items) > 0 {
+			chosenBV = string(items[0].ID)
+		}
 		return err
 	})
-	var searchBV string
 	add("Search", func(ctx context.Context) error {
 		page, err := catalogClient.Search(ctx, o.query, 1)
 		if err == nil && len(page.Videos) > 0 {
-			searchBV = string(page.Videos[0].ID)
+			chosenBV = string(page.Videos[0].ID)
 		}
 		return err
 	})
 
-	chosenBV := o.bvid
-	if chosenBV == "" {
-		chosenBV = searchBV
-		if chosenBV == "" {
-			chosenBV = defaultBV
-		}
+	if o.bvid != "" {
+		chosenBV = o.bvid
 	}
 	entry, _ := domain.ParseEntry(chosenBV)
 	var video domain.Video
@@ -290,22 +307,68 @@ func execute(parent context.Context, o options, deps dependencies) ([]result, er
 			_, err := catalogClient.Comments(ctx, video.ArchiveID)
 			return err
 		})
+		var root, replyCount int64
+		pagesOK := false
+		timed("CommentPage", 4*probeDeadline, func(ctx context.Context) error {
+			var limited error
+			for _, sort := range []domain.CommentSort{domain.Hot, domain.Latest} {
+				err := probePages(ctx, func(ctx context.Context, page int) (domain.CommentPage, error) {
+					return catalogClient.CommentPage(ctx, video.ArchiveID, page, sort)
+				}, func(c domain.Comment) {
+					if c.ReplyCount > replyCount {
+						root, replyCount = c.ID, c.ReplyCount
+					}
+				})
+				if !signedActive && err == domain.LoginRequired {
+					limited = err
+					continue
+				}
+				if err != nil {
+					return err
+				}
+			}
+			pagesOK = limited == nil
+			return limited
+		})
+		switch {
+		case root != 0:
+			timed("CommentReplies", 2*probeDeadline, func(ctx context.Context) error {
+				return probePages(ctx, func(ctx context.Context, page int) (domain.CommentPage, error) {
+					return catalogClient.CommentReplies(ctx, video.ArchiveID, root, page)
+				}, nil)
+			})
+		case !pagesOK:
+			skip("CommentReplies", "comment-page-unavailable")
+		default:
+			skip("CommentReplies", "no-replies-in-sampled-pages")
+		}
 	} else {
 		skip("Related", "detail-unavailable")
 		skip("Comments", "detail-unavailable")
+		skip("CommentPage", "detail-unavailable")
+		skip("CommentReplies", "detail-unavailable")
 	}
 
+	signedRoutes := []string{"Relation", "LibraryAccount", "Following", "CloudHistory", "WatchLater", "FavoriteFolders", "FavoriteVideos"}
 	if !o.signedIn {
-		for _, route := range []string{"LibraryAccount", "Following", "CloudHistory", "WatchLater", "FavoriteFolders", "FavoriteVideos"} {
+		for _, route := range signedRoutes {
 			skip(route, "signed-in-not-requested")
 		}
 		return results, nil
 	}
 	if !signedActive {
-		for _, route := range []string{"LibraryAccount", "Following", "CloudHistory", "WatchLater", "FavoriteFolders", "FavoriteVideos"} {
+		for _, route := range signedRoutes {
 			results = append(results, result{Route: route, Status: "fail", Error: classify(sessionErr)})
 		}
 		return results, nil
+	}
+	if detailOK {
+		add("Relation", func(ctx context.Context) error {
+			_, err := catalogClient.Relation(ctx, video.ArchiveID)
+			return err
+		})
+	} else {
+		skip("Relation", "detail-unavailable")
 	}
 	add("LibraryAccount", func(ctx context.Context) error {
 		_, err := scope.JSON(ctx, transport.LibraryAccount, nil)
@@ -342,6 +405,31 @@ func execute(parent context.Context, o options, deps dependencies) ([]result, er
 		})
 	}
 	return results, nil
+}
+
+// Follow at most one continuation per sort or thread. The display decoder
+// tolerates missing metadata, but a nonempty live sample must exercise it.
+func probePages(ctx context.Context, read func(context.Context, int) (domain.CommentPage, error), visit func(domain.Comment)) error {
+	for n := 1; n <= 2; n++ {
+		pageCtx, cancel := context.WithTimeout(ctx, probeDeadline)
+		page, err := read(pageCtx, n)
+		cancel()
+		if err != nil {
+			return err
+		}
+		for _, c := range page.Comments {
+			if page.TotalCount == 0 || c.AuthorID == 0 || c.Published == 0 {
+				return domain.InvalidResponse
+			}
+			if visit != nil {
+				visit(c)
+			}
+		}
+		if !page.HasMore {
+			break
+		}
+	}
+	return nil
 }
 
 func classify(err error) string {

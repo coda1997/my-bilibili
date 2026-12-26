@@ -34,7 +34,10 @@
     },
     "stat": {
       "aid": 1,
+      "coin": 2,
       "danmaku": 0,
+      "favorite": 1,
+      "like": 7,
       "view": 0
     },
     "state": 0,

@@ -137,6 +137,14 @@ through the production adapters. The field names and types come from a
 read-only probe; account, video, cursor, media and display values are synthetic.
 The tests use fakebili for request validation and never need a real login.
 
+The GET-only probe keeps the anonymous `Comments` check and samples up to two
+pages each of hot and latest comments, then up to two pages of one thread.
+`CommentPage` reports `skipped` with `login-required` if the guest preview
+does not allow a complete check. `CommentReplies` can still run from a hot
+preview; it reports a separate skip if no sampled root has replies.
+Only `-signed-in` checks the viewer's archive `Relation`. The network budget
+is 30 seconds after local session restore.
+
 For a [separately approved local recording](docs/testing.md#live-bilibili-checks),
 use a fresh private directory outside the checkout. `bili-probe -record-dir`
 retains only known contract fields, at most three entries per array and the

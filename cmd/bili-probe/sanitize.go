@@ -27,6 +27,8 @@ func contractField(key string) bool {
 		"dash", "video", "audio", "bandwidth", "codecs", "codecid", "width", "height",
 		"mimeType", "mime_type", "baseUrl", "base_url", "play_url",
 		"replies", "member", "avatar", "content", "list", "items", "has_more",
+		"num", "size", "acount", "rpid", "root", "parent", "ctime", "rcount",
+		"action", "like", "favorite", "coin",
 		"offset", "modules", "module_author", "module_dynamic", "major", "archive",
 		"pub_ts", "duration_text", "cover", "history", "business", "author_name",
 		"author_mid", "author_face", "view_at", "cursor", "max", "progress", "state",
