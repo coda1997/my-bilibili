@@ -23,8 +23,13 @@ These instructions supplement the root `AGENTS.md`.
 - Check that default tests stay offline using controlled fixtures (no live
   accounts, cookies, signed media URLs, private media, or external network
   calls).
-- Do not infer native macOS UI, playback, packaging, or Windows runtime success
-  from compilation alone.
+- Compare [cloud Linux evidence](../docs/testing.md#cloud-linux-verification)
+  with the full offline suite. Native macOS UI, playback, packaging and Windows
+  runtime are `not-tested` on Linux, not proven by cross-compilation.
+- Apply the [live check policy](../docs/testing.md#live-bilibili-checks).
+  Do not request a real account for routine changes. Flag credentials in cloud
+  sessions, GitHub Actions secrets or commits, and live checks without separate
+  guest or signed-in approval.
 
 ## Findings
 
