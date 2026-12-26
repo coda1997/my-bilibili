@@ -23,6 +23,7 @@ import (
 
 const usage = `Usage:
   dev check [--race] [--run <id>]
+  dev verify --domain <ui|protocol|playback|cloud|all> [--race] [--json] [--snapshot-dir <abs-dir>]
   dev metrics [--spec <spec-id>]
   dev reflect [--spec <spec-id>] [--min-occurrences N] [--cross-run-only] [--out <file>]
   dev eval [--suite evals/suite.json] [--out <file>] [--compare <baseline-report.json>] [--base <rev>]
@@ -85,6 +86,8 @@ func execute(ctx context.Context, root string, args []string, out, errOut io.Wri
 			return check.Run(ctx, root, out, *race)
 		}
 		return recordedCheck(ctx, root, store, *id, *race, out, check.Run)
+	case "verify":
+		return verifyCommand(ctx, root, args[1:], out, errOut, (*exec.Cmd).Run)
 	case "verify-scope":
 		return verifyScopeCommand(ctx, root, args[1:], out, errOut)
 	case "orchestrate":

@@ -1,15 +1,26 @@
 ---
 name: verify-my-bilibili
-description: Run my-bilibili verification suites (dev check --race, e2e tests, 4-target cross-compile, and macOS native preview-smoke) and report platform coverage honestly. Use when verifying code changes or preparing a PR.
+description: Choose focused dev verify loops and run the full offline gate or relevant native checks. Use when verifying my-bilibili changes or preparing a PR.
 ---
 
 # Verify my-bilibili changes
 
 Check [prerequisites](../../../docs/testing.md#prerequisites) and the assigned
-acceptance criteria. Start with focused tests using offline fixtures.
+acceptance criteria. Start with the relevant [offline loops](../../../docs/testing.md#focused-verification)
+using `go run ./cmd/dev verify --domain <domain> --json`:
+
+- `ui`: [verify-ui](../verify-ui/SKILL.md) for headless interactions and geometry.
+- `protocol`: [verify-bilibili-protocol](../verify-bilibili-protocol/SKILL.md)
+  for adapter contracts, fakebili and probe tests.
+- `playback`: [verify-playback](../verify-playback/SKILL.md) for state,
+  rendering, danmaku and continuation.
+
+Rerun failed steps after fixing them, then repeat the affected domains.
+Focused passes do not replace the handoff gate.
 
 **Cloud Linux / Ubuntu:** Run the [full offline suite](../../../docs/testing.md#cloud-linux-verification)
-for every change: `go run ./cmd/dev check --race`, `go test -count=1 -race -tags e2e ./...`,
+for every change with `go run ./cmd/dev verify --domain cloud`. It runs
+`go run ./cmd/dev check --race`, `go test -count=1 -race -tags e2e ./...`,
 pinned `mygo vet` and four-target `CGO_ENABLED=0` vet/build with and without
 `-tags e2e`. Do not run `package-preview` or `preview-smoke` on Linux. Report
 macOS packaging, UI, Metal, libmpv and Windows runtime as `not-tested`.
