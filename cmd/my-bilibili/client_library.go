@@ -9,22 +9,25 @@ import (
 	"my-bilibili/internal/desktop/pages/browse"
 )
 
-// Keep one accepted page per section, but only one reader across the scope.
+const libraryLimit = 500
+
+// Keep one accumulated snapshot per section, but only one reader across the scope.
 type clientLibrary struct {
 	libraryPosition
 	positions map[catalog.LibrarySection]libraryPosition
 	hidden    bool
 	section   catalog.LibrarySection
 	pending   *libraryRead
-	failed    *libraryRead
 }
 
 type libraryPosition struct {
-	accepted time.Time
-	reload   bool
-	page     *catalog.LibraryPage
-	previous []catalog.LibraryRequest
-	current  catalog.LibraryRequest
+	accepted   time.Time
+	reload     bool
+	page       *catalog.LibraryPage
+	failed     *libraryRead
+	capped     bool
+	appended   bool
+	generation uint64
 }
 
 func (l *clientLibrary) selectSection(section catalog.LibrarySection) {
@@ -36,8 +39,16 @@ func (l *clientLibrary) selectSection(section catalog.LibrarySection) {
 	}
 	l.libraryPosition = l.positions[section]
 	delete(l.positions, section)
-	l.section, l.failed = section, nil
+	l.section = section
 }
+
+type libraryMode uint8
+
+const (
+	libraryReplace libraryMode = iota
+	libraryAppend
+	libraryReload
+)
 
 type libraryRead struct {
 	request catalog.LibraryRequest
@@ -45,7 +56,7 @@ type libraryRead struct {
 	code    catalog.Code
 	cancel  context.CancelFunc
 	done    chan struct{}
-	index   int
+	mode    libraryMode
 }
 
 func (l *clientLibrary) cancel() {
@@ -95,7 +106,7 @@ func (a *clientApplication) syncLibrary(g *clientScope) {
 		delete(l.positions, catalog.CloudHistory)
 		if l.section == catalog.CloudHistory {
 			l.cancel()
-			l.libraryPosition, l.failed = libraryPosition{}, nil
+			l.libraryPosition = libraryPosition{}
 		}
 	}
 	if section == 0 || l.section != section {
@@ -121,33 +132,45 @@ func (a *clientApplication) syncLibrary(g *clientScope) {
 	if section != l.section {
 		l.selectSection(section)
 	}
-	if returning && l.page != nil && time.Since(l.accepted) >= 2*time.Minute {
+	// A first-page expiry read cannot revalidate an accumulated cursor chain.
+	// Keep it until an explicit refresh or a known collection mutation.
+	if returning && l.page != nil && !l.appended && l.failed == nil && time.Since(l.accepted) >= 2*time.Minute {
 		l.reload = true
 	}
 	l.hidden = false
 	if l.reload && l.pending == nil {
-		request := l.current
-		if request.Section == 0 {
-			request.Section = section
-		}
-		request.ReloadFolders = section == catalog.Favorites
 		l.reload, l.accepted = false, time.Time{}
-		l.load(g, request, len(l.previous))
+		l.load(g, l.firstRequest(), libraryReload)
 	}
 	if l.pending == nil && l.page == nil && l.failed == nil {
-		l.load(g, catalog.LibraryRequest{Section: section}, 0)
+		l.load(g, l.firstRequest(), libraryReplace)
 	}
-	state := browse.State{Section: section, Page: l.page, Number: len(l.previous) + 1, Loading: l.pending != nil, Covers: scopeCoverView{g}}
-	if l.failed != nil {
-		state.Error = l.failed.code
+	state := browse.State{Section: section, Page: l.page, Generation: l.generation, Capped: l.capped, Covers: scopeCoverView{g}}
+	if l.pending != nil {
+		state.LoadingMore = l.pending.cancel != nil && l.pending.mode == libraryAppend
+		state.Loading = !state.LoadingMore
+	} else if l.failed != nil {
+		if l.failed.mode == libraryAppend {
+			state.MoreError = l.failed.code
+		} else {
+			state.Error = l.failed.code
+		}
 	}
 	a.shell.SetLibrary(state)
 }
 
-func (l *clientLibrary) load(g *clientScope, req catalog.LibraryRequest, index int) {
+func (l *clientLibrary) firstRequest() catalog.LibraryRequest {
+	req := catalog.LibraryRequest{Section: l.section}
+	if l.section == catalog.Favorites && l.page != nil && l.page.Folder != 0 {
+		req.Folder, req.ReloadFolders = l.page.Folder, true
+	}
+	return req
+}
+
+func (l *clientLibrary) load(g *clientScope, req catalog.LibraryRequest, mode libraryMode) {
 	ctx, cancel := context.WithCancel(g.scope.Context())
-	r := &libraryRead{request: req, index: index, done: make(chan struct{}), cancel: cancel}
-	l.pending, l.failed = r, nil
+	r := &libraryRead{request: req, mode: mode, done: make(chan struct{}), cancel: cancel}
+	l.pending = r
 	go func() {
 		defer close(r.done)
 		page, err := g.catalog.Library(ctx, req)
@@ -160,23 +183,43 @@ func (l *clientLibrary) load(g *clientScope, req catalog.LibraryRequest, index i
 }
 
 func (l *clientLibrary) accept(r *libraryRead) {
-	if r.request.Section == catalog.Favorites {
-		if r.request.Folder != 0 && r.request.Folder != r.page.Folder {
-			r.index, r.request.Page = 0, 1
+	page := r.page
+	if r.request.Section == catalog.Favorites && page.Folders == nil && l.page != nil && page.Folder != 0 {
+		page.Folders = l.page.Folders
+	}
+	var previous []catalog.LibraryVideo
+	l.appended = r.mode == libraryAppend && l.page != nil && l.page.Folder == page.Folder
+	if l.appended {
+		previous = l.page.Videos
+	} else if r.mode != libraryReload || l.page == nil || l.page.Folder != page.Folder {
+		l.generation++
+	}
+	l.capped = false
+	// Watch Later is already a complete, bounded server snapshot.
+	if r.request.Section != catalog.WatchLater {
+		capacity := min(libraryLimit, len(previous)+len(page.Videos))
+		seen := make(map[catalog.VideoID]bool, capacity)
+		videos := make([]catalog.LibraryVideo, 0, capacity)
+		for _, batch := range [][]catalog.LibraryVideo{previous, page.Videos} {
+			for _, item := range batch {
+				if seen[item.ID] {
+					continue
+				}
+				if len(videos) == libraryLimit {
+					l.capped = true
+					break
+				}
+				seen[item.ID] = true
+				videos = append(videos, item)
+			}
 		}
-		r.request.ReloadFolders = false
-		r.request.Folder = r.page.Folder
-		if r.page.Folders == nil && l.page != nil && r.request.Folder != 0 {
-			r.page.Folders = l.page.Folders
+		page.Videos = videos
+		if len(videos) == libraryLimit && page.Next.Section != 0 {
+			l.capped = true
+			page.Next = catalog.LibraryRequest{}
 		}
 	}
-	if r.index > len(l.previous) {
-		l.previous = append(l.previous, l.current)
-	} else {
-		l.previous = l.previous[:r.index]
-	}
-	l.page, l.current = &r.page, r.request
-	l.accepted = time.Now()
+	l.page, l.failed, l.accepted = &page, nil, time.Now()
 }
 
 func (a *clientApplication) libraryAction(state browse.State, action browse.Action) error {
@@ -189,14 +232,12 @@ func (a *clientApplication) libraryAction(state browse.State, action browse.Acti
 		return catalog.Canceled
 	}
 	l := &g.library
-	if l.section != state.Section || l.pending != nil || l.page != state.Page {
+	if l.section != state.Section || l.page != state.Page ||
+		l.pending != nil && (action.Video == "" || l.pending.mode != libraryAppend || l.pending.cancel == nil) {
 		return catalog.Canceled
 	}
 	page := l.page
-	index := len(l.previous)
 	switch {
-	case action.Direction != 0 && state.Section == catalog.WatchLater && page != nil:
-		return nil // The current page contains the full list, already checked above.
 	case action.Video != "" && page != nil:
 		for _, v := range page.Videos {
 			if v.ID == action.Video {
@@ -208,28 +249,21 @@ func (a *clientApplication) libraryAction(state browse.State, action browse.Acti
 			}
 		}
 		return catalog.Invalid
-	case action.Folder != 0 && page != nil:
+	case action.Folder != 0 && page != nil && l.section == catalog.Favorites:
 		for _, folder := range page.Folders {
 			if folder.ID == action.Folder {
-				l.load(g, catalog.LibraryRequest{Section: catalog.Favorites, Folder: folder.ID}, 0)
+				l.load(g, catalog.LibraryRequest{Section: catalog.Favorites, Folder: folder.ID}, libraryReplace)
 				a.syncLibrary(g)
 				return nil
 			}
 		}
 		return catalog.Invalid
-	case action.Direction < 0 && index > 0:
-		l.load(g, l.previous[index-1], index-1)
-	case action.Direction > 0 && page != nil && page.Next.Section != 0:
-		l.load(g, page.Next, index+1)
+	case action.LoadMore && l.failed == nil && page != nil && page.Next.Section == l.section:
+		l.load(g, page.Next, libraryAppend)
 	case action.Retry && l.failed != nil:
-		l.load(g, l.failed.request, l.failed.index)
+		l.load(g, l.failed.request, l.failed.mode)
 	case action.Refresh:
-		request := catalog.LibraryRequest{Section: l.section}
-		if page != nil && l.section == catalog.Favorites && page.Folder != 0 {
-			request.Folder = page.Folder
-			request.ReloadFolders = true
-		}
-		l.load(g, request, 0)
+		l.load(g, l.firstRequest(), libraryReplace)
 	default:
 		return catalog.Invalid
 	}

@@ -97,7 +97,7 @@ func (c *clientCore) recommendationRoute(visible bool) {
 	c.tickFeed()
 }
 
-func (c *clientCore) feedAction(scope, revision uint64, retry bool) error {
+func (c *clientCore) feedAction(scope, revision uint64, action func(*catalog.RecommendationFeed, uint64) error) error {
 	g := c.group
 	if !c.feedEligible() || !c.feedRoute || g.scope.State().Revision != scope {
 		return catalog.Invalid
@@ -107,17 +107,17 @@ func (c *clientCore) feedAction(scope, revision uint64, retry bool) error {
 	if !c.feedEligible() || g != c.group || g.feedReset || g.feed.State().LifecycleRevision+g.feedControlBase != revision {
 		return catalog.Invalid
 	}
-	if retry {
-		return g.feed.Retry(revision - g.feedControlBase)
-	}
-	return g.feed.Refresh(revision - g.feedControlBase)
+	return action(g.feed, revision-g.feedControlBase)
 }
 
 func (c *clientCore) refreshFeed(scope, revision uint64) error {
-	return c.feedAction(scope, revision, false)
+	return c.feedAction(scope, revision, (*catalog.RecommendationFeed).Refresh)
 }
 func (c *clientCore) retryFeed(scope, revision uint64) error {
-	return c.feedAction(scope, revision, true)
+	return c.feedAction(scope, revision, (*catalog.RecommendationFeed).Retry)
+}
+func (c *clientCore) loadMoreFeed(scope, revision uint64) error {
+	return c.feedAction(scope, revision, (*catalog.RecommendationFeed).LoadMore)
 }
 
 func (c *clientCore) feedNotice() string {

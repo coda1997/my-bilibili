@@ -25,6 +25,58 @@ func TestRecommendationSceneRealCompositionColdDemandRefreshAndEveryCardPlayBack
 	}
 }
 
+func TestRecommendationScrollAppendBackAndRefresh(t *testing.T) {
+	c, backend, _ := syntheticCore(t, "recommendations", "")
+	a := &clientApplication{core: c, backend: backend}
+	a.wireShell()
+	a.syncViews()
+	ui := gui.NewTester(a.testView, 800, 600)
+	defer ui.Close()
+	wait := func(ready func() bool) {
+		t.Helper()
+		waitCore(t, c, func() bool { a.syncViews(); ui.Frame(); return ready() })
+	}
+	wait(func() bool { return ui.HasText("原创推荐视频 01") })
+	grid, ok := ui.Find("推荐视频列表")
+	if !ok {
+		t.Fatal("missing feed")
+	}
+	ui.Scroll(grid.Center(), 0, 3000)
+	wait(func() bool { return len(c.group.feed.State().Videos) == 24 })
+	if !ui.HasText("原创推荐视频 12") || ui.HasText("原创推荐视频 01") || c.group.feed.Metrics().Calls != 2 {
+		t.Fatal("append reset the scrolled viewport or fetched again")
+	}
+	data, err := json.Marshal(a.clientObservation())
+	if o, parseErr := previewbundle.ParseClientObservation(data); err != nil || parseErr != nil || o.FeedCount != 24 {
+		t.Fatal("appended observation", err, parseErr, o.FeedCount)
+	}
+	ui.Scroll(grid.Center(), 0, 3000)
+	wait(func() bool { return ui.HasText("已显示全部视频") })
+	const last = "原创推荐视频 24 · 测试 UP 主 · 00:30"
+	before, ok := ui.Find(last)
+	if !ok || len(c.group.feed.State().Videos) != 24 || c.group.feed.Metrics().Calls != 3 {
+		t.Fatal("duplicate-only batch did not end the list")
+	}
+	if err := ui.Click(last); err != nil {
+		t.Fatal(err)
+	}
+	wait(func() bool { return a.mounted != nil && a.mounted.session.State().Playback.State == playback.Playing })
+	if err := ui.Click("返回"); err != nil {
+		t.Fatal(err)
+	}
+	wait(func() bool { return ui.Focused(last) })
+	if after, found := ui.Find(last); !found || before != after || c.group.feed.Metrics().Calls != 3 {
+		t.Fatal("return lost the appended card or loaded more", before, after)
+	}
+	if err := ui.Click("换一换"); err != nil {
+		t.Fatal(err)
+	}
+	wait(func() bool { return ui.HasText("原创推荐视频 13") && len(c.group.feed.State().Videos) == 12 })
+	if c.group.feed.Metrics().Calls != 4 || !ui.Focused("换一换") {
+		t.Fatal("refresh did not replace and focus")
+	}
+}
+
 func TestRecommendationCreatorPicturesInBothLayouts(t *testing.T) {
 	c, backend, _ := syntheticCore(t, signedInRecommendations, "")
 	a := &clientApplication{core: c, backend: backend}
@@ -263,7 +315,8 @@ func checkRecommendationNavigation(t *testing.T, scene string) {
 			if !ok {
 				t.Fatal("grid missing")
 			}
-			ui.Scroll(gui.Point{X: grid.X + 60, Y: grid.Y + 80}, 0, 350)
+			// Exercise replacement from a scrolled viewport before the last row.
+			ui.Scroll(gui.Point{X: grid.X + 60, Y: grid.Y + 80}, 0, 180)
 			ui.Frame()
 			initialDemand := slices.Clone(c.coverDemand)
 			// Replace the scrolled first batch, then activate the retained focus by keyboard.
@@ -283,7 +336,7 @@ func checkRecommendationNavigation(t *testing.T, scene string) {
 			a.syncViews()
 			ui.Frame()
 			grid, _ = ui.Find("推荐视频列表")
-			ui.Scroll(gui.Point{X: grid.X + 60, Y: grid.Y + 80}, 0, 350)
+			ui.Scroll(gui.Point{X: grid.X + 60, Y: grid.Y + 80}, 0, 180)
 			ui.Frame()
 			demand := slices.Clone(c.coverDemand)
 			waitCore(t, c, func() bool { ui.Frame(); return !c.group.covers.Busy() })

@@ -112,6 +112,76 @@ func failRecommendation(t *testing.T, feed *RecommendationFeed, call *recommenda
 	feed.Tick()
 }
 
+func TestRecommendationAppendRetryDedupAndRefresh(t *testing.T) {
+	feed, source := recommendationHarness(t, false)
+	_ = feed.Start(t.Context())
+	_ = feed.EnsureLoaded()
+	answerRecommendation(t, feed, nextRecommendation(t, source, 1), 1, 2)
+	first := feed.State()
+	if feed.LoadMore(0) != Invalid || feed.LoadMore(first.LifecycleRevision) != nil || feed.LoadMore(first.LifecycleRevision) != nil {
+		t.Fatal("append admission did not check the current revision or coalesce")
+	}
+	if s := feed.State(); !s.LoadingMore || s.Refreshing || !reflect.DeepEqual(s.Videos, first.Videos) {
+		t.Fatal("append hid the committed videos", s)
+	}
+	failRecommendation(t, feed, nextRecommendation(t, source, 2), Network)
+	failed := feed.State()
+	if !failed.AppendFailed || !failed.Retryable || failed.LoadingMore || !reflect.DeepEqual(failed.Videos, first.Videos) ||
+		feed.LoadMore(failed.LifecycleRevision) != Invalid || feed.Retry(failed.LifecycleRevision) != nil {
+		t.Fatal("expected manual continuation retry", failed)
+	}
+	answerRecommendation(t, feed, nextRecommendation(t, source, 2), 2, 3)
+	combined := feed.State()
+	if combined.BatchRevision != first.BatchRevision || !combined.HasMore || !reflect.DeepEqual(combined.Videos, append(first.Videos, recommendationSummary(3))) {
+		t.Fatal("duplicate or reordered cards", combined)
+	}
+	if err := feed.LoadMore(combined.LifecycleRevision); err != nil {
+		t.Fatal(err)
+	}
+	answerRecommendation(t, feed, nextRecommendation(t, source, 3), 1, 3)
+	end := feed.State()
+	if end.HasMore || len(end.Videos) != 3 || feed.LoadMore(end.LifecycleRevision) != Invalid || feed.Refresh(end.LifecycleRevision) != nil {
+		t.Fatal("duplicate-only page did not stop at the previous batch", end)
+	}
+	answerRecommendation(t, feed, nextRecommendation(t, source, 4), 4)
+	if s := feed.State(); s.BatchRevision == first.BatchRevision || !s.HasMore || len(s.Videos) != 1 || s.Videos[0] != recommendationSummary(4) || feed.Metrics().Peak != 1 {
+		t.Fatal("refresh did not replace the accumulated list", s)
+	}
+}
+
+func TestRecommendationAppendCapAndCancellation(t *testing.T) {
+	feed, source := recommendationHarness(t, true)
+	_ = feed.Start(t.Context())
+	_ = feed.EnsureLoaded()
+	answerRecommendation(t, feed, nextRecommendation(t, source, 1), 1)
+	_ = feed.LoadMore(feed.State().LifecycleRevision)
+	held := nextRecommendation(t, source, 2)
+	feed.LeaveRoute()
+	_ = feed.EnsureLoaded()
+	if held.ctx.Err() == nil || feed.LoadMore(feed.State().LifecycleRevision) != Invalid {
+		t.Fatal("canceled append released the worker too early")
+	}
+	answerRecommendation(t, feed, held, 999)
+	for index := uint64(2); index <= 20; index++ {
+		s := feed.State()
+		if !s.HasMore {
+			break
+		}
+		if err := feed.LoadMore(s.LifecycleRevision); err != nil {
+			t.Fatal(err)
+		}
+		batch := make([]int, 18)
+		for i := range batch {
+			batch[i] = len(s.Videos) + i + 1
+		}
+		answerRecommendation(t, feed, nextRecommendation(t, source, index), batch...)
+	}
+	s := feed.State()
+	if len(s.Videos) != RecommendationLimit || s.HasMore || feed.LoadMore(s.LifecycleRevision) != Invalid || s.Videos[1] != recommendationSummary(2) {
+		t.Fatal("canceled result leaked or accumulated limit was not enforced", len(s.Videos))
+	}
+}
+
 func TestRecommendationFeedExplicitLifecycleAndReplacement(t *testing.T) {
 	feed, source := recommendationHarness(t, false)
 	if _, err := NewRecommendationFeed(nil); err != Invalid {

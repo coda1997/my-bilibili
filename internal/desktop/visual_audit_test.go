@@ -60,7 +60,7 @@ func visualFixture(t *testing.T, page string, size image.Point) *gui.Tester {
 	c.search.state.Results[0].AvatarID = "synthetic-avatar"
 	c.client.SetRecommendationFeed(1, catalog.RecommendationState{
 		Phase: catalog.RecommendationReady, Videos: visualCards(),
-	}, true, "", shellCovers{}, func(catalog.Entry) error { return nil }, func(uint64, uint64) error { return nil }, nil)
+	}, true, "", shellCovers{}, func(catalog.Entry) error { return nil }, func(uint64, uint64) error { return nil }, nil, nil)
 	c.ui.Frame()
 	switch page {
 	case "browse":
@@ -153,6 +153,15 @@ func TestVisualLayout(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestBrowseFooterClearance(t *testing.T) {
+	ui := visualFixture(t, "browse", image.Pt(800, 600))
+	footer, ok := ui.Find("已显示全部视频")
+	// Leave room for a 20pt line even on hosts with shorter font metrics.
+	if !ok || footer.Y+max(footer.H, 20) > 600-4 {
+		t.Fatalf("insufficient clearance below the browse footer: %v", footer)
 	}
 }
 

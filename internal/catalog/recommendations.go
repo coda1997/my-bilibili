@@ -9,7 +9,9 @@ import (
 
 const recommendationTimeout = 10 * time.Second
 
-// RecommendationSource returns one complete replacement batch. Its cursor is
+const RecommendationLimit = 240
+
+// RecommendationSource returns one batch. Its cursor is
 // owned by RecommendationFeed and is never a presentation control identity.
 type RecommendationSource interface {
 	Recommendations(context.Context, uint64) ([]Summary, error)
@@ -29,10 +31,13 @@ const (
 type RecommendationState struct {
 	Phase                         RecommendationPhase
 	Generation, LifecycleRevision uint64
-	Videos                        []Summary
-	Refreshing                    bool
-	Error                         Code
-	Retryable, Blocked            bool
+	// BatchRevision changes only on a committed initial load or refresh.
+	BatchRevision                      uint64
+	Videos                             []Summary
+	Refreshing                         bool
+	LoadingMore, HasMore, AppendFailed bool
+	Error                              Code
+	Retryable, Blocked                 bool
 }
 
 // RecommendationMetrics counts actual source calls, including obsolete calls
@@ -41,11 +46,19 @@ type RecommendationMetrics struct {
 	Calls, Active, Peak uint64
 }
 
+type recommendationMode uint8
+
+const (
+	recommendationInitial recommendationMode = iota
+	recommendationRefresh
+	recommendationAppend
+)
+
 type recommendationRequest struct {
-	generation  uint64
-	index       uint64
-	replacement bool
-	ctx         context.Context
+	generation uint64
+	index      uint64
+	mode       recommendationMode
+	ctx        context.Context
 }
 
 type recommendationAttempt struct {
@@ -133,7 +146,7 @@ func (f *RecommendationFeed) EnsureLoaded() error {
 	if f.completed || f.outstanding || f.state.Blocked {
 		return nil
 	}
-	f.submit(1, false)
+	f.submit(1, recommendationInitial)
 	return nil
 }
 
@@ -157,12 +170,32 @@ func (f *RecommendationFeed) Refresh(lifecycleRevision uint64) error {
 		return Invalid
 	}
 	if f.outstanding {
+		if f.state.LoadingMore {
+			return Invalid
+		}
 		return nil
 	}
 	if f.index == math.MaxUint64 {
 		return Invalid
 	}
-	f.submit(f.index+1, true)
+	f.submit(f.index+1, recommendationRefresh)
+	return nil
+}
+
+func (f *RecommendationFeed) LoadMore(lifecycleRevision uint64) error {
+	if err := f.checkControl(lifecycleRevision); err != nil {
+		return err
+	}
+	if f.state.Phase != RecommendationReady || !f.state.HasMore || f.state.Refreshing || f.state.AppendFailed {
+		return Invalid
+	}
+	if f.outstanding {
+		return nil
+	}
+	if f.index == math.MaxUint64 {
+		return Invalid
+	}
+	f.submit(f.index+1, recommendationAppend)
 	return nil
 }
 
@@ -176,19 +209,20 @@ func (f *RecommendationFeed) Retry(lifecycleRevision uint64) error {
 	if f.retry == nil || !f.state.Retryable {
 		return Invalid
 	}
-	f.submit(f.retry.index, f.retry.replacement)
+	f.submit(f.retry.index, f.retry.mode)
 	return nil
 }
 
-func (f *RecommendationFeed) submit(index uint64, replacement bool) {
+func (f *RecommendationFeed) submit(index uint64, mode recommendationMode) {
 	f.generation++
 	ctx, cancel := f.requestContext(f.ctx, recommendationTimeout)
-	request := recommendationRequest{generation: f.generation, index: index, replacement: replacement, ctx: ctx}
+	request := recommendationRequest{generation: f.generation, index: index, mode: mode, ctx: ctx}
 	f.pending = &recommendationAttempt{request: request, cancel: cancel, previous: f.state}
 	f.index, f.outstanding = index, true
 	f.state.Generation, f.state.Error, f.state.Retryable = f.generation, None, false
-	f.state.Refreshing = replacement
-	if replacement {
+	f.state.Refreshing, f.state.LoadingMore = mode == recommendationRefresh, mode == recommendationAppend
+	f.state.AppendFailed = false
+	if mode != recommendationInitial {
 		f.state.Phase = RecommendationReady
 		if len(f.state.Videos) == 0 {
 			f.state.Phase = RecommendationEmpty
@@ -216,6 +250,10 @@ func (f *RecommendationFeed) InvalidateControls() {
 	f.revision++
 	if f.pending != nil {
 		f.pending.cancel()
+		if f.pending.request.mode == recommendationAppend {
+			// A canceled continuation has not consumed the next batch.
+			f.index = f.pending.request.index - 1
+		}
 		f.state = f.pending.previous
 		f.pending = nil
 	}
@@ -292,8 +330,12 @@ func (f *RecommendationFeed) failed(request recommendationRequest, err error) {
 	f.completed = true
 	f.revision++
 	f.state.Phase, f.state.Refreshing, f.state.Error = RecommendationFailed, false, FailureCode(err)
+	f.state.LoadingMore = false
 	if f.state.Error == SessionExpired {
 		f.state.Videos = nil
+		f.state.HasMore = false
+	} else if request.mode == recommendationAppend {
+		f.state.Phase, f.state.AppendFailed = RecommendationReady, true
 	}
 	f.state.LifecycleRevision = f.revision
 	f.state.Retryable, f.state.Blocked = recommendationRetryable(f.state.Error), recommendationBlocked(f.state.Error)
@@ -325,8 +367,27 @@ func (f *RecommendationFeed) accept(result recommendationResult) {
 	f.pending.cancel()
 	f.pending, f.retry, f.completed = nil, nil, true
 	f.revision++
-	f.state = RecommendationState{Phase: RecommendationReady, Generation: f.generation,
-		LifecycleRevision: f.revision, Videos: copySummaries(result.videos)}
+	state := RecommendationState{Phase: RecommendationReady, Generation: f.generation,
+		LifecycleRevision: f.revision, BatchRevision: f.revision, Videos: result.videos, HasMore: len(result.videos) != 0}
+	if result.request.mode == recommendationAppend {
+		state.BatchRevision = f.state.BatchRevision
+		state.Videos = f.state.Videos
+		seen := make(map[VideoID]bool, len(state.Videos))
+		for _, card := range state.Videos {
+			seen[card.ID] = true
+		}
+		// Each source batch is already unique. Keep the first copy across batches.
+		for _, card := range result.videos {
+			if len(state.Videos) == RecommendationLimit {
+				break
+			}
+			if !seen[card.ID] {
+				state.Videos = append(state.Videos, card)
+			}
+		}
+		state.HasMore = len(state.Videos) > len(f.state.Videos) && len(state.Videos) < RecommendationLimit
+	}
+	f.state = state
 	if len(f.state.Videos) == 0 {
 		f.state.Phase = RecommendationEmpty
 	}

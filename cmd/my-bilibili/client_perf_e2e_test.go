@@ -319,7 +319,11 @@ func BenchmarkPerfLibrary(b *testing.B) {
 		p.wait("weekend folder", func() bool { return p.ui.HasText("周末片单") && !p.ui.HasText("原创测试视频 01") })
 		p.click("稍后再看")
 		p.visible("原创测试视频 01")
-		p.click("下一页")
+		list, ok := p.ui.Find("稍后再看列表")
+		if !ok {
+			b.Fatal("watch later list missing")
+		}
+		p.ui.Scroll(list.Center(), 0, 3000)
 		p.visible("原创测试视频 21")
 
 		before := p.routes.counts().api

@@ -13,8 +13,6 @@ import (
 	"my-bilibili/internal/desktop/design/basic"
 )
 
-const maxFeedCards = 18
-
 type Feed struct {
 	grid
 	available, live, eligible                    bool
@@ -23,7 +21,8 @@ type Feed struct {
 	state                                        catalog.RecommendationState
 	notice                                       string
 	scope                                        uint64
-	refresh, retry                               func(uint64, uint64) error
+	refresh, retry, more                         func(uint64, uint64) error
+	morePending                                  bool
 	focusRefresh, restoreRefresh, controlPending bool
 	frame                                        *gui.Signal[feedPresentation]
 	error                                        catalog.Code
@@ -70,18 +69,20 @@ type feedPresentation struct {
 	status                             string
 	live, eligible, pending, hasVideos bool
 	canRefresh, canRetry               bool
+	loadingMore, canMore, capped       bool
+	moreError                          catalog.Code
 	openError                          catalog.Code
 }
 
 func (f feedPresentation) loading() bool {
-	return f.live && f.eligible && !f.hasVideos && (f.phase == catalog.RecommendationInitial || f.phase == catalog.RecommendationLoading || f.pending)
+	return f.live && f.eligible && !f.hasVideos && (f.phase == catalog.RecommendationInitial || f.phase == catalog.RecommendationLoading || f.pending && !f.loadingMore)
 }
 
 func (g *Feed) SetCards(cards []catalog.Summary, covers video.Images, open func(catalog.Entry) error) {
 	g.available, g.live = len(cards) > 0, false
 	g.anchor = Bookmark{}
 	g.batch++
-	g.all = slices.Clone(cards[:min(maxFeedCards, len(cards))])
+	g.all = slices.Clone(cards)
 	g.filter = 0
 	g.cards = g.all
 	g.covers, g.open = covers, open
@@ -89,21 +90,18 @@ func (g *Feed) SetCards(cards []catalog.Summary, covers video.Images, open func(
 }
 
 func (g *Feed) Update(scope uint64, state catalog.RecommendationState, eligible bool, notice string,
-	covers video.Images, open func(catalog.Entry) error, refresh, retry func(uint64, uint64) error) {
-	cards := state.Videos[:min(maxFeedCards, len(state.Videos))]
+	covers video.Images, open func(catalog.Entry) error, refresh, retry, more func(uint64, uint64) error) {
+	cards := state.Videos
 	if !eligible {
 		cards = nil
 	}
 	changed := !slices.Equal(cards, g.all)
-	// Successful acceptance keeps the submitted generation. Cancellation advances
-	// it again while restoring the previous batch; that must not reset its view.
-	accepted := state.Generation == g.state.Generation && (g.state.Refreshing || g.state.Phase == catalog.RecommendationLoading) ||
-		state.Generation == g.state.Generation+1 && (g.controlPending && !g.state.Refreshing || g.state.Phase == catalog.RecommendationInitial)
+	// Appending and canceling both advance the control revision, not the batch.
 	committed := state.LifecycleRevision != g.state.LifecycleRevision &&
 		(state.Phase == catalog.RecommendationReady || state.Phase == catalog.RecommendationEmpty) && !state.Refreshing &&
-		(accepted || changed)
+		(state.BatchRevision != g.state.BatchRevision || state.BatchRevision == 0 && changed)
 	if scope != g.scope || state.LifecycleRevision != g.state.LifecycleRevision || !eligible {
-		g.controlPending = false
+		g.controlPending, g.morePending = false, false
 	}
 	if scope != g.scope || !eligible || committed {
 		if scope != g.scope || g.eligible || committed {
@@ -130,7 +128,7 @@ func (g *Feed) Update(scope uint64, state catalog.RecommendationState, eligible 
 		g.cards = navigation.FilterDuration(g.all, g.filter)
 	}
 	g.available, g.live, g.eligible, g.scope = true, true, eligible, scope
-	g.state, g.notice, g.covers, g.open, g.refresh, g.retry = state, notice, covers, open, refresh, retry
+	g.state, g.notice, g.covers, g.open, g.refresh, g.retry, g.more = state, notice, covers, open, refresh, retry, more
 	if !eligible {
 		g.visible, g.error = false, catalog.None
 	}
@@ -141,20 +139,26 @@ func (g *Feed) snapshot() feedPresentation {
 	frame := feedPresentation{
 		list: g.list, filter: g.filter, batch: g.batch, scope: g.scope, revision: g.state.LifecycleRevision,
 		phase: g.state.Phase, live: g.live, eligible: g.eligible, openError: g.error,
-		hasVideos: len(g.cards) > 0, pending: g.controlPending || g.state.Refreshing,
-		canRefresh: !g.state.Blocked && g.refresh != nil,
-		canRetry:   g.state.Retryable && !g.state.Blocked && g.retry != nil,
+		hasVideos: len(g.cards) > 0, pending: g.controlPending || g.state.Refreshing || g.state.LoadingMore,
+		canRefresh:  !g.state.Blocked && g.refresh != nil,
+		canRetry:    g.state.Retryable && !g.state.Blocked && g.retry != nil,
+		loadingMore: g.morePending || g.state.LoadingMore,
+		canMore:     g.state.HasMore && !g.state.Blocked && !g.state.AppendFailed && g.more != nil,
+		capped:      len(g.all) >= catalog.RecommendationLimit,
+	}
+	if g.state.AppendFailed && !frame.pending {
+		frame.moreError = g.state.Error
 	}
 	switch {
 	case frame.loading():
 		frame.status = "正在加载推荐视频…"
-	case g.filter != 0 && (!g.live || g.eligible) && !frame.hasVideos && g.state.Error == catalog.None:
+	case g.filter != 0 && (!g.live || g.eligible) && !frame.hasVideos && (g.state.Error == catalog.None || g.state.AppendFailed):
 		frame.status = "本批暂无「" + navigation.DurationLabel(g.filter) + "」的视频"
 	case !g.eligible:
 		frame.status = g.notice
 	case g.state.Phase == catalog.RecommendationEmpty:
 		frame.status = "暂无推荐视频"
-	case g.state.Error != catalog.None:
+	case g.state.Error != catalog.None && !g.state.AppendFailed:
 		frame.status = feedback.ContentMessage(g.state.Error)
 	}
 	return frame
@@ -189,9 +193,12 @@ func (g *Feed) Render(width, height float32, closing bool, options CardOptions) 
 							}
 						})
 					})
-				} else if current.filter != 0 && (!current.live || current.eligible) && g.state.Error == catalog.None {
+				} else if current.filter != 0 && (!current.live || current.eligible) && (g.state.Error == catalog.None || g.state.AppendFailed) {
 					feedback.Centered(width, available, nil, message).Children(func() {
 						basic.Button("查看全部", basic.SecondaryAction).Style(style.Width(112)).Disabled(closing).OnClick(func() { g.selectDuration(current, 0) })
+						if footer := g.footer(current); footer != nil {
+							footer.render(width, closing)
+						}
 					})
 				} else {
 					feedback.Centered(width, available, basic.HomeIcon, message)
@@ -201,29 +208,46 @@ func (g *Feed) Render(width, height float32, closing bool, options CardOptions) 
 			basic.Text(message).Key("client-feed-status").Style(style.Width(width), style.PaddingX(video.Padding),
 				style.Height(40), style.MaxLines(2), basic.Secondary)
 		})
-		type viewport struct {
-			batch  uint64
-			notice bool
-		}
-		gui.DynamicOn(func() viewport {
-			f := frame.Get()
-			return viewport{f.batch, f.status != "" || f.openError != catalog.None}
-		}, func(view viewport) {
-			current := frame.Peek()
+		gui.DynamicOn(frame.Get, func(current feedPresentation) {
 			if !current.hasVideos || current.live && !current.eligible {
 				g.visible = false
 				return
 			}
 			gridHeight := available
-			if view.notice {
+			if current.status != "" || current.openError != catalog.None {
 				gridHeight -= 40
 			}
-			g.renderGrid("推荐视频列表", width, max(1, gridHeight), closing, options, func(code catalog.Code) {
+			g.renderGrid("推荐视频列表", width, max(1, gridHeight), closing, options, g.footer(current), func(code catalog.Code) {
 				g.error = code
 				g.Publish()
 			})
 		})
 	})
+}
+
+func (g *Feed) footer(frame feedPresentation) *continuation {
+	if !frame.live || !frame.eligible {
+		return nil
+	}
+	if frame.phase != catalog.RecommendationReady || frame.pending && !frame.loadingMore {
+		return &continuation{paused: true}
+	}
+	footer := &continuation{loading: frame.loadingMore, capped: frame.capped, err: frame.moreError}
+	request := func(action func(uint64, uint64) error) {
+		if frame.batch != g.batch || frame.scope != g.scope || frame.revision != g.state.LifecycleRevision || !g.eligible || g.controlPending {
+			return
+		}
+		if action(frame.scope, frame.revision) == nil {
+			g.controlPending, g.morePending = true, true
+			g.Publish()
+		}
+	}
+	if frame.moreError != catalog.None && frame.canRetry {
+		footer.retry = func() { request(g.retry) }
+	} else if frame.canMore && !frame.pending {
+		footer.more = func() { request(g.more) }
+	}
+	return footer
 }
 
 func (g *Feed) requestRefresh(frame feedPresentation) {
@@ -248,7 +272,7 @@ func (g *Feed) controls(frame feedPresentation, closing bool) {
 		}
 		button := basic.Action(basic.ToolbarAction).Label(caption).Key(fmt.Sprintf("client-feed-refresh-%d-%d", frame.scope, frame.revision)).Tooltip(caption).Disabled(closing || frame.pending || !frame.canRefresh)
 		button.Children(func() {
-			if frame.pending && frame.hasVideos {
+			if frame.pending && !frame.loadingMore && frame.hasVideos {
 				basic.Spinner().Label("正在更换推荐视频").Style(style.Size(14))
 			} else {
 				basic.Icon(basic.RefreshIcon, 17, basic.PrimaryInk)

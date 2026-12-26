@@ -87,7 +87,7 @@ func TestClientObservationAcceptsExactBoundsWithoutTruncation(t *testing.T) {
 	o.Qualities, o.SelectedQuality, o.PlaybackQuality = 16, 16, 16
 	o.Playback.Position, o.Playback.Duration, o.Playback.Rate, o.Playback.Volume = 7*24*time.Hour, 7*24*time.Hour, 3, 1
 	o.SourceCalls, o.SearchCalls, o.APIRequests, o.CoverRequests = math.MaxInt32, math.MaxInt32, math.MaxInt32, math.MaxInt32
-	o.FeedCalls, o.FeedActive, o.FeedPeak, o.FeedCount, o.FeedPhase = math.MaxInt32, 1, 1, 18, "ready"
+	o.FeedCalls, o.FeedActive, o.FeedPeak, o.FeedCount, o.FeedPhase = math.MaxInt32, 1, 1, catalog.RecommendationLimit, "ready"
 	o.SourceActive, o.SourcePeak, o.SearchActive, o.SearchPeak, o.APIActive, o.APIPeak, o.CoverActive, o.CoverRetained = 1, 1, 1, 1, 4, 4, catalog.ImageWorkers, catalog.CoverCacheLimit
 	o.Segment, o.CachedSegments, o.CachedEntries, o.CachedTextBytes = 1680, 2, 40000, 8<<20
 	o.DanmakuActiveRequests, o.VisibleComments, o.TextLayouts, o.HistoryCount = 1, 16, 16, 500
@@ -169,7 +169,7 @@ func TestClientObservationRejectsBoundsAndUnacceptedIndexes(t *testing.T) {
 		"feed-peak-cap":             func(o *ClientObservation) { o.FeedCalls, o.FeedPeak = 2, 2 },
 		"feed-peak-calls":           func(o *ClientObservation) { o.FeedPeak = 1 },
 		"feed-active-peak":          func(o *ClientObservation) { o.FeedCalls, o.FeedActive = 1, 1 },
-		"feed-card-cap":             func(o *ClientObservation) { o.FeedCount = 19 },
+		"feed-card-cap":             func(o *ClientObservation) { o.FeedCount = catalog.RecommendationLimit + 1 },
 		"feed-card-negative":        func(o *ClientObservation) { o.FeedCount = -1 },
 		"result-cap":                func(o *ClientObservation) { o.Results = 1001 },
 		"page-cap":                  func(o *ClientObservation) { o.Page = 51 },

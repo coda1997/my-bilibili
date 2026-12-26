@@ -29,7 +29,7 @@ func (a *clientApplication) publishFeed() {
 				return err
 			}
 		}
-		a.shell.SetRecommendationFeed(0, state, false, c.feedNotice(), nil, nil, nil, retry)
+		a.shell.SetRecommendationFeed(0, state, false, c.feedNotice(), nil, nil, nil, retry, nil)
 		return
 	}
 	state := g.feed.State()
@@ -60,5 +60,6 @@ func (a *clientApplication) publishFeed() {
 	}
 	refresh := func(scope, revision uint64) error { return result(c.refreshFeed(scope, revision)) }
 	retry := func(scope, revision uint64) error { return result(c.retryFeed(scope, revision)) }
-	a.shell.SetRecommendationFeed(scope, state, true, "", scopeCoverView{g}, open, refresh, retry)
+	more := func(scope, revision uint64) error { return result(c.loadMoreFeed(scope, revision)) }
+	a.shell.SetRecommendationFeed(scope, state, true, "", scopeCoverView{g}, open, refresh, retry, more)
 }

@@ -35,28 +35,31 @@ type recommendationsViewport struct {
 	cards  []rectangle
 }
 
-func recommendationsFeedReady(o clientObserved, calls int, want account.Phase) bool {
+func recommendationsFeedReady(o clientObserved, calls, count int, want account.Phase) bool {
 	guest := o.AccountPhase == account.SignedOut && o.AccountError == account.None && !o.Authenticated &&
 		!o.Stored && !o.Restored && o.AccountEpoch == 0 && o.ScopeRevision > 0
 	return o.AccountPhase == want && (guest || clientRestoredAccount(o)) && !o.Closing && !o.Closed &&
 		o.FeedPhase == "ready" && o.FeedError == catalog.None && o.FeedCalls == calls &&
-		o.FeedActive == 0 && o.FeedPeak == 1 && o.FeedCount == recommendationsCards && o.SearchCalls == 0 && o.SearchActive == 0
+		o.FeedActive == 0 && o.FeedPeak == 1 && o.FeedCount == count && o.SearchCalls == 0 && o.SearchActive == 0
 }
 
-func recommendationsReplacementReady(o, prior clientObserved) bool {
-	return recommendationsFeedReady(o, 2, prior.AccountPhase) && o.AccountEpoch == prior.AccountEpoch && o.ScopeRevision == prior.ScopeRevision
+func recommendationsSameScope(o, prior clientObserved, calls, count int) bool {
+	return recommendationsFeedReady(o, calls, count, prior.AccountPhase) && o.AccountEpoch == prior.AccountEpoch && o.ScopeRevision == prior.ScopeRevision
 }
 
-// The recording scene renders every card, including offscreen cards, in source
-// order. Check the entire rendered batch, not just its first visible row or the
-// observation count: an appended old batch must never pass as a replacement.
+// Only a contiguous window of complete rows is mounted. The receipt checks
+// the total; verify every mounted identity, label and position in that window.
 func renderedRecommendations(tree treeResult, first int) (recommendationsViewport, error) {
 	grid, err := uniqueNode(tree.Nodes, browseGridKey)
 	if err != nil || grid.ID == "" || !grid.Bounds.complete || grid.Bounds.Width < 200 || grid.Bounds.Height < 200 {
 		return recommendationsViewport{}, errors.New("rendered recording-feed viewport unavailable")
 	}
 	v := recommendationsViewport{browseViewport: browseViewport{viewport: grid.Bounds}}
-	count := 0
+	o, err := clientObservation(tree.Nodes)
+	if err != nil || o.FeedCount != recommendationsCards && !(first == 1 && o.FeedCount == 2*recommendationsCards) {
+		return recommendationsViewport{}, errors.New("unexpected recording-feed size")
+	}
+	start, count, columns := 0, 0, 0
 	ids := map[string]bool{grid.ID: true}
 	var previous rectangle
 	for _, card := range tree.Nodes {
@@ -64,19 +67,24 @@ func renderedRecommendations(tree treeResult, first int) (recommendationsViewpor
 		if !ok || !strings.HasPrefix(key, "recommendation-") {
 			continue
 		}
-		number := first + count
-		if count >= recommendationsCards || key != browseCardKey(number) || card.ID == "" || ids[card.ID] ||
+		if count == 0 {
+			number, err := strconv.Atoi(strings.TrimPrefix(key, "recommendation-BV"))
+			columns = int(math.Round(grid.Bounds.Width / (card.Bounds.Width + 18)))
+			start = number - first
+			if err != nil || columns < 2 || columns > 4 || start < 0 || start >= o.FeedCount || start%columns != 0 {
+				return recommendationsViewport{}, errors.New("invalid first mounted recommendation row")
+			}
+			v.scroll = 8 + float64(start/columns)*(card.Bounds.Height+18) - (card.Bounds.Y - grid.Bounds.Y)
+		}
+		number := first + start + count
+		if start+count >= o.FeedCount || key != browseCardKey(number) || card.ID == "" || ids[card.ID] ||
 			card.Label != fmt.Sprintf("原创推荐视频 %02d · 测试 UP 主 · 00:30", number) ||
 			!card.Bounds.complete || card.Bounds.Width <= 0 || card.Bounds.Height <= 0 ||
-			count > 0 && (card.Bounds.Y < previous.Y || card.Bounds.Y == previous.Y && card.Bounds.X <= previous.X) {
+			count > 0 && (card.Bounds.Y < previous.Y || card.Bounds.Y == previous.Y && card.Bounds.X <= previous.X) ||
+			count == 0 && start > 0 && card.Bounds.Y > grid.Bounds.Y+18 {
 			return recommendationsViewport{}, errors.New("recording-feed cards differ from the exact ordered replacement batch")
 		}
 		ids[card.ID] = true
-		if count == 0 {
-			// desktop/pages/browse/grid.go places row one 8pt inside the scroll
-			// viewport. Its rendered displacement exposes actual scroll Y.
-			v.scroll = 8 - (card.Bounds.Y - grid.Bounds.Y)
-		}
 		if browseVisible(card, grid.Bounds) {
 			v.cards = append(v.cards, card.Bounds)
 			if v.anchor == "" {
@@ -89,7 +97,7 @@ func renderedRecommendations(tree treeResult, first int) (recommendationsViewpor
 		previous = card.Bounds
 		count++
 	}
-	if count != recommendationsCards || v.anchor == "" {
+	if v.anchor == "" || count%columns != 0 || start+count < o.FeedCount && previous.Y+previous.Height+18 < grid.Bounds.Y+grid.Bounds.Height {
 		return recommendationsViewport{}, errors.New("recording-feed batch missing cards or visible content")
 	}
 	return v, nil
@@ -162,12 +170,23 @@ func recommendationsRefreshControl(tree treeResult) (node, error) {
 	return control, nil
 }
 
+func recommendationsAppendSettled(tree treeResult, initial clientObserved) bool {
+	v, err := renderedRecommendations(tree, 1)
+	o, readErr := clientObservation(tree.Nodes)
+	last, lastErr := uniqueNode(tree.Nodes, browseCardKey(12))
+	next, nextErr := uniqueNode(tree.Nodes, browseCardKey(13))
+	return err == nil && readErr == nil && recommendationsSameScope(o, initial, 2, 2*recommendationsCards) &&
+		lastErr == nil && nextErr == nil && browseVisible(last, v.viewport) && browseVisible(next, v.viewport) &&
+		math.Abs(next.Bounds.Y-last.Bounds.Y-last.Bounds.Height-18) <= 1 &&
+		o.CoverActive == 0 && o.CoverRetained >= len(v.cards)
+}
+
 func recommendationsRefreshSettled(tree treeResult, initial clientObserved) bool {
 	o, err := clientObservation(tree.Nodes)
 	v, viewErr := renderedRecommendations(tree, 13)
 	control, controlErr := recommendationsRefreshControl(tree)
 	grid, gridErr := uniqueNode(tree.Nodes, browseGridKey)
-	return err == nil && recommendationsReplacementReady(o, initial) && viewErr == nil && v.anchor == browseCardKey(13) &&
+	return err == nil && recommendationsSameScope(o, initial, 3, recommendationsCards) && viewErr == nil && v.anchor == browseCardKey(13) &&
 		math.Abs(v.scroll) <= 1 && controlErr == nil && gridErr == nil && tree.Focus != "" &&
 		(tree.Focus == control.ID || tree.Focus == grid.ID)
 }
@@ -198,7 +217,7 @@ func (c *client) recommendationsRefresh(ctx context.Context) error {
 }
 
 func recommendationsBackDrained(o, player clientObserved) bool {
-	return recommendationsReplacementReady(o, player) && o.Navigation == player.Navigation && o.PlaybackPart == 0 &&
+	return recommendationsSameScope(o, player, 4, recommendationsCards) && o.Navigation == player.Navigation && o.PlaybackPart == 0 &&
 		o.CoverRequests >= player.CoverRequests && o.CoverRetained >= max(1, player.CoverRetained) &&
 		o.Playback.State == playback.Closed && o.Resources == (mpv.Resources{}) && o.PendingOwners == 0 &&
 		o.SourceActive == 0 && o.DanmakuActiveRequests == 0 && o.CachedEntries == 0 && o.CachedSegments == 0 &&
@@ -221,7 +240,7 @@ func recommendationsReturned(tree treeResult, mark recommendationsViewport, card
 func recommendationsClosed(o clientObserved) bool {
 	// Retain the shared strict close parser's complete native/HTTP/cache checks.
 	// This scene additionally requires an actual closed feed and exact call count.
-	return o.Closed && o.PendingOwners == 0 && o.FeedPhase == "closed" && o.FeedActive == 0 && o.FeedCalls == 2 && o.SearchCalls == 0
+	return o.Closed && o.PendingOwners == 0 && o.FeedPhase == "closed" && o.FeedActive == 0 && o.FeedCalls == 4 && o.SearchCalls == 0
 }
 
 func recommendationsWideLayout(tree treeResult, w window) bool {
@@ -254,7 +273,7 @@ func (c *client) clientRecommendationsScene(ctx context.Context, dir string, r *
 		return errors.New("invalid recommendations stage")
 	}
 	initial, err := c.clientUntil(ctx, 10*time.Second, func(o clientObserved) bool {
-		return recommendationsFeedReady(o, 1, phase) && o.HistoryPhase == history.Ready && !o.HistoryBusy &&
+		return recommendationsFeedReady(o, 1, recommendationsCards, phase) && o.HistoryPhase == history.Ready && !o.HistoryBusy &&
 			o.HistoryError == history.None && o.HistoryCount == 0 && o.CoverRequests > 0 && o.CoverRetained > 0 && o.CoverRetained <= 12
 	})
 	if err != nil {
@@ -279,44 +298,47 @@ func (c *client) clientRecommendationsScene(ctx context.Context, dir string, r *
 		return err
 	}
 	r.passClient(coldCheck, fmt.Sprintf("%s memory-only scene with one feed call, 12 ordered cards, cold covers and zero Search at 1120x760", phase), initial)
-	if err = c.wheelBrowse(ctx, top.viewport, 470); err != nil {
+	if err = c.wheelBrowse(ctx, top.viewport, 3000); err != nil {
 		return err
 	}
 	tree, err = c.browseTreeUntil(ctx, func(tree treeResult) bool {
-		v, err := renderedRecommendations(tree, 1)
-		o, readErr := clientObservation(tree.Nodes)
-		return err == nil && v.scroll > top.scroll+1 && v.anchor != top.anchor &&
-			readErr == nil && o.CoverActive == 0 && o.CoverRetained >= len(v.cards)
+		return recommendationsAppendSettled(tree, initial)
 	})
 	if err != nil {
 		return fmt.Errorf("recording-feed real wheel and visible covers: %w", err)
 	}
-	beforeRefresh, _ := clientObservation(tree.Nodes)
+	appended, _ := clientObservation(tree.Nodes)
+	window, _ := renderedRecommendations(tree, 1)
+	if err = c.captureRecommendationCovers(ctx, dir, "recommendations-wide-appended.png", window, w.ContentBounds); err != nil {
+		return err
+	}
+	r.passClient("recommendations-scroll-append", "Wheel admits call 2; BV13 follows BV12 in a 24-card feed without resetting the viewport", appended)
 	if err = c.recommendationsRefresh(ctx); err != nil {
 		return fmt.Errorf("keyboard 换一换: %w", err)
 	}
-	// The cache can still hold batch one. Each visible replacement uses a new
-	// cover URL, so wait for fresh requests before capturing the same viewport.
+	// The replacement overlaps the appended batch, so some covers are warm.
 	tree, err = c.browseTreeUntil(ctx, func(tree treeResult) bool {
 		o, err := clientObservation(tree.Nodes)
-		return err == nil && o.CoverRequests >= beforeRefresh.CoverRequests+len(top.cards) &&
+		return err == nil && o.CoverRequests >= appended.CoverRequests &&
 			o.CoverActive == 0 && o.CoverRetained >= len(top.cards) && recommendationsRefreshSettled(tree, initial)
 	})
 	if err != nil {
 		return fmt.Errorf("replacement order, covers, scroll reset and keyboard focus: %w", err)
 	}
 	replaced, _ := clientObservation(tree.Nodes)
-	r.passClient("recommendations-keyboard-replacement", "Enter on focused 换一换 admits call 2; exactly BV13..24 replace BV1..12, rendered scroll Y is zero and focus remains on refresh or list", replaced)
+	r.passClient("recommendations-keyboard-replacement", "Enter on focused 换一换 admits call 3; BV13..24 replace BV1..24, scroll resets and focus remains on refresh or list", replaced)
 	top, _ = renderedRecommendations(tree, 13)
 	if err = c.captureRecommendationCovers(ctx, dir, "recommendations-wide-replaced.png", top, w.ContentBounds); err != nil {
 		return err
 	}
-	if err = c.wheelBrowse(ctx, top.viewport, 470); err != nil {
+	if err = c.wheelBrowse(ctx, top.viewport, 3000); err != nil {
 		return err
 	}
 	tree, err = c.browseTreeUntil(ctx, func(tree treeResult) bool {
 		v, err := renderedRecommendations(tree, 13)
-		return err == nil && v.scroll > 1 && v.anchor != top.anchor
+		o, readErr := clientObservation(tree.Nodes)
+		// The synthetic source repeats BV13..24: no duplicate cards or further requests.
+		return err == nil && v.scroll > 1 && v.anchor != top.anchor && readErr == nil && recommendationsSameScope(o, initial, 4, recommendationsCards)
 	})
 	if err != nil {
 		return fmt.Errorf("replacement batch wheel: %w", err)
@@ -337,7 +359,7 @@ func (c *client) clientRecommendationsScene(ctx context.Context, dir string, r *
 	if err != nil {
 		return fmt.Errorf("replacement card same-window open: %w", err)
 	}
-	if !recommendationsReplacementReady(current, initial) {
+	if !recommendationsSameScope(current, initial, 4, recommendationsCards) {
 		return errors.New("opening a card changed the account scope or feed")
 	}
 	if err = c.clientPopup(ctx, "danmaku-menu", "danmaku-visible"); err != nil {
@@ -350,7 +372,7 @@ func (c *client) clientRecommendationsScene(ctx context.Context, dir string, r *
 	if err != nil {
 		return fmt.Errorf("replacement exact BV/CID and fitted motion: %w", err)
 	}
-	if !recommendationsReplacementReady(current, initial) {
+	if !recommendationsSameScope(current, initial, 4, recommendationsCards) {
 		return errors.New("playing a card changed the account scope or feed")
 	}
 	r.passClient("recommendations-same-window-play", fmt.Sprintf("BV%010d/CID%d autoplayed with two changing fitted-video captures and advancing native time in the original window", selected, selected*100+1), current)
@@ -364,7 +386,7 @@ func (c *client) clientRecommendationsScene(ctx context.Context, dir string, r *
 		return fmt.Errorf("same-batch Back anchor/focus and zero reload: %w", err)
 	}
 	back, _ := clientObservation(tree.Nodes)
-	r.passClient("recommendations-back-no-reload", "Batch 2 retains its order, focus and anchor within 1pt. Cached covers retained, native playback drained and FeedCalls remains 2", back)
+	r.passClient("recommendations-back-no-reload", "Replacement retains order, focus and anchor within 1pt. Cached covers retained, native playback drained and FeedCalls remains 4", back)
 	if err = c.key(ctx, "Enter"); err != nil {
 		return err
 	}
@@ -372,7 +394,7 @@ func (c *client) clientRecommendationsScene(ctx context.Context, dir string, r *
 	if err != nil {
 		return fmt.Errorf("restored recommendation keyboard open: %w", err)
 	}
-	if !recommendationsReplacementReady(reopened, initial) {
+	if !recommendationsSameScope(reopened, initial, 4, recommendationsCards) {
 		return errors.New("reopening a card changed the account scope or feed")
 	}
 	if err = c.act(ctx, "e2e-narrow"); err != nil {
@@ -402,7 +424,7 @@ func (c *client) clientRecommendationsScene(ctx context.Context, dir string, r *
 		return err
 	}
 	back, _ = clientObservation(tree.Nodes)
-	r.passClient("recommendations-responsive-return", "Enter reopens the restored BV; 800x600 Back returns to that visible stable ID on the unchanged ordered batch with exactly two feed admissions", back)
+	r.passClient("recommendations-responsive-return", "Enter reopens the restored BV; 800x600 Back returns to that visible stable ID on the unchanged ordered batch with exactly four feed admissions", back)
 	return nil
 }
 
@@ -425,7 +447,7 @@ func runRecommendations(ctx context.Context, executable, dir string, r *report) 
 		if !recommendationsClosed(closed) {
 			return errors.New("recommendations close retained feed work or changed feed count")
 		}
-		r.passClient("recommendations-feed-closed", "strict closed receipt: PendingOwners=0, FeedActive=0, FeedPhase=closed, FeedCalls=2, all native/HTTP/cache owners retired", closed)
+		r.passClient("recommendations-feed-closed", "strict closed receipt: PendingOwners=0, FeedActive=0, FeedPhase=closed, FeedCalls=4, all native/HTTP/cache owners retired", closed)
 		return nil
 	})
 }

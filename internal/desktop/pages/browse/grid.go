@@ -1,6 +1,7 @@
 package browse
 
 import (
+	"fmt"
 	"slices"
 
 	"github.com/egoist/mygo/style"
@@ -42,6 +43,37 @@ type CardOptions struct {
 	Actions     *video.Actions
 	OpenCreator func(int64) error
 	Progress    map[catalog.VideoID]video.Progress
+	progressAt  func(int) video.Progress
+}
+
+type continuation struct {
+	loading, capped bool
+	paused          bool
+	err             catalog.Code
+	more, retry     func()
+}
+
+func (c continuation) render(width float32, disabled bool) {
+	if c.paused {
+		return // Retain the footer's fixed extent while a replacement is pending or failed.
+	}
+	gui.Row().Key("browse-footer").Style(style.Width(width), style.Height(32), style.Align(style.Center), style.Justify(style.Center), style.Gap(12)).Children(func() {
+		switch {
+		case c.loading:
+			basic.LoadingLabel("正在加载更多…")
+		case c.err != catalog.None:
+			basic.Text(feedback.ContentMessage(c.err)).Style(style.MaxWidth(width-144), basic.Secondary)
+			if c.retry != nil {
+				feedback.Retry("browse-retry", "重试").Disabled(disabled).OnClick(c.retry)
+			}
+		case c.capped:
+			basic.Text("已达到列表上限").Style(basic.Secondary)
+		case c.more != nil:
+			basic.Button("加载更多", basic.SecondaryAction).Key("browse-more").Disabled(disabled).OnClick(c.more)
+		default:
+			basic.Text("已显示全部视频").Style(basic.Secondary)
+		}
+	})
 }
 
 func (g *grid) Opening() (Bookmark, video.Opening) {
@@ -97,7 +129,7 @@ func (g *grid) NearbyCoverIDs() []string {
 		return nil
 	}
 	bottom := g.scroll.Y() + g.height
-	for i := 0; i < len(g.cards); i += g.columns {
+	for i := max(0, int((bottom-video.GridTop)/g.pitch)) * g.columns; i < len(g.cards); i += g.columns {
 		if video.GridTop+float32(i/g.columns)*g.pitch < bottom {
 			continue
 		}
@@ -114,21 +146,24 @@ func (g *grid) NearbyCoverIDs() []string {
 
 func (g *grid) VisibleCoverIDs() []string {
 	var ids []string
-	if !g.visible || g.scroll == nil || g.columns == 0 {
+	if !g.visible || g.scroll == nil || g.columns == 0 || g.pitch <= 0 {
 		return ids
 	}
 	offset := g.scroll.Y()
-	for index, card := range g.cards {
+	for index := max(0, int((offset-video.GridTop)/g.pitch)) * g.columns; index < len(g.cards) && len(ids) < 20; index++ {
 		top := video.GridTop + float32(index/g.columns)*g.pitch
-		if top-offset < g.height && top+g.pitch-video.Gap > offset &&
-			card.CoverID != "" && !slices.Contains(ids, card.CoverID) && len(ids) < 20 {
+		if top-offset >= g.height {
+			break
+		}
+		card := g.cards[index]
+		if top+g.pitch-video.Gap > offset && card.CoverID != "" && !slices.Contains(ids, card.CoverID) {
 			ids = append(ids, card.CoverID)
 		}
 	}
 	return ids
 }
 
-func (g *grid) renderGrid(label string, width, height float32, closing bool, options CardOptions, onError func(catalog.Code)) {
+func (g *grid) renderGrid(label string, width, height float32, closing bool, options CardOptions, footer *continuation, onError func(catalog.Code)) {
 	columns, cardWidth, cardHeight, coverHeight := video.Dimensions(width, g.list)
 	pitch := cardHeight + video.Gap
 	if g.scroll == nil {
@@ -169,45 +204,79 @@ func (g *grid) renderGrid(label string, width, height float32, closing bool, opt
 			}
 		}
 	}
-	grid := gui.ScrollView().Key("client-recommendation-grid").Style(style.Width(width), style.Height(height), style.Padding(video.GridTop, video.Padding, video.Padding, video.Padding),
-		style.Gap(video.Gap)).TrackScroll(g.scroll).Label(label)
 	var reveal style.Attr
 	anchorIndex, focusedIndex := -1, -1
 	if reflow {
 		reveal = basic.Reflow()
 		anchorIndex, focusedIndex = g.Index(g.anchor.Anchor), g.Index(reflowFocus)
 	}
+	cards := g.cards
+	rows := make([]int, 0, len(cards)/columns+2)
+	for start := 0; start < len(cards); start += columns {
+		rows = append(rows, start)
+	}
+	if footer != nil {
+		rows = append(rows, len(cards))
+	}
+	// A shorter measured footer skews MyGo's estimate for unmounted rows.
+	// Fixed pitch keeps deep bookmarks and cover demand in the same coordinates.
+	list := gui.List(rows, func(start int) int { return start }, func(start int, _ gui.ListRow) {
+		if start == len(cards) {
+			footer.render(width, closing)
+			return
+		}
+		row := gui.Row().Style(style.Gap(video.Gap), style.Height(pitch), style.Padding(video.GridTop, video.Padding, video.Gap-video.GridTop, video.Padding))
+		// Preserve the anchor and focused rows at full contrast during reflow.
+		contains := func(index int) bool { return index >= start && index < start+columns }
+		if reflow && !contains(anchorIndex) && !contains(focusedIndex) {
+			row.Style(reveal)
+		}
+		row.Children(func() {
+			for index := start; index < min(start+columns, len(cards)); index++ {
+				card := cards[index]
+				thumb := cardWidth
+				if g.list {
+					thumb = 192
+				}
+				options.Actions.Wrap(card, cardWidth, cardHeight, thumb, func() {
+					progress := options.Progress[card.ID]
+					if options.progressAt != nil {
+						progress = options.progressAt(index)
+					}
+					g.card(options, onError, card, progress, cardWidth, cardHeight, coverHeight, closing, index == focus, card.ID == reflowFocus)
+				})
+				// A recycled row must not reclaim focus when it scrolls back in.
+				if index == focus {
+					focus = -1
+				}
+				if card.ID == reflowFocus {
+					reflowFocus = ""
+				}
+			}
+		})
+	}).RowHeight(pitch).Overscan(1).RowLabel(func(start int) string {
+		if start == len(cards) {
+			return "列表底部"
+		}
+		return fmt.Sprintf("第 %d 行", start/columns+1)
+	})
+	list.Key("client-recommendation-grid").Label(label).Style(style.Width(width), style.Height(height)).TrackScroll(g.scroll).TabStop(false)
 	if g.focusFallback {
 		g.focusFallback = false
-		grid.AutoFocus()
+		list.AutoFocus()
 	}
-	grid.Children(func() {
-		for start := 0; start < len(g.cards); start += columns {
-			row := gui.Row().Style(style.Gap(video.Gap), style.Height(cardHeight), style.Shrink(0))
-			// Preserve the anchor and focused rows at full contrast during reflow.
-			contains := func(index int) bool { return index >= start && index < start+columns }
-			if reflow && !contains(anchorIndex) && !contains(focusedIndex) {
-				row.Style(reveal)
+	if footer != nil && !closing && !footer.loading && footer.err == catalog.None && footer.more != nil {
+		list.NearEnd(1).EndReached(func(int) {
+			if list.Valid() && g.visible {
+				footer.more()
 			}
-			row.Children(func() {
-				for index := start; index < min(start+columns, len(g.cards)); index++ {
-					card := g.cards[index]
-					thumb := cardWidth
-					if g.list {
-						thumb = 192
-					}
-					options.Actions.Wrap(card, cardWidth, cardHeight, thumb, func() {
-						g.card(options, onError, card, cardWidth, cardHeight, coverHeight, closing, index == focus, card.ID == reflowFocus)
-					})
-				}
-			})
-		}
-	})
+		})
+	}
 }
 
-func (g *grid) card(options CardOptions, onError func(catalog.Code), card catalog.Summary, width, height, coverHeight float32, closing, focus, keepFocus bool) {
+func (g *grid) card(options CardOptions, onError func(catalog.Code), card catalog.Summary, progress video.Progress, width, height, coverHeight float32, closing, focus, keepFocus bool) {
 	batch := g.batch
-	item, thumbnail := video.Card{Summary: card, Images: g.covers, Progress: options.Progress[card.ID], OpenCreator: options.OpenCreator}.
+	item, thumbnail := video.Card{Summary: card, Images: g.covers, Progress: progress, OpenCreator: options.OpenCreator}.
 		Render(width, height, coverHeight, g.list, options.Actions != nil)
 	item.Disabled(closing || g.open == nil)
 	item.OnFocus(func(on bool) {

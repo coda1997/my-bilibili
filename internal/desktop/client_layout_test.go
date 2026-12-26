@@ -330,6 +330,38 @@ func TestWatchColumnsHoldAcrossSmallResizes(t *testing.T) {
 	}
 }
 
+func TestVirtualFeedBoundsDemandAndKeepsDeepAnchor(t *testing.T) {
+	h := newClientHarness(t, 1120, 600)
+	defer h.ui.Close()
+	defer checkLayoutBindings(t, h.ui)
+	var cards []catalog.Summary
+	for i := 1; i <= catalog.RecommendationLimit; i += 12 {
+		cards = append(cards, liveGridCards(i)...)
+	}
+	h.client.SetRecommendationFeed(1, catalog.RecommendationState{Phase: catalog.RecommendationReady, Videos: cards}, true, "", shellCovers{}, nil, nil, nil, nil)
+	h.ui.Frame()
+	grid := rect(t, h.harness, "推荐视频列表")
+	h.ui.Scroll(grid.Center(), 0, 11800)
+	h.ui.Frame()
+	anchor := h.client.feed.Bookmark().Anchor
+	if h.client.feed.Index(anchor) < 100 || h.ui.HasText("推荐 01") || h.ui.HasText("推荐 240") {
+		t.Fatal("distant rows remained mounted", anchor)
+	}
+	for _, layout := range []string{"列表视图", "网格视图"} {
+		click(t, h.harness, layout)
+		h.ui.Frame()
+		ids := h.client.VisibleCoverIDs()
+		if !slices.Contains(ids, cards[h.client.feed.Index(anchor)].CoverID) || len(ids) > 20 || len(h.client.NearbyCoverIDs()) > h.client.feed.Bookmark().Columns {
+			t.Fatal("lost anchor or unbounded demand", layout, ids, h.client.NearbyCoverIDs())
+		}
+	}
+	h.ui.Scroll(grid.Center(), 0, 100000)
+	h.ui.Frame()
+	if !h.ui.HasText("推荐 240") || !controlFitsVideo(rect(t, h.harness, "已达到列表上限"), grid) {
+		t.Fatal("last card or capped footer missing")
+	}
+}
+
 func TestFeedReflowKeepsClippedAnchorAndFocus(t *testing.T) {
 	h := newClientHarness(t, 1120, 600)
 	defer h.ui.Close()
