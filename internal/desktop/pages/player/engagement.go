@@ -206,9 +206,6 @@ func (v *View) engagementControls(width float32) {
 		bind(catalog.Triple, basic.ReactionButton(basic.TripleIcon, nil, tripled).Label(tripleLabel).Tooltip(tripleLabel))
 		v.PlaybackButton(basic.ReactionButton(basic.ShareIcon, nil, nil)).Label("复制视频链接").Tooltip("复制视频链接").
 			Disabled(func() bool { return Closed(current.Get().State) }).OnClick(func() { v.copyVideoLink(mount) })
-		if fav := current.Peek().Video.Stats.Favorites; fav.Known {
-			basic.Text(counted("收藏", shortCount(fav)), basic.Caption, basic.Secondary)
-		}
 	})
 	basic.Dialog(dialog, func(action catalog.EngagementAction, panel gui.Element) {
 		remaining := 2 - v.Engagement.Relation.Coins

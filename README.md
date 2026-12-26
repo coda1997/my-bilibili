@@ -53,8 +53,10 @@ restores a saved session from Keychain. To sign in by QR code, open **账号**.
   off. This device remembers them, your preferred available quality, speed,
   volume (including mute), and danmaku settings across restarts.
 - Use **我的收藏** and **稍后再看** to find saved videos. Adding or removing
-  a video from either list updates your Bilibili account. A check mark indicates
-  confirmed membership. If a change could not be confirmed, use **重新核对**
+  a video from either list updates your Bilibili account. The player's star
+  opens the folder picker and shows the public favorite count when available.
+  A highlighted star or a check mark indicates confirmed membership.
+  If a change could not be confirmed, use **重新核对**
   to check its result without repeating it.
 
 The bundle needs the existing development libmpv installation described in

@@ -270,7 +270,10 @@ func (v *View) videoInfo(width float32) {
 			gui.Show(func() bool { return current.Get().canEngage }, func() { v.engagementControls(420) })
 		}
 		if v.actions != nil {
-			gui.DynamicOn(func() catalog.VideoID { return current.Get().Video.ID }, func(id catalog.VideoID) { v.actions.SaveButtons(id, current.Peek().Video.Title, false) })
+			gui.DynamicOn(func() video.SaveControls {
+				item := current.Get().Video
+				return video.SaveControls{Video: item.ID, Title: item.Title, FavoriteCount: shortCount(item.Stats.Favorites)}
+			}, v.actions.SaveButtons)
 		}
 	})
 	if !inline {

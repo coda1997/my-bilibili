@@ -89,6 +89,8 @@ func visualFixture(t *testing.T, page string, size image.Point) *gui.Tester {
 		c.view.Panel = &playerview.WatchPanel{Result: &playerview.WatchResult{}}
 		c.openPlayer(c.view)
 	case "comments":
+		c.view.Engagement.Relation.Favorite = true
+		c.client.MarkSaved(c.client.scope, catalog.Favorites, c.player.Current.Video.ID, true)
 		root := catalog.Comment{ID: 1, Author: "UP 作者 01", Message: "Hello 评论 01", Likes: 7, Liked: true}
 		if size.X > 800 {
 			root.ReplyCount = 3
@@ -169,11 +171,17 @@ func checkVisualLayout(t *testing.T, ui *gui.Tester, page string, size image.Poi
 	}
 	checkVisualLandmarks(t, ui, page, size)
 	switch page {
+	case "comments":
+		checkReaction(t, ui, img, "收藏 · 89 · 测试视频", "89", true)
 	case "player":
 		checkReaction(t, ui, img, "已点赞 · 1.3万", "1.3万", true)
 		checkReaction(t, ui, img, "已投 1 枚 · 302", "302", true)
 		checkReaction(t, ui, img, "一键三连", "", false)
 		checkReaction(t, ui, img, "复制视频链接", "", false)
+		checkReaction(t, ui, img, "收藏 · 89 · 测试视频", "89", false)
+		if ui.HasExactText("收藏 · 89") || ui.HasExactText("收藏 · 测试视频") {
+			t.Error("player shows a separate favorite count or duplicate action")
+		}
 	case "browse":
 		for _, card := range visualCards() {
 			if err := auditCardText(ui, img, visualCardLabel(card), card); err != nil {
@@ -318,8 +326,7 @@ func checkVisualLandmarks(t *testing.T, ui *gui.Tester, page string, size image.
 		}
 	case "player":
 		require("返回", "视频画面", "测试视频", "00:01 / 00:10", "分集", "相关推荐", "评论")
-		require("收藏 · 89")
-		require("收藏 · 测试视频", "稍后再看 · 测试视频")
+		require("稍后再看 · 测试视频")
 		picture, _ := ui.Find("视频画面")
 		for _, label := range []string{"播放进度", "播放", "下一集", "播放速度", "播放模式", "切换弹幕", "弹幕设置", "画质", "静音", "音量", "剧场模式", "全屏"} {
 			control, ok := ui.AccessNamed(label)
