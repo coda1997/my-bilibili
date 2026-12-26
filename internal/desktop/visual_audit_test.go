@@ -64,7 +64,12 @@ func visualFixture(t *testing.T, page string, size image.Point) *gui.Tester {
 	c.ui.Frame()
 	switch page {
 	case "browse":
-		// The recommendation feed is the landing page.
+		footer := rect(t, c.harness, "已显示全部视频")
+		grid := rect(t, c.harness, "推荐视频列表")
+		if overflow := footer.Y + footer.H - (grid.Y + grid.H); overflow > 0 {
+			c.ui.Scroll(grid.Center(), 0, overflow+1)
+			c.ui.Frame()
+		}
 	case "catalog":
 		click(t, c.harness, "视频搜索")
 		c.ui.Key(0, gui.KeyEscape)
