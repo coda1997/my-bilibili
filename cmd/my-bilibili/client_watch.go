@@ -9,9 +9,7 @@ import (
 	"my-bilibili/internal/playback"
 )
 
-// A visit owns at most one read per panel. Only the UI thread publishes its
-// immutable result, after the worker has stopped writing it. Retirement cancels
-// both reads through the same context as the video and joins them before reuse.
+// Related videos are shared by the side panel and automatic continuation.
 type watchRead struct {
 	done   chan struct{}
 	result *playerview.WatchResult
@@ -20,48 +18,48 @@ type watchRead struct {
 func (r *watchRead) finished() bool { return r.done == nil || channelDone(r.done) }
 
 func (a *clientApplication) syncWatch(g *clientScope, v *clientVideo, state app.State) {
-	if a.backend.verify != nil || state.DetailPhase != app.DetailReady || !a.shell.PlayerVisible() {
+	if a.backend.verify != nil || state.DetailPhase != app.DetailReady || v.retiring {
 		return
 	}
 	panel := v.player.Panel
 	if panel == nil {
 		return
 	}
-	a.syncEngagement(g, v, state.Video)
-	if state.AwaitingNextVideo && v.player.BlocksCommands() {
+	visible := a.shell.PlayerVisible()
+	if visible {
+		a.syncEngagement(g, v, state.Video)
+	}
+	panelVisible := visible && !v.player.Fullscreen() && !v.player.Theater()
+	// Check before consuming completions: a write pending at EOF must cancel
+	// continuation even if its receipt is ready on this same tick.
+	if state.AwaitingNextVideo && (v.player.BlocksCommands() || panel.BlocksContinuation()) {
 		v.session.CancelNextVideo()
 		v.nextVideoAt = time.Time{}
-	} else if state.AwaitingNextVideo {
-		v.readWatch(g, state.Video, false)
+	} else if state.AwaitingNextVideo && visible {
+		v.readRelated(g, state.Video)
 		a.advanceRelated(v, state.Video.ID, time.Now())
 	} else {
 		v.nextVideoAt = time.Time{}
 	}
-	if v.retiring || v.player.Fullscreen() || v.player.Theater() {
+	v.syncComments(g, state.Video.ArchiveID, panelVisible && panel.ShowComments)
+	if v.retiring || !panelVisible || panel.ShowComments {
 		return
 	}
-	read := v.readWatch(g, state.Video, panel.ShowComments)
+	read := v.readRelated(g, state.Video)
 	if read.finished() && v.ctx.Err() == nil {
 		panel.Result = read.result
 	}
 }
 
-func (v *clientVideo) readWatch(g *clientScope, video catalog.Video, comments bool) *watchRead {
+func (v *clientVideo) readRelated(g *clientScope, video catalog.Video) *watchRead {
 	read := &v.related
-	if comments {
-		read = &v.comments
-	}
 	if read.done == nil {
 		read.done = make(chan struct{})
 		go func() {
 			defer close(read.done)
 			result := &playerview.WatchResult{}
-			var err error
-			if comments {
-				result.Comments, err = g.catalog.Comments(v.ctx, video.ArchiveID)
-			} else {
-				result.Videos, err = g.catalog.Related(v.ctx, video.ID)
-			}
+			videos, err := g.catalog.Related(v.ctx, video.ID)
+			result.Videos = videos
 			if err != nil {
 				result.Error = catalog.FailureCode(err)
 			}
@@ -104,8 +102,9 @@ func (a *clientApplication) watchPanel(g *clientScope, v *clientVideo) *playervi
 		return nil
 	}
 	return &playerview.WatchPanel{
-		Covers:  scopeCoverView{g},
-		Restore: a.core.lastRequest.related,
+		Discussion: catalog.NewDiscussion(g.scope.State().Authenticated),
+		Covers:     scopeCoverView{g},
+		Restore:    a.core.lastRequest.related,
 		Open: func(entry catalog.Entry) error {
 			if a.mounted != v || !a.shell.PlayerVisible() || !a.core.accepts(v.navigation) {
 				return catalog.Canceled
@@ -127,13 +126,10 @@ func (a *clientApplication) watchPanel(g *clientScope, v *clientVideo) *playervi
 			return nil
 		},
 		Retry: func(comments bool) {
-			if a.mounted != v || !a.shell.PlayerVisible() || !a.core.accepts(v.navigation) {
+			if comments || a.mounted != v || !a.shell.PlayerVisible() || !a.core.accepts(v.navigation) {
 				return
 			}
 			read := &v.related
-			if comments {
-				read = &v.comments
-			}
 			if read.finished() && read.result != nil && read.result.Error != catalog.None {
 				*read = watchRead{}
 			}

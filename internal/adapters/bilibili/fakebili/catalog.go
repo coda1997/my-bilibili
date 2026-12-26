@@ -152,14 +152,6 @@ func catalog(w http.ResponseWriter, path string, q url.Values, signed bool) {
 			reply(w, 0, []object{summary(id%archives + 1)})
 			return
 		}
-	case Comments:
-		oid := number(q.Get("oid"))
-		if oid > 0 && oid <= archives && len(q) == 5 && q.Get("type") == "1" && q.Get("pn") == "1" &&
-			q.Get("ps") == "20" && q.Get("sort") == "2" {
-			reply(w, 0, object{"replies": []object{{"oid": oid, "member": object{"uname": "Offline viewer"},
-				"content": object{"message": "Blue signal"}}}})
-			return
-		}
 	}
 	w.WriteHeader(http.StatusBadRequest)
 }

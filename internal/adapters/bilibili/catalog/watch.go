@@ -1,11 +1,9 @@
 package catalog
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/url"
-	"strconv"
 	"time"
 
 	"my-bilibili/internal/adapters/bilibili/transport"
@@ -82,52 +80,4 @@ func archiveSummary(row map[string]json.RawMessage) (domain.Summary, bool) {
 		item.Published = ts
 	}
 	return item, true
-}
-
-func (c *Client) Comments(parent context.Context, archiveID int64) ([]domain.Comment, error) {
-	if err := c.check(parent); err != nil {
-		return nil, err
-	}
-	ctx, finish := c.operation(parent)
-	defer finish()
-	body, err := c.browseJSON(ctx, transport.Comments, url.Values{"oid": {strconv.FormatInt(archiveID, 10)}})
-	if err != nil {
-		return nil, err
-	}
-	data, _ := dataObject(body)
-	raw := data["replies"]
-	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-		return nil, nil
-	}
-	rows, ok := array(raw)
-	if !ok {
-		return nil, domain.InvalidResponse
-	}
-	var comments []domain.Comment
-	for _, raw := range rows {
-		row, _ := object(raw)
-		oid, ok := number(row["oid"])
-		if !ok || oid != archiveID {
-			return nil, domain.InvalidResponse
-		}
-		member, _ := object(row["member"])
-		content, _ := object(row["content"])
-		name, authorOK := plain(member["uname"], 1, 256, false, false)
-		message, textOK := plain(content["message"], 1, 16384, true, false)
-		if !authorOK || !textOK {
-			continue
-		}
-		avatar, _ := text(member["avatar"])
-		comments = append(comments, domain.Comment{Author: name, Message: message, AvatarID: c.rememberAvatar(avatar)})
-		if len(comments) == 20 {
-			break
-		}
-	}
-	if err := c.check(ctx); err != nil {
-		return nil, err
-	}
-	if len(rows) > 0 && len(comments) == 0 {
-		return nil, domain.InvalidResponse
-	}
-	return comments, nil
 }

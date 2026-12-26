@@ -87,6 +87,18 @@ func visualFixture(t *testing.T, page string, size image.Point) *gui.Tester {
 		c.view.Engage = func(catalog.EngagementChange) error { t.Fatal("paint submitted a change"); return nil }
 		c.view.Engagement = playerview.EngagementState{Verified: true, Relation: catalog.Relation{Liked: true, Coins: 1}}
 		c.openPlayer(c.view)
+	case "comments":
+		root := catalog.Comment{ID: 1, Author: "UP 作者 01", Message: "Hello 评论 01", Likes: 7, Liked: true}
+		if size.X > 800 {
+			root.ReplyCount = 3
+			root.Replies = []catalog.Comment{{ID: 2, RootID: 1, ParentID: 1, Author: "Reader 02", Message: "Reply 回复 02"}}
+		}
+		c.view.Panel = commentPanel(true, root)
+		c.openPlayer(c.view)
+		if size.X == 800 {
+			c.ui.Scroll(rect(t, c.harness, "测试视频").Center(), 0, 480)
+			c.ui.Frame()
+		}
 	default:
 		t.Fatalf("unknown visual fixture %q", page)
 	}
@@ -103,7 +115,7 @@ func TestVisualLayout(t *testing.T) {
 		}
 	}
 	for _, size := range []image.Point{{800, 600}, {1120, 760}, {1440, 900}} {
-		for _, page := range []string{"browse", "catalog", "empty", "history", "locked", "account", "signed-in", "player", "gallery"} {
+		for _, page := range []string{"browse", "catalog", "empty", "history", "locked", "account", "signed-in", "player", "comments", "gallery"} {
 			name := fmt.Sprintf("%s-%dx%d", page, size.X, size.Y)
 			t.Run(name, func(t *testing.T) {
 				ui := visualFixture(t, page, size)
@@ -142,6 +154,11 @@ func TestVisualLayout(t *testing.T) {
 }
 
 func checkVisualLayout(t *testing.T, ui *gui.Tester, page string, size image.Point, img *image.RGBA) {
+	if page == "comments" && size.X == 800 {
+		// The outer scroll intentionally moves the video description offscreen.
+		checkVisualLandmarks(t, ui, page, size)
+		return
+	}
 	if err := auditLeaves(ui, size); err != nil {
 		t.Error(err)
 	}
@@ -218,7 +235,7 @@ func checkVisualLandmarks(t *testing.T, ui *gui.Tester, page string, size image.
 	}
 	if page != "gallery" {
 		require("切换侧栏", toolbarLabel, "搜索", "历史", "账号")
-		if page != "player" {
+		if page != "player" && page != "comments" {
 			require("推荐", "视频搜索", "关注动态", "稍后再看", "我的收藏")
 		}
 	}
@@ -242,6 +259,27 @@ func checkVisualLandmarks(t *testing.T, ui *gui.Tester, page string, size image.
 		require("我的账号", "登录哔哩哔哩", "开始扫码登录", "关闭面板")
 	case "signed-in":
 		require("Test UP 01", "登录已保存", "完成", "退出登录…")
+	case "comments":
+		names := []string{"相关推荐", "评论", "热门", "最新", "写评论", "发送", "UP 作者 01", "Hello 评论 01", "已赞 7", "回复"}
+		if size.X > 800 {
+			names = append(names, "展开 3 条回复", "Reader 02", "Reply 回复 02")
+		}
+		require(names...)
+		var boxes []gui.Rect
+		for _, name := range names {
+			a, ok := ui.AccessNamed(name)
+			box, found := ui.Find(name)
+			if !ok || !found || box.W-a.Bounds.W > .01 || box.H-a.Bounds.H > .01 ||
+				a.Role != gui.RoleText && (a.Bounds.W < 28 || a.Bounds.H < 28) {
+				t.Errorf("missing, small or clipped %q: %v visible %v", name, box, a.Bounds)
+			}
+			for _, other := range boxes {
+				if overlap := other.Intersect(a.Bounds); overlap.W > .01 && overlap.H > .01 {
+					t.Errorf("%q overlaps another comment element: %v", name, overlap)
+				}
+			}
+			boxes = append(boxes, a.Bounds)
+		}
 	case "player":
 		require("返回", "视频画面", "测试视频", "00:01 / 00:10", "分集", "相关推荐", "评论")
 		require("已点赞 · 1.3万", "已投 1 枚 · 302", "一键三连", "收藏 · 89")

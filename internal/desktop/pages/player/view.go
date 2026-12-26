@@ -304,7 +304,7 @@ func (v *View) shortcuts(enabled func() bool) {
 	mount := v.mount
 	bind := func(key gui.Key, handle func(app.State)) {
 		gui.Shortcut(0, key, func() {
-			if v.mount != mount || enabled != nil && !enabled() {
+			if v.mount != mount || mount.window.FocusTakesText() || enabled != nil && !enabled() {
 				return
 			}
 			if key != gui.KeyEscape && v.menuOpen() {

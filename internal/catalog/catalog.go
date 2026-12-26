@@ -18,11 +18,6 @@ type Part struct {
 	Duration time.Duration
 }
 
-// Comment is the public text of a single top-level reply.
-type Comment struct {
-	Author, Message, AvatarID string
-}
-
 // Video contains display data, with opaque image identities for presentation.
 type Video struct {
 	CreatorID                   int64

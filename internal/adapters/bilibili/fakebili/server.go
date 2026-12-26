@@ -32,6 +32,9 @@ const (
 	DanmakuSegment  = "/x/v2/dm/web/seg.so"
 	Related         = "/x/web-interface/archive/related"
 	Comments        = "/x/v2/reply"
+	CommentReplies  = Comments + "/reply"
+	CommentLike     = Comments + "/action"
+	CommentAdd      = Comments + "/add"
 	Following       = "/x/polymer/web-dynamic/v1/feed/all"
 	CloudHistory    = "/x/web-interface/history/cursor"
 	HistoryReport   = "/x/v2/history/report"
@@ -58,11 +61,13 @@ type Server struct {
 	assets fs.FS
 	stop   chan struct{}
 
-	mu       sync.Mutex
-	faults   map[string]Fault
-	attempts map[string]int
-	accounts map[string]*user
-	next     int
+	mu          sync.Mutex
+	faults      map[string]Fault
+	attempts    map[string]int
+	accounts    map[string]*user
+	comments    map[int][]*comment
+	nextComment int
+	next        int
 }
 
 // New takes the repository's internal/fixture/assets filesystem. Each QR
@@ -71,6 +76,7 @@ func New(assets fs.FS) *Server {
 	s := &Server{
 		assets: assets, stop: make(chan struct{}), faults: make(map[string]Fault),
 		attempts: make(map[string]int), accounts: make(map[string]*user),
+		comments: make(map[int][]*comment),
 	}
 	s.http = httptest.NewServer(http.HandlerFunc(s.serve))
 	return s
@@ -194,7 +200,8 @@ func single(values url.Values) bool {
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	method := http.MethodGet
-	if path == FavoriteDeal || path == WatchAdd || path == WatchDelete || path == HistoryReport || path == Like || path == Coin || path == Triple {
+	switch path {
+	case FavoriteDeal, WatchAdd, WatchDelete, HistoryReport, Like, Coin, Triple, CommentLike, CommentAdd:
 		method = http.MethodPost
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
@@ -242,6 +249,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.prepare(w, path, q, u)
 	case Relation, Like, Coin, Triple:
 		u.engage(w, path, q, r.PostForm)
+	case Comments, CommentReplies, CommentLike, CommentAdd:
+		s.serveComments(w, path, q, r.PostForm, u)
 	case Following, CloudHistory, HistoryReport, WatchLater, FavoriteFolders, FavoriteVideos, WatchAdd, WatchDelete, FavoriteDeal:
 		if u == nil {
 			reply(w, -101, nil)
@@ -286,7 +295,7 @@ func (s *Server) authenticate(r *http.Request) (*user, int) {
 		}
 		delete(cookies, "buvid3")
 	}
-	if len(cookies) != 0 || u != nil && (path == Related || path == Comments || path == Fingerprint || r.Host != "api.bilibili.com") {
+	if len(cookies) != 0 || u != nil && (path == Related || path == Fingerprint || r.Host != "api.bilibili.com") {
 		return nil, -101
 	}
 	return u, 0

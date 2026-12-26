@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"reflect"
 	"testing"
 
 	"my-bilibili/internal/account"
@@ -64,7 +65,7 @@ func TestWatchReadsArePublicBoundedAndScopedToTheVideo(t *testing.T) {
 		t.Fatal("related thumbnail", err)
 	}
 	comments, err := c.Comments(context.Background(), 1)
-	if err != nil || len(comments) != 20 || comments[0] != (domain.Comment{Author: "用户", Message: "好看"}) {
+	if err != nil || len(comments) != 20 || !reflect.DeepEqual(comments[0], domain.Comment{Author: "用户", Message: "好看"}) {
 		t.Fatal("comments", comments, err)
 	}
 }

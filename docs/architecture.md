@@ -42,7 +42,7 @@ for Darwin arm64 and Windows amd64.
 | Owner | Responsibility |
 | --- | --- |
 | `internal/account`; `internal/adapters/credentials` | Login, restore and revocation; the platform adapter stores and verifies session material in Keychain. |
-| `internal/adapters/bilibili` | Private session encoding, scoped web reads and signed-in history, likes, coins, triples, favorites and Watch Later changes. Catalog, playback and danmaku adapters turn service responses into plain feature types. |
+| `internal/adapters/bilibili` | Private session encoding, scoped web reads and signed-in history, likes, coins, triples, favorites, Watch Later and comment changes. Catalog, playback and danmaku adapters turn service responses into plain feature types. |
 | `internal/catalog` | Parse direct entries, search and paginate, and replace recommendation batches. Own video and part identities, results and the cover boundary. |
 | `internal/app` | Own one video's details, selected versus playing part/quality, source requests and confirmed resume seek. |
 | `internal/adapters/localprefs` | Load and atomically replace device playback and danmaku preferences in the user config directory. |
@@ -110,7 +110,11 @@ private to the design system.
   Detaching cancels captured input and delayed clicks and exits fullscreen.
   A temporary pane can then return to the same session. When a visit ends,
   `clientCore` closes the danmaku overlay, loader and session, cancels the
-  visit and waits for its workers and panel reads before reclaiming resources.
+  visit and waits for its workers and panel operations before reclaiming resources.
+  The visit's `catalog.Discussion` retains both comment pages and expanded
+  threads. The UI pump runs one comment request at a time, cancels superseded
+  reads on sort changes and never automatically retries a write. Hiding the
+  panel defers new reads, not queued writes or completion handling.
   The standalone preview supplies its own tick loop. The embedded player
   receives updates from the client pump.
 - `components` combines video cards, creator actions, navigation and feedback

@@ -67,11 +67,22 @@ func routeRequest(route Route, input url.Values, json bool) (requestSpec, error)
 		r.path = "/x/web-interface/archive/related"
 		allowed = []string{"bvid"}
 		valid = validBV(r.params.Get("bvid"))
-	case Comments:
+	case Comments, CommentPage:
 		r.path = "/x/v2/reply"
 		allowed = []string{"oid", "type", "pn", "ps", "sort"}
-		constants["type"], constants["pn"], constants["ps"], constants["sort"] = "1", "1", "20", "2"
+		constants["type"], constants["ps"] = "1", strconv.Itoa(catalog.CommentPageSize)
 		valid = decimal(r.params.Get("oid"), false, 63)
+		if route == Comments {
+			constants["pn"], constants["sort"] = "1", "2"
+		} else {
+			sort := r.params.Get("sort")
+			valid = valid && decimal(r.params.Get("pn"), false, 31) && (sort == "0" || sort == "2")
+		}
+	case CommentReplies:
+		r.path = "/x/v2/reply/reply"
+		allowed = []string{"oid", "type", "root", "pn", "ps"}
+		constants["type"], constants["ps"] = "1", strconv.Itoa(catalog.ReplyPageSize)
+		valid = decimal(r.params.Get("oid"), false, 63) && decimal(r.params.Get("root"), false, 63) && decimal(r.params.Get("pn"), false, 31)
 	case Following:
 		r.path = "/x/polymer/web-dynamic/v1/feed/all"
 		allowed = []string{"type", "offset"}

@@ -18,6 +18,8 @@ import (
 // tab on its regular tick and publishes a completed result for that tab.
 type WatchPanel struct {
 	ShowComments                 bool
+	Discussion                   *catalog.Discussion
+	composer                     commentComposer
 	Result                       *WatchResult
 	inactive                     *WatchResult
 	Covers                       video.Images
@@ -320,8 +322,12 @@ func (v *View) watchPanel(width, height float32) {
 			return panelState{frame.comments, frame.result}
 		}, func(state panelState) {
 			p.cards = nil
+			if state.comments && p.Discussion != nil {
+				p.discussion(width, height-50)
+				return
+			}
 			if state.comments && state.result != nil && state.result.Error == catalog.None && len(state.result.Comments) > 0 {
-				p.comments(state.result.Comments, width, height-50)
+				p.comments(state.result.Comments, width, height-50, nil)
 				return
 			}
 			p.list = gui.ScrollView().Style(style.Width(width), style.Height(height-50), style.Gap(14))
@@ -397,48 +403,5 @@ func (v *View) relatedCard(panel *WatchPanel, item catalog.Summary, index int, w
 				v.Refresh()
 			}
 		})
-	})
-}
-
-// A list remembers the first visible row and the offset inside that row.
-// Pixel offsets alone jump to a different comment when text wraps again.
-func (p *WatchPanel) comments(comments []catalog.Comment, width, height float32) {
-	reflow := p.commentScroll != nil && p.commentWide != p.trailing
-	if p.commentScroll == nil || reflow {
-		p.commentScroll = gui.NewScrollState()
-	}
-	p.commentWide = p.trailing
-	rows := make([]gui.Element, len(comments))
-	indices := make([]int, len(comments))
-	for i := range indices {
-		indices[i] = i
-	}
-	list := gui.List(indices, func(i int) int { return i }, func(i int, row gui.ListRow) {
-		rows[i] = row.Element()
-		reply := comments[i]
-		gui.Column().Style(style.Width(width), style.Gap(7), style.PaddingBottom(14)).Children(func() {
-			gui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-				creator.Avatar(p.Covers, reply.AvatarID, reply.Author, 25)
-				basic.Text(reply.Author).Style(basic.Secondary, style.MaxWidth(width-34), style.SingleLine(true)).TooltipTruncated()
-			})
-			basic.Text(reply.Message).Style(style.Width(width), basic.Paragraph).Selectable()
-			basic.Divider()
-		})
-	})
-	list.Label("视频评论").Style(style.Width(width), style.Height(height)).TabStop(false)
-	if reflow && p.commentAnchor > 0 {
-		list.ScrollTo(min(p.commentAnchor, len(comments)-1), style.Start)
-	}
-	list.TrackScroll(p.commentScroll)
-	gui.Watch(p.commentScroll.Y, func(_, _ float32) {
-		first, last := list.Visible()
-		if first >= last {
-			return
-		}
-		p.commentAnchor = first
-		// If only the bottom margin remains, keep the next reply in view.
-		if first+1 < last && rows[first].Shown().H < 25 {
-			p.commentAnchor++
-		}
 	})
 }
