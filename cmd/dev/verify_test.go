@@ -10,13 +10,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 )
 
 func TestVerifyDomains(t *testing.T) {
-	root := t.TempDir()
+	root := filepath.Join(t.TempDir(), "client checkout")
 	module := filepath.Join(root, "pinned mygo")
 	for _, tc := range []struct {
 		domain string
@@ -31,15 +32,18 @@ func TestVerifyDomains(t *testing.T) {
 		t.Run(tc.domain, func(t *testing.T) {
 			var out bytes.Buffer
 			var commands []string
+			var argv [][]string
 			args := []string{"--domain", tc.domain, "--json"}
+			snapshot := filepath.Join(root, "UI's snapshots $HOME")
 			if tc.domain == "ui" {
-				args = append(args, "--race", "--snapshot-dir", filepath.Join(root, "new snapshots"))
+				args = append(args, "--race", "--snapshot-dir", snapshot)
 			}
 			run := func(cmd *exec.Cmd) error {
 				if cmd.Dir != root || !slices.Contains(cmd.Env, "GOPROXY=off") {
 					t.Fatalf("expected offline command at checkout root: %v", cmd.Args)
 				}
 				commands = append(commands, strings.Join(cmd.Args, " "))
+				argv = append(argv, cmd.Args)
 				switch cmd.Args[1] {
 				case "list":
 					fmt.Fprintln(cmd.Stdout, module)
@@ -48,8 +52,7 @@ func TestVerifyDomains(t *testing.T) {
 						t.Fatalf("wrong race selection: %v", cmd.Args)
 					}
 					if tc.domain == "ui" && slices.Contains(cmd.Args, "./internal/desktop/...") {
-						dir := filepath.Join(root, "new snapshots")
-						if info, err := os.Stat(dir); err != nil || !info.IsDir() || !slices.Contains(cmd.Environ(), "BILI_UI_SNAPSHOT_DIR="+dir) {
+						if info, err := os.Stat(snapshot); err != nil || !info.IsDir() || !slices.Contains(cmd.Environ(), "BILI_UI_SNAPSHOT_DIR="+snapshot) {
 							t.Fatalf("missing snapshot directory or environment: %v", err)
 						}
 					}
@@ -70,8 +73,15 @@ func TestVerifyDomains(t *testing.T) {
 				t.Fatalf("unexpected report: %v\n%s", err, out.String())
 			}
 			for i, step := range report.Steps {
-				if step.Name == "" || !strings.HasSuffix(step.Command, commands[i]) || step.Status != "pass" || step.Duration == nil || *step.Duration < 0 {
+				if step.Name == "" || step.Command == "" || step.Status != "pass" || step.Duration == nil || *step.Duration < 0 {
 					t.Fatalf("invalid step: %+v", step)
+				}
+				if runtime.GOOS != "windows" {
+					wantDir := ""
+					if tc.domain == "ui" && slices.Contains(argv[i], "./internal/desktop/...") {
+						wantDir = snapshot
+					}
+					checkVerifyReplay(t, step.Command, argv[i], wantDir)
 				}
 			}
 			for _, want := range tc.want {
@@ -92,6 +102,18 @@ func TestVerifyDomains(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func checkVerifyReplay(t *testing.T, command string, argv []string, snapshot string) {
+	t.Helper()
+	const stub = `unset BILI_UI_SNAPSHOT_DIR
+go() { printf '%s\0' "$BILI_UI_SNAPSHOT_DIR" go "$@"; }
+`
+	got, err := exec.CommandContext(t.Context(), "sh", "-c", stub+command).CombinedOutput()
+	want := snapshot + "\x00" + strings.Join(argv, "\x00") + "\x00"
+	if err != nil || string(got) != want {
+		t.Errorf("replaying %q: %v\ngot  %q\nwant %q", command, err, got, want)
 	}
 }
 

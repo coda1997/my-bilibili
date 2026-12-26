@@ -65,7 +65,9 @@ not launch live probes, access Keychain or run native smoke stages.
 Use `--json` for a single stdout object containing `domain` and ordered
 `steps`. Each step has `name`, `command`, `status` (`pass` or `fail`) and
 `duration_ms`. A failure includes a short `output` tail, stops the run and
-returns nonzero. Rerun the failing command directly for full diagnostics.
+returns nonzero. For full diagnostics, rerun the reported `command` from the
+checkout root in a POSIX shell. Environment values and arguments are quoted
+for that shell, not PowerShell or `cmd.exe`.
 Argument errors go to stderr.
 
 For `ui`, `cloud` or `all`, `--snapshot-dir /absolute/path` creates the

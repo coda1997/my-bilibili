@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -153,7 +154,7 @@ func (v *verifier) command(name string, env, args []string, run func(*exec.Cmd) 
 	cmd.Env = append(cmd.Env, env...)
 	var log verifyTail
 	cmd.Stdout, cmd.Stderr = &log, &log
-	result := verifyResult{Name: name, Command: strings.Join(append(env, cmd.Args...), " "), Status: "pass"}
+	result := verifyResult{Name: name, Command: replayCommand(env, cmd.Args), Status: "pass"}
 	start := time.Now()
 	err := run(cmd)
 	result.DurationMS = time.Since(start).Milliseconds()
@@ -168,6 +169,26 @@ func (v *verifier) command(name string, env, args []string, run func(*exec.Cmd) 
 		_, writeErr = fmt.Fprintln(v.display, result.Output)
 	}
 	return errors.Join(err, writeErr)
+}
+
+var plainShellWord = regexp.MustCompile(`^[a-zA-Z0-9_@%+=:,./-]+$`)
+
+func replayCommand(env, argv []string) string {
+	quote := func(word string) string {
+		if plainShellWord.MatchString(word) {
+			return word
+		}
+		return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
+	}
+	words := make([]string, 0, len(env)+len(argv))
+	for _, assignment := range env {
+		name, value, _ := strings.Cut(assignment, "=")
+		words = append(words, name+"="+quote(value))
+	}
+	for _, arg := range argv {
+		words = append(words, quote(arg))
+	}
+	return strings.Join(words, " ")
 }
 
 type verifyTail []byte
