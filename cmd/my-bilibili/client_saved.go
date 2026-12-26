@@ -22,7 +22,7 @@ func (a *clientApplication) saveAction(target *desktop.SaveTarget, from *desktop
 	if target == nil || !a.libraryEligible(g) || g.scope.State().Revision != target.Scope || g.scope.ExpireIfNeeded() {
 		return catalog.Canceled
 	}
-	if g.saving != nil {
+	if g.saving != nil || g.engaging != nil && g.engaging.change.Action == catalog.Triple {
 		return catalog.Unavailable
 	}
 	var destination catalog.Destination
@@ -38,6 +38,7 @@ func (a *clientApplication) saveAction(target *desktop.SaveTarget, from *desktop
 	}
 	ctx, cancel := context.WithCancel(g.scope.Context())
 	op := &saveOperation{target: target, folder: folder, cancel: cancel, done: make(chan struct{})}
+	op.result.Changing = from != nil
 	g.saving, g.saved, g.savedTarget = op, nil, nil
 	a.wake()
 	a.shell.SetSaveBusy(true)
@@ -47,7 +48,6 @@ func (a *clientApplication) saveAction(target *desktop.SaveTarget, from *desktop
 		if from == nil {
 			op.result.Item, err = g.catalog.Saved(ctx, target.Video, target.Section)
 		} else {
-			op.result.Changing = true
 			op.result.Item, err = g.catalog.ChangeSaved(ctx, from.Item, folder, !destination.Saved)
 			if err == nil {
 				op.result.Message = savedFeedback(target.Section, destination)
@@ -85,20 +85,27 @@ func (a *clientApplication) syncSaved(g *clientScope) {
 		a.shell.SetSaveStatus(op.target, &desktop.SaveStatus{Error: catalog.LoginRequired})
 		return
 	}
-	l := &g.library
-	if position, ok := l.positions[op.target.Section]; ok && op.result.Changing {
-		position.reload = true
-		l.positions[op.target.Section] = position
-	}
-	if op.result.Changing && l.section == op.target.Section &&
-		(l.pending != nil || l.page == nil || l.page.Folder == op.folder) {
-		// An interrupted request may have reached the server. Retire any older
-		// list read, but retain the selected folder when returning from playback.
-		l.cancel()
-		l.reload = true
+	if op.result.Changing {
+		g.library.invalidateSaved(op.target.Section, op.folder)
 	}
 	if op.result.Error == catalog.None {
 		g.savedTarget, g.saved = op.target, &op.result
 	}
 	a.shell.SetSaveStatus(op.target, &op.result)
+	if op.target.Section == catalog.Favorites {
+		g.syncFavorite(op)
+	}
+}
+
+func (l *clientLibrary) invalidateSaved(section catalog.LibrarySection, folder int64) {
+	if position, ok := l.positions[section]; ok {
+		position.reload = true
+		l.positions[section] = position
+	}
+	if l.section == section && (folder == 0 || l.pending != nil || l.page == nil || l.page.Folder == folder) {
+		// An interrupted request may have reached the server. Retire any older
+		// list read, but retain the selected folder when returning from playback.
+		l.cancel()
+		l.reload = true
+	}
 }

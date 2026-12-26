@@ -27,6 +27,7 @@ func (a *clientApplication) syncWatch(g *clientScope, v *clientVideo, state app.
 	if panel == nil {
 		return
 	}
+	a.syncEngagement(g, v, state.Video)
 	if state.AwaitingNextVideo && v.player.BlocksCommands() {
 		v.session.CancelNextVideo()
 		v.nextVideoAt = time.Time{}

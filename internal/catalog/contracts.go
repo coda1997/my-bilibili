@@ -60,7 +60,8 @@ func FailureCode(err error) Code {
 	if errors.As(err, &code) {
 		switch code {
 		case Invalid, Unsupported, Canceled, Timeout, Network, InvalidResponse, Unavailable, Restricted,
-			LoginRequired, SessionExpired, VerificationRequired, RateLimited, ServiceUnavailable, QualityUnavailable, Closed:
+			LoginRequired, SessionExpired, VerificationRequired, RateLimited, ServiceUnavailable, QualityUnavailable, Closed,
+			AlreadyLiked, NotLiked, CoinLimit, InsufficientCoins, OwnVideo, AlreadyTripled:
 			return code
 		}
 	}

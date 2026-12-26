@@ -30,6 +30,10 @@ restores a saved session from Keychain. To sign in by QR code, open **账号**.
   selects the original query. **清除筛选** restores results hidden by duration.
 - Switch between **相关推荐** and **评论** without losing your reading position
   during the current video visit.
+- Sign in to toggle **点赞**, choose one or two coins with **投币**, or confirm
+  **一键三连** to like, coin and favorite together. Coins cannot be refunded.
+  The player checks your account after each change. **重新核对** only reads
+  the current state; it never resubmits a payment.
 - Open **历史** and choose **本机** for progress saved on this Mac or **B 站**
   for cloud history. While signed in, the app also reports playback progress
   to Bilibili. Guests save progress only on this Mac. When resuming from

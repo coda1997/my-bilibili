@@ -19,6 +19,7 @@ type user struct {
 	favorites   []int
 	later       []int
 	history     []visit
+	engagement  [archives + 1]engagement
 }
 
 func newUser(id int) *user {

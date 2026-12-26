@@ -64,24 +64,29 @@ func (v *Client) SetSaveBusy(busy bool) {
 	}
 }
 
+func (v *Client) MarkSaved(scope uint64, section catalog.LibrarySection, video catalog.VideoID, saved bool) {
+	marks := v.save.marks[section]
+	if scope != v.scope || marks == nil || marks.Peek()[video] == saved {
+		return
+	}
+	next := maps.Clone(marks.Peek())
+	if saved {
+		next[video] = true
+	} else {
+		delete(next, video)
+	}
+	marks.Set(next)
+}
+
 func (v *Client) SetSaveStatus(target *SaveTarget, status *SaveStatus) {
 	if target == nil || target != v.save.last || target.Scope != v.scope {
 		return
 	}
-	if status != nil {
-		marks := v.save.marks[target.Section]
+	if status != nil && (status.Error == catalog.None || status.Changing) {
 		item := status.Item
 		saved := status.Error == catalog.None && item.Video == target.Video && item.Section == target.Section &&
 			slices.ContainsFunc(item.Destinations, func(d catalog.Destination) bool { return d.Saved })
-		if marks != nil && marks.Peek()[target.Video] != saved {
-			next := maps.Clone(marks.Peek())
-			if saved {
-				next[target.Video] = true
-			} else {
-				delete(next, target.Video)
-			}
-			marks.Set(next)
-		}
+		v.MarkSaved(target.Scope, target.Section, target.Video, saved)
 	}
 	if v.save.target.Peek() == target {
 		v.save.status.Set(status)

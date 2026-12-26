@@ -41,6 +41,8 @@ type playerPresentation struct {
 	comments, danmakuVisible          bool
 	presented                         bool
 	result                            *WatchResult
+	engagement                        EngagementState
+	canEngage                         bool
 	danmaku                           *danmakuview.View
 	seekEpoch                         uint64
 	actionError                       playback.ErrorCode
@@ -59,6 +61,7 @@ func (v *View) presentation(state app.State) playerPresentation {
 		comments = v.Panel.ShowComments
 	}
 	return playerPresentation{
+		engagement: v.Engagement, canEngage: v.Engage != nil,
 		State: state, presented: v.presented, theater: v.theater, comments: comments, result: result, full: v.Fullscreen(), real: v.RealContent, retryDanmaku: v.RetryDanmaku != nil,
 		danmaku: v.Danmaku, danmakuVisible: v.Danmaku != nil && v.Danmaku.Settings().Visible, seekEpoch: v.seekEpoch, actionError: v.lastError, contentError: v.lastContentError,
 		danmakuError: v.DanmakuError, prefetchError: v.DanmakuPrefetchError, danmakuActionError: v.lastDanmakuError,
@@ -110,6 +113,7 @@ func (v *View) render(window *gui.Context, width, height float32, shortcuts func
 	v.partsOpen, v.speedOpen = gui.NewSignal(false), gui.NewSignal(false)
 	v.danmakuOpen, v.qualityOpen = gui.NewSignal(false), gui.NewSignal(false)
 	v.modeOpen = gui.NewSignal(false)
+	v.engagementDialog = gui.NewSignal(catalog.EngagementAction(0))
 	v.seek = sliderState{value: gui.NewSignal(seekSample(state))}
 	v.volume = sliderState{value: gui.NewSignal(state.Volume)}
 	v.sample(state)
@@ -216,6 +220,9 @@ func (v *View) Refresh() {
 	previous := mount.current.Peek()
 	if previous.Video.ID != state.Video.ID || previous.SelectedPart != state.SelectedPart {
 		v.clearClick()
+	}
+	if previous.Video.ID != state.Video.ID || Closed(state) || v.Fullscreen() || v.theater {
+		v.engagementDialog.Set(0)
 	}
 	if previous.danmakuError != v.DanmakuError || previous.prefetchError != v.DanmakuPrefetchError {
 		v.lastDanmakuError = catalog.None

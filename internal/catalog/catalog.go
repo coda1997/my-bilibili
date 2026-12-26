@@ -27,6 +27,7 @@ type Comment struct {
 type Video struct {
 	CreatorID                   int64
 	ArchiveID                   int64
+	Stats                       EngagementStats
 	ID                          VideoID
 	Title, Creator, Description string
 	CoverID, AvatarID           string

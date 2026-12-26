@@ -195,7 +195,7 @@ func TestRejectInvalidRequests(t *testing.T) {
 					q := r.URL.Query()
 					q.Set(field, "changed")
 					r.URL.RawQuery = q.Encode()
-				case fakebili.WatchAdd:
+				case fakebili.WatchAdd, fakebili.Triple:
 					if field == "csrf" {
 						r.Body.Close()
 						body := url.Values{"aid": {"1"}, "csrf": {"changed"}}.Encode()
@@ -223,6 +223,12 @@ func TestRejectInvalidRequests(t *testing.T) {
 					t.Fatalf("invalid write: got %v, want %v", err, want)
 				}
 				if field == "csrf" {
+					if _, err := api.Engage(ctx, 1, catalog.EngagementChange{Action: catalog.Triple}); err != catalog.LoginRequired {
+						t.Fatal("invalid triple token", err)
+					}
+					if relation, err := api.Relation(ctx, 1); err != nil || relation != (catalog.Relation{}) {
+						t.Fatal("rejected triple changed relation", relation, err)
+					}
 					page, err := api.Library(ctx, catalog.LibraryRequest{Section: catalog.WatchLater})
 					if err != nil || len(page.Videos) != 0 {
 						t.Fatalf("rejected write changed list: %v", err)

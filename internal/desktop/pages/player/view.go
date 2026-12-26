@@ -41,6 +41,9 @@ type View struct {
 	RetryDanmaku         func() error
 
 	Panel                *WatchPanel
+	Engagement           EngagementState
+	Engage               func(catalog.EngagementChange) error
+	engagementDialog     *gui.Signal[catalog.EngagementAction]
 	theater              bool
 	columnsKnown, wide   bool
 	back                 func()
@@ -133,10 +136,13 @@ func (v *View) clearClick() {
 }
 
 func (v *View) menuOpen() bool {
-	return v.partsOpen.Peek() || v.speedOpen.Peek() || v.danmakuOpen.Peek() || v.qualityOpen.Peek() || v.modeOpen.Peek()
+	return v.partsOpen.Peek() || v.speedOpen.Peek() || v.danmakuOpen.Peek() || v.qualityOpen.Peek() || v.modeOpen.Peek() || v.engagementDialog.Peek() != 0
 }
 
 func (v *View) setMenu(open *gui.Signal[bool]) {
+	if v.engagementDialog != nil {
+		v.engagementDialog.Set(0)
+	}
 	for _, menu := range []*gui.Signal[bool]{v.partsOpen, v.speedOpen, v.danmakuOpen, v.qualityOpen, v.modeOpen} {
 		if menu != nil {
 			menu.Set(menu == open)

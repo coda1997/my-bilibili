@@ -18,7 +18,7 @@ type requestSpec struct {
 
 func routeRequest(route Route, input url.Values, json bool) (requestSpec, error) {
 	r := requestSpec{params: make(url.Values), limit: jsonLimit}
-	if route < Nav || route > FavoriteVideos || json == (route == DanmakuView || route == DanmakuSegment) {
+	if route < Nav || route > Relation || json == (route == DanmakuView || route == DanmakuSegment) {
 		return r, catalog.Invalid
 	}
 	for key, values := range input {
@@ -38,8 +38,11 @@ func routeRequest(route Route, input url.Values, json bool) (requestSpec, error)
 		allowed = []string{"keyword", "page", "search_type", "order"}
 		constants["search_type"], constants["order"] = "video", "totalrank"
 		valid = queryValue(r.params.Get("keyword")) && decimal(r.params.Get("page"), false, 31)
-	case Detail:
+	case Detail, Relation:
 		r.path = "/x/web-interface/view"
+		if route == Relation {
+			r.path = "/x/web-interface/archive/relation"
+		}
 		allowed = []string{"bvid", "aid"}
 		bv, aid := r.params.Get("bvid"), r.params.Get("aid")
 		_, hasBV := r.params["bvid"]

@@ -18,6 +18,8 @@ type clientScope struct {
 	profile                 desktop.AccountProfile
 	profileFace             string
 	saving                  *saveOperation
+	engaging                *engagementOperation
+	coinFloor               map[catalog.VideoID]int
 	savedTarget             *desktop.SaveTarget
 	saved                   *desktop.SaveStatus
 	scope                   *transport.Scope
@@ -156,7 +158,8 @@ func (c *clientCore) retireScope() {
 }
 
 func scopeDone(g *clientScope) bool {
-	return g == nil || len(g.retiredReads) == 0 && (g.saving == nil || channelDone(g.saving.done)) && g.library.joined() && (g.feed == nil || channelDone(g.feed.Done())) &&
+	return g == nil || len(g.retiredReads) == 0 && (g.saving == nil || channelDone(g.saving.done)) &&
+		(g.engaging == nil || channelDone(g.engaging.done)) && g.library.joined() && (g.feed == nil || channelDone(g.feed.Done())) &&
 		(g.browser == nil || channelDone(g.browser.Done())) &&
 		(g.covers == nil || channelDone(g.covers.Done())) && videoDone(g.video)
 }
