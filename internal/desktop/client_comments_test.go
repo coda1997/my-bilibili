@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	gui "github.com/egoist/mygo/ui"
@@ -13,6 +14,64 @@ func commentPanel(signed bool, roots ...catalog.Comment) *playerview.WatchPanel 
 	d := catalog.NewDiscussion(signed)
 	d.Complete(d.Pending, catalog.CommentPage{Page: 1, Sort: catalog.Hot, TotalCount: int64(len(roots)), Comments: roots}, catalog.Comment{}, catalog.None)
 	return &playerview.WatchPanel{Discussion: d, ShowComments: true}
+}
+
+func TestCommentComposerRuneLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name, text string
+		valid      bool
+	}{
+		{"non-BMP", strings.Repeat("😀", catalog.MaxCommentRunes), true},
+		{"too many non-BMP", strings.Repeat("😀", catalog.MaxCommentRunes+1), false},
+		{"too long", strings.Repeat("文", catalog.MaxCommentRunes+1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newClientHarness(t, 1280, 900)
+			defer h.ui.Close()
+			h.view.Panel = commentPanel(true)
+			h.openPlayer(h.view)
+			click(t, h.harness, "写评论")
+			h.ui.Type(tc.text)
+			click(t, h.harness, "发送")
+			d := h.view.Panel.Discussion
+			if tc.valid {
+				if d.Pending == nil || d.Pending.Post.Message != tc.text {
+					t.Fatal("valid comment was rejected or truncated")
+				}
+			} else if d.Pending != nil || d.WriteError != catalog.Invalid {
+				t.Fatal("overlong comment was submitted")
+			}
+		})
+	}
+}
+
+func TestCommentReplyFailureRetainsDraftAndTarget(t *testing.T) {
+	h := newClientHarness(t, 1280, 900)
+	defer h.ui.Close()
+	defer checkLayoutBindings(t, h.ui)
+	h.view.Panel = commentPanel(true, catalog.Comment{ID: 7, Author: "Reader", Message: "Hello"})
+	h.openPlayer(h.view)
+	click(t, h.harness, "回复")
+	h.ui.Type("my reply")
+	want := catalog.CommentPost{RootID: 7, ParentID: 7, Message: "my reply"}
+	d := h.view.Panel.Discussion
+	for _, code := range []catalog.Code{catalog.InvalidResponse, catalog.Network, catalog.Timeout, catalog.Restricted} {
+		click(t, h.harness, "发送")
+		if d.Pending == nil || d.Pending.Post != want {
+			t.Fatal("reply text or identity lost", code)
+		}
+		finishComment(t, h, catalog.CommentPage{}, catalog.Comment{}, code)
+		if d.Pending != nil || !h.ui.HasText("回复 @Reader") || access(t, h.harness, "发送").Disabled {
+			t.Fatal("failed reply was retried or discarded", code)
+		}
+		if code == catalog.Restricted {
+			if !h.ui.HasText("操作受限") || h.ui.HasText("可能已发送") {
+				t.Fatal("explicit refusal described as uncertain")
+			}
+		} else if !h.ui.HasText("可能已发送，请先核对后再提交") || h.ui.HasText("重试") {
+			t.Fatal("uncertain delivery encouraged a duplicate post", code)
+		}
+	}
 }
 
 func finishComment(t *testing.T, h *clientHarness, page catalog.CommentPage, posted catalog.Comment, code catalog.Code) {

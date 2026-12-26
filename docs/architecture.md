@@ -113,7 +113,8 @@ private to the design system.
   visit and waits for its workers and panel operations before reclaiming resources.
   The visit's `catalog.Discussion` retains both comment pages and expanded
   threads. The UI pump runs one comment request at a time, cancels superseded
-  reads on sort changes and never automatically retries a write.
+  reads on sort changes and never automatically retries a write. Hiding the
+  panel defers new reads, not queued writes or completion handling.
   The standalone preview supplies its own tick loop. The embedded player
   receives updates from the client pump.
 - `components` combines video cards, creator actions, navigation and feedback

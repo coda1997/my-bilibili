@@ -4,8 +4,54 @@ import (
 	"net/http"
 	"testing"
 
+	"my-bilibili/internal/account"
+	"my-bilibili/internal/adapters/bilibili/transport"
 	domain "my-bilibili/internal/catalog"
 )
+
+func TestPostCommentInvalidReceiptIsNotRetried(t *testing.T) {
+	row := func(id, root, parent int) map[string]any {
+		return map[string]any{"oid": 9, "rpid": id, "root": root, "parent": parent,
+			"member": map[string]any{"uname": "Reader"}, "content": map[string]any{"message": "reply"}}
+	}
+	for _, tc := range []struct {
+		name string
+		data map[string]any
+	}{
+		{"missing", map[string]any{"rpid": 13}},
+		{"malformed", map[string]any{"reply": "bad"}},
+		{"zero ID", map[string]any{"reply": row(0, 11, 12)}},
+		{"wrong root", map[string]any{"reply": row(13, 10, 12)}},
+		{"wrong parent", map[string]any{"reply": row(13, 11, 11)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			posts := 0
+			svc := transport.New(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Method != http.MethodPost || req.URL.Path != "/x/v2/reply/add" {
+					t.Fatal("unexpected request")
+				}
+				posts++
+				return response(envelope(tc.data)), nil
+			}))
+			t.Cleanup(func() { svc.Close(); <-svc.Done() })
+			material := account.NewMaterial([]byte(`{"version":1,"scope":"bilibili.com/","cookies":[{"name":"SESSDATA","value":"SYNTHETIC_SESSION","expires":0},{"name":"bili_jct","value":"SYNTHETIC_FORM","expires":0}]}`))
+			if err := svc.Activate(1, material); err != nil {
+				t.Fatal(err)
+			}
+			scope, err := svc.Bind()
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := New(scope, nil)
+			t.Cleanup(c.Close)
+			post := domain.CommentPost{RootID: 11, ParentID: 12, Message: "reply"}
+			got, err := c.PostComment(t.Context(), 9, post)
+			if err != domain.InvalidResponse || got.ID != 0 || posts != 1 {
+				t.Fatalf("got ID %d, error %v, %d POSTs", got.ID, err, posts)
+			}
+		})
+	}
+}
 
 func TestCommentPageAndThreadValidation(t *testing.T) {
 	child := map[string]any{"oid": 9, "rpid": 12, "root": 11, "parent": 11, "member": map[string]any{"uname": "B"}, "content": map[string]any{"message": "reply"}}

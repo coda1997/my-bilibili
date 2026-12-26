@@ -18,8 +18,17 @@ import (
 type commentComposer struct {
 	revision *gui.Signal[int]
 	draft    *gui.Signal[string]
+	input    *gui.TextInputElement
 	target   catalog.CommentPost
 	author   string
+}
+
+// A draft belongs to the visit, even when the reader changes tabs or hides
+// the side panel. Only automatic navigation needs to respect this guard.
+func (p *WatchPanel) BlocksContinuation() bool {
+	c := &p.composer
+	return c.input != nil && c.input.Focused() || c.draft != nil && c.draft.Peek() != "" ||
+		c.target.ParentID != 0 || p.Discussion != nil && p.Discussion.Writing()
 }
 
 func (c *commentComposer) refresh() {
@@ -55,7 +64,7 @@ func (p *WatchPanel) discussion(width, height float32) {
 		c.draft = gui.NewSignal("")
 	}
 	busy := func() bool { c.revision.Get(); return d.Pending != nil }
-	writing := func() bool { return busy() && d.Pending.Action != catalog.LoadComments }
+	writing := func() bool { c.revision.Get(); return d.Writing() }
 	var input *gui.TextInputElement
 	sortButtons := make(map[catalog.CommentSort]gui.Element)
 	sorter := func() {
@@ -91,7 +100,16 @@ func (p *WatchPanel) discussion(width, height float32) {
 			d.Send(post)
 			c.refresh()
 		}
-		input = basic.TextField(c.draft, "写评论").MaxLength(catalog.MaxCommentRunes).OnSubmit(submit)
+		// MyGo counts UTF-16 units. Keep one extra rune so even an all-emoji
+		// paste over the limit is rejected by Validate, not silently shortened.
+		const maxUnits = 2 * (catalog.MaxCommentRunes + 1)
+		input = basic.TextField(c.draft, "写评论").MaxLength(maxUnits).OnSubmit(submit)
+		c.input = input
+		gui.OnCleanup(func() {
+			if c.input == input {
+				c.input = nil
+			}
+		})
 		input.Key("comment-draft").Style(style.Width(w - 72)).Disabled(writing)
 		basic.OnFieldEscape(input, func() {
 			c.cancelReply()
@@ -143,10 +161,7 @@ func (p *WatchPanel) discussion(width, height float32) {
 				h -= 42
 			}
 			if d.WriteError != catalog.None {
-				message := feedback.ContentMessage(d.WriteError)
-				if d.WriteError == catalog.Restricted {
-					message = "操作受限，请稍后重试。"
-				}
+				message := commentWriteMessage(d.LastWrite, d.WriteError)
 				basic.Text(message, basic.Danger).Style(style.Width(width), style.Height(20), style.SingleLine(true)).TooltipTruncated()
 				h -= 28
 			}
@@ -161,6 +176,18 @@ func (p *WatchPanel) discussion(width, height float32) {
 			p.comments(d.Roots.Comments, width, max(1, h), input)
 		})
 	})
+}
+
+func commentWriteMessage(action catalog.CommentAction, code catalog.Code) string {
+	switch code {
+	case catalog.Network, catalog.Timeout, catalog.InvalidResponse, catalog.ServiceUnavailable, catalog.Unavailable, catalog.Canceled:
+		if action == catalog.SendComment {
+			return "评论可能已发送，请先核对后再提交。"
+		}
+	case catalog.Restricted:
+		return "操作受限，请稍后重试。"
+	}
+	return feedback.ContentMessage(code)
 }
 
 func (p *WatchPanel) commentFooter(root int64, t *catalog.CommentThread, width float32) {

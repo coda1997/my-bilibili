@@ -35,6 +35,7 @@ type Discussion struct {
 	Roots      CommentThread
 	Threads    map[int64]*CommentThread
 	Pending    *CommentRequest
+	LastWrite  CommentAction
 	WriteError Code
 }
 
@@ -44,9 +45,12 @@ func NewDiscussion(signedIn bool) *Discussion {
 	return d
 }
 
+func (d *Discussion) Writing() bool {
+	return d.Pending != nil && d.Pending.Action != LoadComments
+}
+
 func (d *Discussion) SelectSort(sort CommentSort) {
-	if sort != Hot && sort != Latest || d.Threads != nil && d.Roots.Sort == sort ||
-		d.Pending != nil && d.Pending.Action != LoadComments {
+	if sort != Hot && sort != Latest || d.Threads != nil && d.Roots.Sort == sort || d.Writing() {
 		return
 	}
 	d.Roots = CommentThread{CommentPage: CommentPage{Sort: sort}}
@@ -90,7 +94,7 @@ func (d *Discussion) Like(c Comment) {
 	if d.Pending != nil || !d.SignedIn || c.ID <= 0 {
 		return
 	}
-	d.WriteError = None
+	d.LastWrite, d.WriteError = LikeComment, None
 	d.Pending = &CommentRequest{Action: LikeComment, ID: c.ID, RootID: c.RootID, Like: !c.Liked}
 }
 
@@ -98,12 +102,12 @@ func (d *Discussion) Send(post CommentPost) {
 	if d.Pending != nil || !d.SignedIn {
 		return
 	}
+	d.LastWrite, d.WriteError = SendComment, None
 	valid, err := post.Validate()
 	if err != nil {
 		d.WriteError = FailureCode(err)
 		return
 	}
-	d.WriteError = None
 	d.Pending = &CommentRequest{Action: SendComment, Post: valid}
 }
 

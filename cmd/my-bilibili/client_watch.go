@@ -18,28 +18,31 @@ type watchRead struct {
 func (r *watchRead) finished() bool { return r.done == nil || channelDone(r.done) }
 
 func (a *clientApplication) syncWatch(g *clientScope, v *clientVideo, state app.State) {
-	if a.backend.verify != nil || state.DetailPhase != app.DetailReady || !a.shell.PlayerVisible() {
+	if a.backend.verify != nil || state.DetailPhase != app.DetailReady || v.retiring {
 		return
 	}
 	panel := v.player.Panel
 	if panel == nil {
 		return
 	}
-	a.syncEngagement(g, v, state.Video)
-	if state.AwaitingNextVideo && v.player.BlocksCommands() {
+	visible := a.shell.PlayerVisible()
+	if visible {
+		a.syncEngagement(g, v, state.Video)
+	}
+	panelVisible := visible && !v.player.Fullscreen() && !v.player.Theater()
+	// Check before consuming completions: a write pending at EOF must cancel
+	// continuation even if its receipt is ready on this same tick.
+	if state.AwaitingNextVideo && (v.player.BlocksCommands() || panel.BlocksContinuation()) {
 		v.session.CancelNextVideo()
 		v.nextVideoAt = time.Time{}
-	} else if state.AwaitingNextVideo {
+	} else if state.AwaitingNextVideo && visible {
 		v.readRelated(g, state.Video)
 		a.advanceRelated(v, state.Video.ID, time.Now())
 	} else {
 		v.nextVideoAt = time.Time{}
 	}
-	if v.retiring || v.player.Fullscreen() || v.player.Theater() {
-		return
-	}
-	v.syncComments(g, state.Video.ArchiveID)
-	if panel.ShowComments {
+	v.syncComments(g, state.Video.ArchiveID, panelVisible && panel.ShowComments)
+	if v.retiring || !panelVisible || panel.ShowComments {
 		return
 	}
 	read := v.readRelated(g, state.Video)

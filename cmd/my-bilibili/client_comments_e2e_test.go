@@ -6,12 +6,134 @@ import (
 	"net/http"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/account"
 	"my-bilibili/internal/adapters/bilibili/fakebili"
+	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
+	"my-bilibili/internal/desktop"
+	"my-bilibili/internal/playback"
 )
+
+func openOfflineComments(t *testing.T, rt http.RoundTripper) (*clientApplication, *gui.Tester, *catalog.Discussion) {
+	t.Helper()
+	a := offlineClient(t, rt)
+	ui := gui.NewTester(a.testView, 1280, 900)
+	t.Cleanup(ui.Close)
+	if err := a.core.OpenEntry(catalog.Entry{Kind: catalog.BVEntry, ID: offlineVideo, Page: 2}); err != nil {
+		t.Fatal(err)
+	}
+	waitCore(t, a.core, func() bool {
+		a.syncViews()
+		ui.Frame()
+		return a.mounted != nil && a.shell.PlayerVisible() && a.mounted.session.State().Playback.State == playback.Playing
+	})
+	if err := ui.Click("评论"); err != nil {
+		t.Fatal(err)
+	}
+	d := a.mounted.player.Panel.Discussion
+	waitCore(t, a.core, func() bool {
+		a.syncViews()
+		ui.Frame()
+		return d.Pending == nil && ui.HasText("赞 25")
+	})
+	return a, ui, d
+}
+
+func TestFakeBiliHiddenCommentWrite(t *testing.T) {
+	for _, hide := range []string{"theater", "fullscreen", "history"} {
+		t.Run(hide, func(t *testing.T) {
+			a, ui, d := openOfflineComments(t, offlineServer(t))
+			v := a.mounted
+			if err := ui.Click("写评论"); err != nil {
+				t.Fatal(err)
+			}
+			ui.Type("before hiding")
+			if err := ui.Click("发送"); err != nil {
+				t.Fatal(err)
+			}
+			if !d.Writing() || v.comments.req != nil {
+				t.Fatal("expected queued write before the next pump")
+			}
+			switch hide {
+			case "theater":
+				v.player.ToggleTheater()
+			case "fullscreen":
+				v.player.Fullscreen = func() bool { return true }
+			case "history":
+				if !a.shell.CommitSuspend(v.navigation, desktop.HistoryPane) {
+					t.Fatal("could not switch to history")
+				}
+			}
+			ui.Frame()
+			a.syncViews()
+			if v.comments.req == nil {
+				t.Fatal("hidden player did not dispatch the queued write")
+			}
+			waitCore(t, a.core, func() bool {
+				a.syncViews()
+				return d.Pending == nil
+			})
+			if d.WriteError != catalog.None || d.Roots.Comments[0].Message != "before hiding" || v.player.Panel.BlocksContinuation() {
+				t.Fatal("hidden player did not acknowledge the receipt or clear the draft")
+			}
+			d.SelectSort(catalog.Latest)
+			a.syncViews()
+			if v.comments.req != nil {
+				t.Fatal("started a new read while hidden")
+			}
+		})
+	}
+}
+
+func TestFakeBiliCommentCancelsNextVideo(t *testing.T) {
+	for _, action := range []string{"focus", "draft", "send", "like"} {
+		t.Run(action, func(t *testing.T) {
+			s := offlineServer(t)
+			a, ui, d := openOfflineComments(t, s)
+			v := a.mounted
+			if err := v.session.SetModes(app.PlaybackModes{NextVideo: true}); err != nil {
+				t.Fatal(err)
+			}
+			if action == "like" {
+				s.SetFault(fakebili.CommentLike, fakebili.Fault{Block: make(chan struct{})})
+				if err := ui.Click("赞 25"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := ui.Click("写评论"); err != nil {
+					t.Fatal(err)
+				}
+				if action != "focus" {
+					ui.Type("keep me")
+				}
+				if action == "send" {
+					s.SetFault(fakebili.CommentAdd, fakebili.Fault{Block: make(chan struct{})})
+					if err := ui.Click("发送"); err != nil {
+						t.Fatal(err)
+					}
+				} else if action == "draft" {
+					if err := ui.Click("相关推荐"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			a.syncViews()
+			v.session.Engine().(*coreEngine).state.State = playback.Ended
+			waitCore(t, a.core, func() bool { return v.session.State().AwaitingNextVideo })
+			v.nextVideoAt = time.Now().Add(-time.Second)
+			a.syncViews()
+			if v.retiring || v.session.State().AwaitingNextVideo || !v.nextVideoAt.IsZero() {
+				t.Fatal("automatic navigation interrupted the comment")
+			}
+			if (action == "send" || action == "like") && (!d.Writing() || v.comments.req == nil || v.ctx.Err() != nil) {
+				t.Fatal("pending comment write was lost at EOF")
+			}
+		})
+	}
+}
 
 func TestFakeBiliCommentVisit(t *testing.T) {
 	s := offlineServer(t)

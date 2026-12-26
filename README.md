@@ -31,7 +31,8 @@ restores a saved session from Keychain. To sign in by QR code, open **账号**.
 - Switch between **相关推荐** and **评论** without losing your reading position
   during the current video visit. Sort by **热门** or **最新** and expand
   replies inline. Sign in to like, comment or reply. **发送** or Enter sends
-  the draft; **取消回复** keeps the text but removes the reply target.
+  the draft; **取消回复** keeps the text but removes the reply target. If
+  delivery is uncertain, check the thread before sending the draft again.
 - Sign in to toggle **点赞**, choose one or two coins with **投币**, or confirm
   **一键三连** to like, coin and favorite together. Coins cannot be refunded.
   The player checks your account after each change. **重新核对** only reads
@@ -44,6 +45,7 @@ restores a saved session from Keychain. To sign in by QR code, open **账号**.
   holds local history, the app retries automatically or you can use **立即重试**.
 - Open **连播** in the player to automatically advance parts or play a related
   video after the last part. Press Space to cancel a pending recommendation.
+  Editing a comment or waiting for a post or like cancels automatic video changes.
   **单集循环** repeats the current part instead. All three switches default to
   off. This device remembers them, your preferred available quality, speed,
   volume (including mute), and danmaku settings across restarts.

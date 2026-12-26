@@ -19,7 +19,7 @@ type commentWork struct {
 
 func (w *commentWork) finished() bool { return w.done == nil || channelDone(w.done) }
 
-func (v *clientVideo) syncComments(g *clientScope, aid int64) {
+func (v *clientVideo) syncComments(g *clientScope, aid int64, allowRead bool) {
 	p := v.player.Panel
 	d := p.Discussion
 	if d == nil || v.retiring || v.ctx.Err() != nil || g.scope.State().Closed {
@@ -40,7 +40,7 @@ func (v *clientVideo) syncComments(g *clientScope, aid int64) {
 		*w = commentWork{}
 	}
 	req := d.Pending
-	if req == nil || !p.ShowComments && req.Action == catalog.LoadComments {
+	if req == nil || !allowRead && req.Action == catalog.LoadComments {
 		return
 	}
 	ctx, cancel := context.WithCancel(v.ctx)
