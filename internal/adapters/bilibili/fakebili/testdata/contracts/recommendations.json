@@ -1,0 +1,29 @@
+{
+  "code": 0,
+  "data": {
+    "item": [
+      {
+        "bvid": "BV0000000001",
+        "cid": 101,
+        "duration": 60,
+        "goto": "av",
+        "id": 1,
+        "owner": {
+          "face": "https://example.invalid/redacted",
+          "mid": 0,
+          "name": "REDACTED"
+        },
+        "pic": "https://example.invalid/redacted",
+        "pubdate": 0,
+        "stat": {
+          "danmaku": 0,
+          "view": 0
+        },
+        "title": "REDACTED"
+      }
+    ],
+    "mid": 0
+  },
+  "message": "REDACTED",
+  "ttl": 0
+}

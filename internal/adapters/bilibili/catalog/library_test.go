@@ -11,6 +11,17 @@ import (
 	domain "my-bilibili/internal/catalog"
 )
 
+func TestFollowingPublicationTime(t *testing.T) {
+	for input, want := range map[string]int64{
+		`1700000000`: 1700000000, `"1700000000"`: 1700000000,
+		`null`: 0, `"invalid"`: 0, `"1.5"`: 0, `-1`: 0, `"1700000000000"`: 0,
+	} {
+		if got := followingPublished([]byte(input)); got != want {
+			t.Errorf("pub_ts %s: got %d, want %d", input, got, want)
+		}
+	}
+}
+
 func TestRefreshLibraryFoldersAfterRenameOrRemoval(t *testing.T) {
 	folders := []any{map[string]any{"id": 1, "title": "默认收藏夹"}, map[string]any{"id": 2, "title": "新名称"}}
 	svc := transport.New(roundTripFunc(func(req *http.Request) (*http.Response, error) {

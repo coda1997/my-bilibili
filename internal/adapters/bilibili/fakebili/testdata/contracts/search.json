@@ -1,0 +1,31 @@
+{
+  "code": 0,
+  "data": {
+    "numPages": 1,
+    "numResults": 1,
+    "page": 1,
+    "result": [
+      {
+        "aid": 1,
+        "author": "REDACTED",
+        "bvid": "BV0000000001",
+        "cover": "REDACTED",
+        "danmaku": 0,
+        "desc": "REDACTED",
+        "duration": "01:00",
+        "id": 1,
+        "mid": 0,
+        "pic": "https://example.invalid/redacted",
+        "play": 0,
+        "pubdate": 0,
+        "title": "REDACTED",
+        "type": "video",
+        "uname": "REDACTED",
+        "upic": "https://example.invalid/redacted",
+        "video_review": 0
+      }
+    ]
+  },
+  "message": "REDACTED",
+  "ttl": 0
+}

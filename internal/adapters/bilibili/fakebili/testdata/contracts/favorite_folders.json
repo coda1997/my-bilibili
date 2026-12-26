@@ -1,0 +1,18 @@
+{
+  "code": 0,
+  "data": {
+    "count": 1,
+    "list": [
+      {
+        "attr": 0,
+        "fav_state": 0,
+        "id": 10001,
+        "media_count": 1,
+        "mid": 0,
+        "title": "REDACTED"
+      }
+    ]
+  },
+  "message": "REDACTED",
+  "ttl": 0
+}

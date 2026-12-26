@@ -126,11 +126,11 @@ func (r *responseRecorder) write(entry fixtureResponse, body []byte, oversize bo
 			}
 		}
 		if json.Valid(candidate) {
-			sanitized, banned, err := sanitizeJSONForResponse(candidate, entry.Path, secrets)
+			sanitized, err := sanitizeJSON(candidate)
 			if err != nil {
 				entry.Omitted = "invalid-json"
 			} else {
-				if err := verifySanitizedForResponse(sanitized, banned, entry.Path); err != nil {
+				if err := verifySanitized(sanitized, secrets); err != nil {
 					return err
 				}
 				entry.Body = sanitized

@@ -1,0 +1,15 @@
+{
+  "code": 0,
+  "data": {
+    "face": "https://example.invalid/redacted",
+    "isLogin": true,
+    "mid": 9000000000000100,
+    "uname": "REDACTED",
+    "wbi_img": {
+      "img_url": "https://example.invalid/0123456789abcdef0123456789abcdef.png",
+      "sub_url": "https://example.invalid/fedcba9876543210fedcba9876543210.png"
+    }
+  },
+  "message": "REDACTED",
+  "ttl": 0
+}

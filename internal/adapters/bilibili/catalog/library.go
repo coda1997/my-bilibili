@@ -288,7 +288,7 @@ func libraryVideo(section domain.LibrarySection, row map[string]json.RawMessage)
 		archive, _ := object(major["archive"])
 		name, face = author["name"], author["face"]
 		video.CreatorID, _ = number(author["mid"])
-		video.Published, _ = number(author["pub_ts"])
+		video.Published = followingPublished(author["pub_ts"])
 		bv, title, cover = archive["bvid"], archive["title"], archive["cover"]
 		duration, _ := durationText(archive["duration_text"])
 		seconds = int64(duration / time.Second)
@@ -323,6 +323,19 @@ func libraryVideo(section domain.LibrarySection, row map[string]json.RawMessage)
 	location, _ := text(cover)
 	avatar, _ := text(face)
 	return video, cardImages{cover: location, avatar: avatar}, true
+}
+
+// The feed sends Unix seconds as either a JSON integer or a quoted decimal.
+func followingPublished(raw json.RawMessage) int64 {
+	var value json.Number
+	if json.Unmarshal(raw, &value) != nil {
+		return 0
+	}
+	seconds, err := value.Int64()
+	if err != nil || seconds <= 0 || seconds > 253402300799 {
+		return 0
+	}
+	return seconds
 }
 
 func setProgress(video *domain.LibraryVideo, part, position json.RawMessage) {

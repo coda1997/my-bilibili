@@ -1,0 +1,45 @@
+{
+  "code": 0,
+  "data": {
+    "aid": 1,
+    "bvid": "BV0000000001",
+    "cid": 101,
+    "desc": "REDACTED",
+    "duration": 60,
+    "is_chargeable_season": false,
+    "is_upower_exclusive": false,
+    "is_upower_preview": false,
+    "owner": {
+      "face": "https://example.invalid/redacted",
+      "mid": 0,
+      "name": "REDACTED"
+    },
+    "pages": [
+      {
+        "cid": 101,
+        "duration": 60,
+        "page": 1,
+        "part": "REDACTED"
+      }
+    ],
+    "pic": "https://example.invalid/redacted",
+    "pubdate": 0,
+    "rights": {
+      "arc_pay": 0,
+      "is_stein_gate": 0,
+      "movie": 0,
+      "pay": 0,
+      "ugc_pay": 0,
+      "ugc_pay_preview": 0
+    },
+    "stat": {
+      "aid": 1,
+      "danmaku": 0,
+      "view": 0
+    },
+    "state": 0,
+    "title": "REDACTED"
+  },
+  "message": "REDACTED",
+  "ttl": 0
+}

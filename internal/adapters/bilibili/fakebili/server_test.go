@@ -31,8 +31,15 @@ func server(t *testing.T) *fakebili.Server {
 
 func bind(t *testing.T, rt http.RoundTripper, signed bool) (*transport.Scope, *catalogapi.Client) {
 	t.Helper()
+	scope, api, _ := bindSession(t, rt, signed)
+	return scope, api
+}
+
+func bindSession(t *testing.T, rt http.RoundTripper, signed bool) (*transport.Scope, *catalogapi.Client, account.Material) {
+	t.Helper()
 	client := transport.New(rt)
 	t.Cleanup(func() { client.Close(); <-client.Done() })
+	var material account.Material
 	if signed {
 		gateway := accountapi.New(rt)
 		defer gateway.Close()
@@ -46,7 +53,8 @@ func bind(t *testing.T, rt http.RoundTripper, signed bool) (*transport.Scope, *c
 			t.Fatalf("poll: %v, %v", result.Status, err)
 		}
 		// No cached profile: folder discovery must perform LibraryAccount.
-		if err := client.Activate(1, result.Material); err != nil {
+		material = result.Material
+		if err := client.Activate(1, material); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -56,7 +64,7 @@ func bind(t *testing.T, rt http.RoundTripper, signed bool) (*transport.Scope, *c
 	}
 	api := catalogapi.New(scope, rt)
 	t.Cleanup(api.Close)
-	return scope, api
+	return scope, api, material
 }
 
 func TestBrowseAndPrepare(t *testing.T) {

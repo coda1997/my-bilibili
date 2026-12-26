@@ -1,0 +1,46 @@
+{
+  "code": 0,
+  "data": {
+    "count": 1,
+    "list": [
+      {
+        "aid": 1,
+        "bvid": "BV0000000001",
+        "cid": 101,
+        "count": 0,
+        "desc": "REDACTED",
+        "duration": 60,
+        "owner": {
+          "face": "https://example.invalid/redacted",
+          "mid": 0,
+          "name": "REDACTED"
+        },
+        "page": {
+          "cid": 101,
+          "duration": 60,
+          "page": 1,
+          "part": "REDACTED"
+        },
+        "pic": "https://example.invalid/redacted",
+        "progress": 0,
+        "pubdate": 0,
+        "rights": {
+          "arc_pay": 0,
+          "movie": 0,
+          "pay": 0,
+          "ugc_pay": 0,
+          "ugc_pay_preview": 0
+        },
+        "stat": {
+          "aid": 1,
+          "danmaku": 0,
+          "view": 0
+        },
+        "state": 0,
+        "title": "REDACTED"
+      }
+    ]
+  },
+  "message": "REDACTED",
+  "ttl": 0
+}

@@ -109,6 +109,21 @@ this is a testing requirement, not a production cgo dependency.
 General agent workflows use the `pstack` plugin enabled in `.claude/settings.json`.
 In a fresh environment, install `pstack` and run `/pstack:setup-pstack` once.
 
+## Offline Bilibili contracts
+
+`go run ./cmd/dev verify --domain protocol` replays the
+[curated JSON envelopes](internal/adapters/bilibili/fakebili/testdata/contracts)
+through the production adapters. The field names and types come from a
+read-only probe; account, video, cursor, media and display values are synthetic.
+The tests use fakebili for request validation and never need a real login.
+
+For a [separately approved local recording](docs/testing.md#live-bilibili-checks),
+use a fresh private directory outside the checkout. `bili-probe -record-dir`
+retains only known contract fields, at most three entries per array and the
+service status. Other scalars are placeholders; binary bodies are omitted.
+Review every file locally, minimize the samples and substitute synthetic
+decoder inputs before reuse. Never commit the recording directory itself.
+
 ## Start or resume recorded work
 
 Use this workflow for an assigned recorded run, not for routine local fixes.
