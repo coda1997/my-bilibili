@@ -208,6 +208,45 @@ func TestSearchCanLoadVideosAfterFilteredFirstPage(t *testing.T) {
 	}
 }
 
+func TestSearchEmptyPageDefersNoMatchesUntilLastPage(t *testing.T) {
+	for _, tc := range []struct {
+		options catalog.SearchOptions
+		final   string
+		edit    bool
+	}{
+		{catalog.SearchOptions{Duration: 2, Category: 4}, "没有符合筛选条件的视频。", false},
+		{catalog.SearchOptions{Order: catalog.ByViews}, "没有找到相关视频。", true},
+		{catalog.SearchOptions{Creators: true}, "没有找到相关 UP 主。", true},
+	} {
+		t.Run(tc.final, func(t *testing.T) {
+			h := newHarness(t, catalog.SearchState{Phase: catalog.SearchLoading, Query: "旅行", Options: tc.options})
+			h.view.EditQuery = func(string) {}
+			state := &h.controller.state
+			state.Phase, state.Page, state.TotalPages = catalog.SearchReady, 1, 2
+			h.refresh()
+			if !h.ui.HasText("本页暂无结果，可继续加载。") || h.ui.HasText(tc.final) || h.ui.HasText("修改关键词") {
+				t.Fatal("first page should invite pagination, not conclude the search", h.ui.Texts())
+			}
+			click(t, h, "加载更多")
+			if !slices.Equal(h.controller.calls, []string{"next"}) || !h.ui.HasText("正在加载更多…") || h.ui.HasText(tc.final) || h.ui.HasText("可继续加载") {
+				t.Fatal("pending page should only show loading feedback", h.ui.Texts())
+			}
+			state.Page, state.LoadingMore = 2, false
+			h.refresh()
+			if !h.ui.HasText(tc.final) || h.ui.HasExactText("加载更多") || h.ui.HasText("修改关键词") != tc.edit || h.ui.HasText("清除筛选") == tc.edit {
+				t.Fatal("last empty page offered the wrong recovery", h.ui.Texts())
+			}
+		})
+	}
+}
+
+func TestSearchEmptyAtLimitDoesNotOfferAnotherPage(t *testing.T) {
+	h := newHarness(t, catalog.SearchState{Phase: catalog.SearchReady, Query: "旅行", Page: 50, TotalPages: 60, AtLimit: true})
+	if !h.ui.HasText("已加载的页面中暂无结果。") || !h.ui.HasText("已达加载上限") || h.ui.HasExactText("加载更多") {
+		t.Fatal(h.ui.Texts())
+	}
+}
+
 func TestSearchScrollStopsWhilePendingOrFailed(t *testing.T) {
 	state := catalog.SearchState{Phase: catalog.SearchReady, Query: "旅行", Page: 1, TotalPages: 3}
 	for i := range 20 {

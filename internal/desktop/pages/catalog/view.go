@@ -69,7 +69,7 @@ type searchStatus struct {
 	query                                  string
 	options                                catalog.SearchOptions
 	page, count                            int
-	initial, empty                         bool
+	initial, noMatches                     bool
 	loading                                bool
 	message, sourceError, actionError      string
 	retryDisabled                          bool
@@ -177,15 +177,21 @@ func (v *View) snapshot() ([]searchRow, searchStatus) {
 		status.loading = true
 		status.message = "正在搜索…"
 	case catalog.SearchReady:
-		status.empty = !status.hasRows && !status.loadingMore && state.Error == catalog.None
-		if !status.hasRows && v.options.Creators {
+		if status.hasRows || status.loadingMore || state.Error != catalog.None {
+			break
+		}
+		status.noMatches = state.Page >= state.TotalPages
+		switch {
+		case status.hasNext:
+			status.message = "本页暂无结果，可继续加载。"
+		case !status.noMatches:
+			status.message = "已加载的页面中暂无结果。"
+		case v.options.Creators:
 			status.message = "没有找到相关 UP 主。"
-		} else if !status.hasRows && status.filtered() {
+		case status.filtered():
 			status.message = "没有符合筛选条件的视频。"
-		} else if !status.hasRows && !status.hasNext {
+		default:
 			status.message = "没有找到相关视频。"
-		} else if !status.hasRows && !status.loadingMore {
-			status.message = "暂时没有可播放的视频。"
 		}
 	case catalog.SearchClosed:
 		status.message = "当前内容会话已关闭。"
@@ -248,7 +254,7 @@ func (v *View) Render(c *gui.Context, width, height float32) {
 				basic.Text(func() string { return status.Get().message }).Key("client-search-state").Style(style.MaxWidth(max(1, content-26)), basic.Reading)
 				gui.Show(func() bool {
 					s := status.Get()
-					return s.empty && !s.filtered() && s.query != "" && v.EditQuery != nil
+					return s.noMatches && !s.filtered() && s.query != "" && v.EditQuery != nil
 				}, func() {
 					basic.Button("修改关键词", basic.Primary).OnClick(func() {
 						if v.status == status && !v.hidden {
