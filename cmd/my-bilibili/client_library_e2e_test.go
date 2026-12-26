@@ -101,6 +101,8 @@ func TestLibrarySignedInBrowseResumeAndBack(t *testing.T) {
 	if !ui.Focused(label) {
 		t.Fatal("return lost the selected history item")
 	}
+	// Cached history can regain focus before the sidebar finishes sliding back in.
+	ui.Advance(200 * time.Millisecond)
 	click("稍后再看")
 	loaded(catalog.WatchLater, "BV0000000001")
 	if err := (clientAccountController{c}).Logout(); err != nil {

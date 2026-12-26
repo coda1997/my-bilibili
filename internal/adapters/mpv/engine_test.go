@@ -5,6 +5,7 @@ import (
 	"errors"
 	"image"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -435,16 +436,17 @@ func TestDisplayedPixelsAreNotRecycledAndDrawDoesNotWait(t *testing.T) {
 		}
 	}
 	f := fake()
-	entered, release := make(chan struct{}), make(chan struct{})
+	// Offer one frame at a time so a slow renderer cannot reacquire the
+	// buffer lock on every tick before the UI promotes the first frame.
+	var update atomic.Uint64
+	update.Store(1)
+	f.a.renderUpdate = func(uintptr) uint64 { return update.Swap(0) }
+	release := make(chan struct{})
 	releaseRender := sync.OnceFunc(func() { close(release) })
-	render, first := f.a.render, true
+	render := f.a.render
 	f.a.render = func(handle uintptr, params unsafe.Pointer) int32 {
 		result := render(handle, params)
-		if first {
-			first = false
-			close(entered)
-			<-release
-		}
+		<-release
 		return result
 	}
 	e := openFake(t, f)
@@ -453,7 +455,7 @@ func TestDisplayedPixelsAreNotRecycledAndDrawDoesNotWait(t *testing.T) {
 	// when an assertion fails while the fake native render is held.
 	t.Cleanup(releaseRender)
 	select {
-	case <-entered:
+	case <-f.rendered:
 	case <-time.After(time.Second):
 		t.Fatal("no frame")
 	}
@@ -474,12 +476,8 @@ func TestDisplayedPixelsAreNotRecycledAndDrawDoesNotWait(t *testing.T) {
 			t.Fatal("rgb0 garbage treated as alpha")
 		}
 		e.frames[front].Pix[0] = 77
-		// Only a render begun after this retained-buffer mark can establish
-		// that a subsequent native frame does not recycle the displayed pixels.
-		for len(f.rendered) > 0 {
-			<-f.rendered
-		}
 	}()
+	update.Store(1)
 	select {
 	case <-f.rendered:
 	case <-time.After(time.Second):
