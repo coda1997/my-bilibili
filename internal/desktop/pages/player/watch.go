@@ -27,6 +27,7 @@ type WatchPanel struct {
 	cards                        []gui.Element
 	relatedScroll, commentScroll *gui.ScrollState
 	pageScroll                   *gui.ScrollState
+	inlinePageY                  map[bool]float32 // keyed by ShowComments
 	trailing                     bool
 	commentAnchor                int
 	commentWide                  bool
@@ -193,10 +194,20 @@ func (v *View) realPage(width, height float32, trailing bool) {
 		}
 	}
 	if panel := v.Panel; panel != nil && (panel.pageScroll == nil || panel.trailing != trailing) {
+		if panel.pageScroll != nil && !panel.trailing {
+			panel.inlinePageY[panel.ShowComments] = basic.ScrollOffset(panel.pageScroll)
+		}
 		panel.trailing = trailing
 		panel.pageScroll = gui.NewScrollState()
-		if !trailing && panel.ShowComments && panel.commentScroll != nil && basic.ScrollOffset(panel.commentScroll) > 0 {
-			panel.pageScroll.ScrollTo(0, math.MaxFloat32)
+		if !trailing {
+			if panel.inlinePageY == nil {
+				panel.inlinePageY = make(map[bool]float32)
+			}
+			if y, ok := panel.inlinePageY[panel.ShowComments]; ok {
+				panel.pageScroll.ScrollTo(0, y)
+			} else if panel.ShowComments && panel.commentScroll != nil && basic.ScrollOffset(panel.commentScroll) > 0 {
+				panel.pageScroll.ScrollTo(0, math.MaxFloat32)
+			}
 		}
 	}
 	page := layout.render(width, height, trailing)
@@ -274,6 +285,12 @@ func (v *View) watchPanel(width, height float32) {
 				v.PlaybackButton(button).OnClick(func() {
 					if p.ShowComments == comments {
 						return
+					}
+					if !p.trailing {
+						p.inlinePageY[p.ShowComments] = basic.ScrollOffset(p.pageScroll)
+						if y, ok := p.inlinePageY[comments]; ok {
+							p.pageScroll.ScrollTo(0, y)
+						}
 					}
 					p.ShowComments = comments
 					p.Result, p.inactive = p.inactive, p.Result

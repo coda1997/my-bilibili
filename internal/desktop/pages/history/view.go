@@ -381,11 +381,11 @@ func (v *View) Render(_ *gui.Context, width, height float32, closing bool) {
 		gui.Show(func() bool { return status.Get().inUse }, func() {
 			gui.Row().Style(style.Width(content), style.Align(style.Center), style.Gap(12)).Children(func() {
 				basic.Text("正在自动重试").Style(basic.Headline)
-				basic.Button("立即重试", basic.Primary).Key("history-retry-now").Disabled(func() bool { return status.Get().busy }).OnClick(func() {
+				basic.Button("立即重试", basic.Primary).Key("history-retry").Disabled(func() bool { return status.Get().busy }).OnClick(func() {
 					v.action(v.controller.Retry)
 				})
 			})
-			basic.Text(func() string { return status.Get().message }).Style(style.Width(content), basic.Secondary)
+			basic.Text(func() string { return status.Get().message }).Key("history-error").Style(style.Width(content), basic.Secondary)
 		})
 		gui.Show(func() bool { return !status.Get().inUse && status.Get().message != "" }, func() {
 			basic.Text(func() string { return status.Get().message }).Key("history-error").Style(danger)

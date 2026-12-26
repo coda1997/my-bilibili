@@ -329,6 +329,48 @@ func TestFeedReflowKeepsClippedAnchorAndFocus(t *testing.T) {
 	}
 }
 
+func TestInlinePanelRestoresPageAndListOffsets(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	defer h.ui.Close()
+	defer checkLayoutBindings(t, h.ui)
+	panel := &playerview.WatchPanel{Result: &playerview.WatchResult{Videos: liveGridCards(1)}}
+	h.view.Panel = panel
+	h.openPlayer(h.view)
+	box := func(label string) gui.Rect { return rect(t, h.harness, label) }
+	scroll := func(label string, dy float32) {
+		h.ui.Scroll(box(label).Center(), 0, dy)
+		h.ui.Frame()
+	}
+	scroll("测试视频", 480)
+	const card = "推荐 01 · 作者"
+	scroll(card, 90)
+	relatedTab, relatedCard := box("相关推荐"), box(card)
+	click(t, h.harness, "评论")
+	comments := &playerview.WatchResult{}
+	for i := range 20 {
+		comments.Comments = append(comments.Comments, catalog.Comment{Author: fmt.Sprintf("Reader %02d", i), Message: "A comment"})
+	}
+	panel.Result = comments
+	h.ui.Frame()
+	scroll("评论", 480)
+	scroll("Reader 00", 80)
+	scroll("评论", -48)
+	commentTab, commentRow := box("评论"), box("Reader 01")
+	if commentTab.Y <= relatedTab.Y {
+		t.Fatalf("fixture did not move the outer page: %v vs %v", commentTab, relatedTab)
+	}
+	for range 2 {
+		click(t, h.harness, "相关推荐")
+		if box("相关推荐") != relatedTab || box(card) != relatedCard {
+			t.Fatalf("related tab/card moved from %v / %v to %v / %v", relatedTab, relatedCard, box("相关推荐"), box(card))
+		}
+		click(t, h.harness, "评论")
+		if box("评论") != commentTab || box("Reader 01") != commentRow {
+			t.Fatalf("comment tab/row moved from %v / %v to %v / %v", commentTab, commentRow, box("评论"), box("Reader 01"))
+		}
+	}
+}
+
 func TestCommentReadingPositionAcrossColumns(t *testing.T) {
 	h := newClientHarness(t, 1120, 760)
 	defer h.ui.Close()
