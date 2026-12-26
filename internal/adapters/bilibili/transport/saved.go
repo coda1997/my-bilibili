@@ -42,6 +42,10 @@ func (s *Scope) SetSaved(parent context.Context, section catalog.LibrarySection,
 	default:
 		return catalog.Invalid
 	}
+	return s.postForm(parent, path, form)
+}
+
+func (s *Scope) postForm(parent context.Context, path string, form url.Values) error {
 	if s.epoch == 0 {
 		return catalog.LoginRequired
 	}

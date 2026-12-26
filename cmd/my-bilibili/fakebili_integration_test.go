@@ -32,11 +32,16 @@ func offlineServer(t *testing.T) *fakebili.Server {
 // persistence, the native engine and the remote service are test doubles.
 func offlineClient(t *testing.T, rt http.RoundTripper, records ...history.Record) *clientApplication {
 	t.Helper()
+	return offlineClientWithHistory(t, rt, &coreHistoryStore{records: records}, history.Ready)
+}
+
+func offlineClientWithHistory(t *testing.T, rt http.RoundTripper, store history.Store, phase history.Phase) *clientApplication {
+	t.Helper()
 	gateway := accountapi.New(rt)
-	h := &coreHarness{accountStore: &coreAccountStore{}, historyStore: &coreHistoryStore{records: records}, opener: &coreOpener{}}
+	h := &coreHarness{accountStore: &coreAccountStore{}, opener: &coreOpener{}}
 	c, err := newClientCore(clientConfig{
-		gateway: gateway, closeGateway: gateway.Close, store: h.accountStore, historyStore: h.historyStore,
-		service: transport.New(rt), coverTransport: rt, opener: h.opener, policy: playback.HTTPSPolicy{},
+		gateway: gateway, closeGateway: gateway.Close, store: h.accountStore, historyStore: store,
+		service: transport.New(rt), coverTransport: rt, opener: h.opener, policy: playback.HTTPSPolicy{}, reportHistory: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -46,7 +51,7 @@ func offlineClient(t *testing.T, rt http.RoundTripper, records ...history.Record
 		c.RequestClose(false)
 		waitCore(t, c, func() bool { return c.closed })
 	})
-	startCore(t, h)
+	startCoreWithHistoryPhase(t, h, phase)
 	signInOffline(t, c)
 	return shellForCore(h)
 }

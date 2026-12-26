@@ -180,6 +180,7 @@ type coreEngine struct {
 	state            playback.Snapshot
 	closed, holdSeek bool
 	seeks            []time.Duration
+	lastSeekID       uint64
 	holdTransport    bool
 	transport        []playback.Command
 }
@@ -198,8 +199,9 @@ func (e *coreEngine) Command(command playback.Command) error {
 		e.state.State = playback.Paused
 	case playback.Seek:
 		e.seeks = append(e.seeks, command.Position)
+		e.lastSeekID = command.SeekID
 		if !e.holdSeek {
-			e.state.Position = command.Position
+			e.state.Position, e.state.SeekID = command.Position, command.SeekID
 			e.state.State = playback.Paused
 		}
 	case playback.Volume:
@@ -279,11 +281,16 @@ func waitCore(t *testing.T, c *clientCore, predicate func() bool) {
 }
 func startCore(t *testing.T, h *coreHarness) {
 	t.Helper()
+	startCoreWithHistoryPhase(t, h, history.Ready)
+}
+
+func startCoreWithHistoryPhase(t *testing.T, h *coreHarness, phase history.Phase) {
+	t.Helper()
 	if err := h.core.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	waitCore(t, h.core, func() bool {
-		return !h.core.account.Snapshot().Busy && h.core.history.State().Phase == history.Ready && h.core.group != nil && !h.core.group.retiring && !h.core.group.scope.State().Closed
+		return !h.core.account.Snapshot().Busy && h.core.history.Status().Phase == phase && h.core.group != nil && !h.core.group.retiring && !h.core.group.scope.State().Closed
 	})
 }
 func openCore(t *testing.T, h *coreHarness, id string) {

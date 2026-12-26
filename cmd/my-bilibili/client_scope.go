@@ -24,6 +24,7 @@ type clientScope struct {
 	catalog                 *catalogapi.Client
 	browser                 *catalog.Browser
 	library                 clientLibrary
+	cloud                   *cloudHistory
 	covers                  *covers.Presenter
 	coverView               *gui.Signal[*covers.Presenter]
 	view                    *catalogview.View
@@ -143,6 +144,14 @@ func (c *clientCore) retireScope() {
 		g.view.Close()
 	}
 	c.retireCovers()
+	if g.cloud != nil {
+		g.retiredReads = append(g.retiredReads, g.cloud.done)
+		if c.closing {
+			close(g.cloud.wake)
+			return
+		}
+		g.cloud.cancel()
+	}
 	g.catalog.Close()
 }
 

@@ -31,8 +31,9 @@ restores a saved session from Keychain. To sign in by QR code, open **账号**.
 - Switch between **相关推荐** and **评论** without losing your reading position
   during the current video visit.
 - Open **历史** and choose **本机** for progress saved on this Mac or **B 站**
-  for read-only cloud history. The app saves playback progress on this Mac
-  only. When resuming from Bilibili history, it uses the more recent visit.
+  for cloud history. While signed in, the app also reports playback progress
+  to Bilibili. Guests save progress only on this Mac. When resuming from
+  Bilibili history, the app uses the more recent visit.
   Changing quality during resume keeps the saved position. If another instance
   holds local history, the app retries automatically or you can use **立即重试**.
 - Open **连播** in the player to automatically advance parts or play a related

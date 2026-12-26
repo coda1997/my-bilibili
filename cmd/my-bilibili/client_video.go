@@ -207,6 +207,9 @@ func (c *clientCore) retireVideo(v *clientVideo) {
 	if v == nil || v.retiring {
 		return
 	}
+	if g := c.group; g != nil && g.video == v && g.cloud != nil && (!g.retiring || c.closing) {
+		g.cloud.finishVisit()
+	}
 	c.preferences.capture(v)
 	v.retiring = true
 	v.overlay.Close()

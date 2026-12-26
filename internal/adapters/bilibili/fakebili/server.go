@@ -34,6 +34,7 @@ const (
 	Comments        = "/x/v2/reply"
 	Following       = "/x/polymer/web-dynamic/v1/feed/all"
 	CloudHistory    = "/x/web-interface/history/cursor"
+	HistoryReport   = "/x/v2/history/report"
 	WatchLater      = "/x/v2/history/toview"
 	WatchAdd        = WatchLater + "/add"
 	WatchDelete     = WatchLater + "/del"
@@ -193,7 +194,7 @@ func single(values url.Values) bool {
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	method := http.MethodGet
-	if path == FavoriteDeal || path == WatchAdd || path == WatchDelete {
+	if path == FavoriteDeal || path == WatchAdd || path == WatchDelete || path == HistoryReport {
 		method = http.MethodPost
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
@@ -239,7 +240,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	switch path {
 	case Browser, Fingerprint, Generate, Poll, Nav:
 		s.prepare(w, path, q, u)
-	case Following, CloudHistory, WatchLater, FavoriteFolders, FavoriteVideos, WatchAdd, WatchDelete, FavoriteDeal:
+	case Following, CloudHistory, HistoryReport, WatchLater, FavoriteFolders, FavoriteVideos, WatchAdd, WatchDelete, FavoriteDeal:
 		if u == nil {
 			reply(w, -101, nil)
 			return
