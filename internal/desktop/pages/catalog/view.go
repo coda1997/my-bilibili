@@ -58,11 +58,11 @@ type View struct {
 
 type searchStatus struct {
 	query                                  string
-	page, total, filter, order             int
+	page, count, filter, order             int
 	initial, showFilters, empty            bool
 	loading                                bool
 	message, sourceError, actionError      string
-	retryDisabled, nextDisabled            bool
+	retryDisabled                          bool
 	loadingMore, atLimit, hasRows, hasNext bool
 }
 
@@ -153,14 +153,13 @@ func (v *View) snapshot() ([]catalog.Summary, searchStatus) {
 		})
 	}
 	status := searchStatus{
-		query: state.Query, page: state.Page, total: state.TotalPages,
+		query: state.Query, page: state.Page, count: len(state.Results),
 		filter: v.filter, order: v.order, initial: state.Phase == catalog.SearchInitial, showFilters: len(state.Results) > 0,
 		sourceError: contentError(state.Error), actionError: v.actionError,
 		loadingMore: state.LoadingMore, atLimit: state.AtLimit, hasRows: len(results) > 0,
 		retryDisabled: state.LoadingMore || state.Phase == catalog.SearchLoading || state.Phase == catalog.SearchClosed,
 		hasNext:       state.Phase == catalog.SearchReady && !state.AtLimit && state.Page < state.TotalPages,
 	}
-	status.nextDisabled = !status.hasNext || state.LoadingMore || state.Error != catalog.None
 	switch state.Phase {
 	case catalog.SearchInitial:
 		status.message = "输入关键词搜索，或直接打开视频链接。"
@@ -174,7 +173,7 @@ func (v *View) snapshot() ([]catalog.Summary, searchStatus) {
 		} else if !status.hasRows && !status.hasNext {
 			status.message = "没有找到相关视频。"
 		} else if !status.hasRows && !status.loadingMore {
-			status.message = "本页没有可播放的视频。"
+			status.message = "暂时没有可播放的视频。"
 		}
 	case catalog.SearchClosed:
 		status.message = "当前内容会话已关闭。"
@@ -224,7 +223,6 @@ func (v *View) Render(c *gui.Context, width, height float32) {
 	})
 	content := max(width-24, 1)
 
-	button := style.Of(style.Width(content), style.Height(32))
 	gui.Column().Key("client-discovery").Style(style.Width(max(width, 1)), style.Height(max(height, 1)), style.Padding(12), style.Gap(10)).Children(func() {
 		v.searchHeader(status, content)
 		gui.Show(func() bool { return status.Get().actionError != "" }, func() {
@@ -258,13 +256,21 @@ func (v *View) Render(c *gui.Context, width, height float32) {
 			})
 		}
 		gui.Show(func() bool { return status.Get().sourceError != "" && status.Get().page == 0 }, func() {
-			retry("重试搜索", button)
+			retry("重试搜索", style.Of(style.Width(content), style.Height(32)))
 		})
+		loadMore := func() {
+			s := status.Peek()
+			if v.status != status || v.closed || v.hidden || !s.hasNext || s.loadingMore || s.sourceError != "" {
+				return
+			}
+			v.action(v.controller.NextPage)
+		}
 		list := gui.List(rows, func(value catalog.Summary) catalog.VideoID { return value.ID }, func(value catalog.Summary, _ gui.ListRow) {
 			if v.status == status && !v.hidden {
 				v.renderRow(value, content)
 			}
 		}).RowLabel(func(value catalog.Summary) string { return value.Title })
+		list.NearEnd(3).EndReached(func(int) { loadMore() })
 		list.Key("client-results").Label("搜索结果").Style(style.Width(content), style.Grow(1), style.Height(0)).TabStop(false)
 		v.list = list
 		if v.restore != "" {
@@ -279,38 +285,29 @@ func (v *View) Render(c *gui.Context, width, height float32) {
 		}
 		list.TrackScroll(v.scroll)
 		navigation.WakeOnScroll(v.scroll, v.Wake)
-		gui.Show(func() bool { return status.Get().sourceError != "" && status.Get().page > 0 }, func() {
-			gui.Row().Style(style.Width(content), style.Align(style.Center), style.Justify(style.Center), style.Gap(10)).Children(func() {
-				retry("重试下一页", style.Of(style.Height(32), style.Shrink(0)))
-			})
-		})
 		gui.Show(func() bool {
 			s := status.Get()
-			return s.sourceError == "" && (s.hasRows || s.hasNext)
+			return s.hasRows || s.hasNext || s.atLimit || s.page > 0 && s.sourceError != ""
 		}, func() {
-			v.pageButton(status, button)
+			gui.Row().Role(gui.RoleGroup).Label("加载下一页").Style(style.Width(content), style.MinHeight(32), style.Align(style.Center), style.Justify(style.Center), style.Gap(10)).Children(func() {
+				gui.DynamicOn(status.Get, func(s searchStatus) {
+					switch {
+					case s.sourceError != "":
+						retry("重试加载更多", style.Of(style.Height(32), style.Shrink(0)))
+					case s.loadingMore:
+						basic.LoadingLabel("正在加载更多…")
+					case s.atLimit:
+						basic.Text("已达加载上限").Key("client-search-limit").Style(basic.Caption)
+					case !s.hasNext:
+						basic.Text("已加载全部结果").Style(basic.Caption)
+					default:
+						// EndReached needs a scroll, which short or filtered lists may not allow.
+						basic.Button("加载更多", basic.SecondaryAction).Key("client-next-page").Style(style.Height(32)).OnClick(loadMore)
+					}
+				})
+			})
 		})
 	})
-}
-
-func (v *View) pageButton(status *gui.Signal[searchStatus], size style.Attr) {
-	next := basic.Action(basic.Pill).Label("加载下一页").Key("client-next-page").Style(size).Disabled(func() bool { return status.Get().nextDisabled })
-	next.Children(func() {
-		gui.DynamicOn(status.Get, func(current searchStatus) {
-			label := basic.Body
-			switch {
-			case current.loadingMore:
-				basic.LoadingLabel("正在加载下一页…")
-			case current.atLimit:
-				basic.Text("已达到本次搜索的显示上限。").Key("client-search-limit").Style(label)
-			case !current.hasNext:
-				basic.Text("已显示全部结果").Style(label)
-			default:
-				basic.Text("加载下一页").Style(label)
-			}
-		})
-	})
-	next.OnClick(func() { v.action(func() error { return v.controller.NextPage() }) })
 }
 
 func (v *View) renderRow(value catalog.Summary, content float32) {
@@ -425,10 +422,10 @@ func (v *View) searchHeader(status *gui.Signal[searchStatus], content float32) {
 			basic.Text(func() string { return "「" + status.Get().query + "」" }).Key("search-submitted").Style(style.Width(0), style.Grow(1), style.SingleLine(true), basic.Section).TooltipTruncated()
 			basic.Text(func() string {
 				s := status.Get()
-				if s.page <= 0 || s.total <= 0 {
+				if s.page <= 0 {
 					return ""
 				}
-				return fmt.Sprintf("已加载 %d / %d 页", s.page, s.total)
+				return fmt.Sprintf("已加载 %d 条", s.count)
 			}).Style(basic.Caption)
 		})
 	})

@@ -1,6 +1,7 @@
 package catalogview
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -147,16 +148,15 @@ func TestSearchLoadingEmptyAppendRetryAndPageBounds(t *testing.T) {
 	}
 	state := catalog.SearchState{Phase: catalog.SearchReady, Results: []catalog.Summary{summary(1)}, Page: 1, TotalPages: 3, LoadingMore: true}
 	h := newHarness(t, state)
-	if !h.ui.HasText("原创测试视频 1") || !h.ui.HasText("正在加载下一页…") {
+	if !h.ui.HasText("原创测试视频 1") || !h.ui.HasText("正在加载更多…") {
 		t.Fatal("append removed accepted rows")
 	}
 	pending, ok := h.ui.Find("搜索结果")
 	if !ok {
 		t.Fatal("missing search viewport")
 	}
-	click(t, h, "加载下一页")
-	if len(h.controller.calls) != 0 {
-		t.Fatal("duplicate page queued")
+	if _, ok := h.ui.AccessByRole(gui.RoleButton, "加载更多"); ok {
+		t.Fatal("offered a duplicate request while loading")
 	}
 	h.controller.state.LoadingMore = false
 	h.controller.state.Phase = catalog.SearchFailed
@@ -165,10 +165,10 @@ func TestSearchLoadingEmptyAppendRetryAndPageBounds(t *testing.T) {
 	if !h.ui.HasText("原创测试视频 1") {
 		t.Fatal("failed append removed rows")
 	}
-	if h.ui.HasText("已显示全部结果") || h.ui.HasText("加载下一页") {
+	if h.ui.HasText("已加载全部结果") || h.ui.HasExactText("加载更多") {
 		t.Fatal("failed append still shows the normal pagination footer")
 	}
-	click(t, h, "重试下一页")
+	click(t, h, "重试加载更多")
 	if !slices.Equal(h.controller.calls, []string{"retry"}) {
 		t.Fatal("wrong retry")
 	}
@@ -179,7 +179,7 @@ func TestSearchLoadingEmptyAppendRetryAndPageBounds(t *testing.T) {
 	if ready, ok := h.ui.Find("搜索结果"); !ok || ready != pending {
 		t.Fatalf("loading next page changed viewport from %+v to %+v", ready, pending)
 	}
-	click(t, h, "加载下一页")
+	click(t, h, "加载更多")
 	if !slices.Equal(h.controller.calls, []string{"next"}) {
 		t.Fatal("next page not dispatched")
 	}
@@ -187,29 +187,137 @@ func TestSearchLoadingEmptyAppendRetryAndPageBounds(t *testing.T) {
 	h.controller.state.LoadingMore = false
 	h.controller.state.AtLimit = true
 	h.refresh()
-	click(t, h, "加载下一页")
-	if len(h.controller.calls) != 0 || !h.ui.HasText("已达到本次搜索的显示上限。") {
+	if h.ui.HasExactText("加载更多") || !h.ui.HasText("已达加载上限") {
 		t.Fatal("limit not preserved")
 	}
 	h.controller.state.AtLimit = false
 	h.controller.state.Page = 3
 	h.refresh()
-	click(t, h, "加载下一页")
-	if len(h.controller.calls) != 0 || !h.ui.HasText("已显示全部结果") {
+	if h.ui.HasExactText("加载更多") || !h.ui.HasText("已加载全部结果") {
 		t.Fatal("past final page")
 	}
 }
 
 func TestSearchCanLoadVideosAfterFilteredFirstPage(t *testing.T) {
 	h := newHarness(t, catalog.SearchState{Phase: catalog.SearchReady, Page: 1, TotalPages: 2})
-	click(t, h, "加载下一页")
-	if !slices.Equal(h.controller.calls, []string{"next"}) || !h.ui.HasText("正在加载下一页…") || h.ui.HasText("没有找到相关视频。") {
+	click(t, h, "加载更多")
+	if !slices.Equal(h.controller.calls, []string{"next"}) || !h.ui.HasText("正在加载更多…") || h.ui.HasText("没有找到相关视频。") {
 		t.Fatal("filtered page blocked the next search page")
 	}
 	h.controller.state = catalog.SearchState{Phase: catalog.SearchReady, Page: 2, TotalPages: 2, Results: []catalog.Summary{summary(2)}}
 	h.refresh()
 	if !h.ui.HasText("原创测试视频 2") {
 		t.Fatal("missing video from the second page")
+	}
+}
+
+func TestSearchScrollStopsWhilePendingOrFailed(t *testing.T) {
+	state := catalog.SearchState{Phase: catalog.SearchReady, Query: "旅行", Page: 1, TotalPages: 3}
+	for i := range 20 {
+		state.Results = append(state.Results, summary(i))
+	}
+	h := newHarness(t, state)
+	scroll := func(delta float32) {
+		list, ok := h.ui.Find("搜索结果")
+		if !ok {
+			t.Fatal("missing results")
+		}
+		h.ui.Scroll(list.Center(), 0, delta)
+		h.ui.Frame()
+	}
+	scroll(5000)
+	if !slices.Equal(h.controller.calls, []string{"next"}) || !h.ui.HasText("正在加载更多…") {
+		t.Fatal("scroll did not request the next page", h.controller.calls)
+	}
+	scroll(-5000)
+	scroll(5000)
+	h.controller.state.LoadingMore = false
+	h.controller.state.Error = catalog.Network
+	h.controller.state.Phase = catalog.SearchFailed
+	h.refresh()
+	scroll(-5000)
+	scroll(5000)
+	click(t, h, "重试加载更多")
+	if !slices.Equal(h.controller.calls, []string{"next", "retry"}) {
+		t.Fatal("repeated request or missing explicit retry", h.controller.calls)
+	}
+	h.controller.state = state
+	h.refresh()
+	scroll(-5000)
+	h.view.Hide()
+	scroll(5000)
+	if len(h.controller.calls) != 2 {
+		t.Fatal("hidden search requested another page")
+	}
+}
+
+type overlappingPages struct{}
+
+func (overlappingPages) Search(_ context.Context, _ string, page int) (catalog.Page, error) {
+	result := catalog.Page{Number: page, TotalPages: 3, TotalResults: 1100}
+	start, end := 0, 20
+	if page == 2 {
+		start, end = 19, 1001
+	}
+	for i := start; i < end; i++ {
+		row := summary(i)
+		row.Duration = time.Minute
+		result.Videos = append(result.Videos, row)
+	}
+	return result, nil
+}
+
+func TestSearchScrollAppendsUniqueResultsToLimit(t *testing.T) {
+	b, err := catalog.NewBrowser(overlappingPages{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { b.Close(); <-b.Done() }()
+	v, err := New(b, func(catalog.Entry) error { return nil }, &fakeCovers{drawn: map[string]bool{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	if err := v.Search("旅行"); err != nil {
+		t.Fatal(err)
+	}
+	ui := gui.NewTester(func() { v.Render(gui.Current(), 800, 600) }, 800, 600)
+	defer ui.Close()
+	settle := func() {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for b.Busy() {
+			if time.Now().After(deadline) {
+				t.Fatal("search did not finish")
+			}
+			b.Tick()
+			time.Sleep(time.Millisecond)
+		}
+		v.Refresh()
+		ui.Frame()
+	}
+	settle()
+	if !ui.HasText("已加载 20 条") || b.Busy() {
+		t.Fatal("initial mount did not stop after the first page")
+	}
+	list, ok := ui.Find("搜索结果")
+	if !ok {
+		t.Fatal("missing results")
+	}
+	ui.Scroll(list.Center(), 0, 5000)
+	ui.Frame()
+	settle()
+	rows := v.rows.Peek()
+	if len(rows) != 1000 || rows[20].ID != summary(20).ID || rows[999].ID != summary(999).ID || !ui.HasText("已达加载上限") {
+		t.Fatalf("unexpected append: %d rows, page %d, error %v", len(rows), b.State().Page, b.State().Error)
+	}
+	ui.Scroll(list.Center(), 0, 200000)
+	ui.Frame()
+	if b.Busy() || b.State().Page != 2 {
+		t.Fatal("requested another page at the limit")
 	}
 }
 
@@ -230,7 +338,7 @@ func TestViewportDemandPaneSizeAndStableResults(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		h.ui.SetDark(dark)
 		h.ui.Frame()
-		for _, label := range []string{"播放视频", "加载下一页"} {
+		for _, label := range []string{"播放视频", "加载更多"} {
 			info, ok := h.ui.AccessNamed(label)
 			if !ok || info.Bounds.W < 28 || info.Bounds.H < 28 || info.Bounds.X < 0 || info.Bounds.X+info.Bounds.W > h.width+1 {
 				t.Fatalf("pane bounds %s %+v", label, info)
@@ -402,7 +510,10 @@ func TestCommittedQueryAndFiltersSurvivePagination(t *testing.T) {
 		t.Fatal("not sorted")
 	}
 	click(t, h, "10 分钟内")
-	click(t, h, "加载下一页")
+	if len(h.controller.calls) != 0 {
+		t.Fatal("filter change triggered a request")
+	}
+	click(t, h, "加载更多")
 	c := summary(3)
 	c.Duration = time.Minute
 	c.Views = 8
