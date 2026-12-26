@@ -94,7 +94,11 @@ func TestWorkflowRejectsContextGrowth(t *testing.T) {
 		{".github/copilot-instructions.md", "", ""},
 		{".agents/skills/sample/SKILL.md", "---\nname: sample\ndescription: ", "\n---\n"},
 		{".claude/rules/nested/global.md", "---\npaths: []\n---\n", ""},
+		{".claude/rules/globstars.md", "---\npaths: ['**/**']\n---\n", ""},
+		{".claude/rules/mixed.md", "---\npaths: ['internal/**', './**/./**/*']\n---\n", ""},
 		{".github/instructions/global.instructions.md", "---\napplyTo: '**/*'\n---\n", ""},
+		{".github/instructions/globstars.instructions.md", "---\napplyTo: '**/**'\n---\n", ""},
+		{".github/instructions/mixed.instructions.md", "---\napplyTo: 'docs/**, **/**/*'\n---\n", ""},
 		{"STATUS.md", "", "\n## Product\n"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
@@ -107,9 +111,26 @@ func TestWorkflowRejectsContextGrowth(t *testing.T) {
 	}
 }
 
+func TestWorkflowIgnoresLocalClaudeMemory(t *testing.T) {
+	root := writeWorkflowFixture(t)
+	_, before, err := inspectWorkflow(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, root, "CLAUDE.local.md", "# Personal preferences\n")
+	_, after, err := inspectWorkflow(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after != before {
+		t.Fatalf("local memory changed context size from %d to %d", before, after)
+	}
+}
+
 func TestWorkflowExcludesOnDemandContext(t *testing.T) {
 	root := writeWorkflowFixture(t)
 	body := strings.Repeat("x", 10000)
+	writeTestFile(t, root, ".claude/rules/tests.md", "---\npaths: ['./**/**/testdata/**']\n---\n"+body)
 	writeTestFile(t, root, ".claude/rules/ui.md", "---\npaths: ['internal/desktop/**/*.go']\n---\n"+body)
 	writeTestFile(t, root, ".github/instructions/ui.instructions.md", "---\napplyTo: 'internal/desktop/**'\n---\n"+body)
 	writeTestFile(t, root, "STATUS.md", "# Status\n## Product\n"+body)

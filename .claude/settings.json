@@ -9,7 +9,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sed '/^## /,$d' STATUS.md"
+            "command": "root=$(git rev-parse --show-toplevel) && sed '/^## /,$d' \"$root/STATUS.md\""
           }
         ]
       }

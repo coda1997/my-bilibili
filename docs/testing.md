@@ -155,8 +155,9 @@ description.
 root instructions, the `STATUS.md` introduction through the line before the
 first level-two heading (reserved once for the Claude and Copilot hooks),
 unscoped Claude and Copilot rules, and each canonical skill name and parsed
-description once. Scoped rules, skill bodies, Claude mirrors, personal files
-and host plugins are not charged. Keep skill entrypoints under `.agents/skills/`;
+description once. Repeated globstars like `**/**` still match the whole tree.
+Scoped rules, skill bodies, Claude mirrors, personal files such as
+`CLAUDE.local.md` and host plugins are not charged. Keep skill entrypoints under `.agents/skills/`;
 avoid a root `CLAUDE.md` or `AGENTS.override.md` masking `AGENTS.md`.
 
 Run `go test ./internal/check -count=1 -run 'TestRepositoryContextRatchet|TestWorkflow'`.

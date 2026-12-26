@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -28,7 +29,7 @@ func contextBytes(paths workflowPaths, docs map[string]markdownDocument, skills 
 		}
 		size += len(name) + len(description)
 	}
-	for _, file := range []string{"CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.override.md", "GEMINI.md", "CLAUDE.local.md"} {
+	for _, file := range []string{"CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.override.md", "GEMINI.md"} {
 		if _, err := paths.root.Lstat(file); errors.Is(err, fs.ErrNotExist) {
 			continue
 		} else if err != nil {
@@ -110,8 +111,12 @@ func scopedRule(data []byte, claude bool) (bool, error) {
 		patterns = strings.Split(meta.ApplyTo, ",")
 	}
 	for _, pattern := range patterns {
-		switch strings.TrimSpace(pattern) {
-		case "", "*", "**", "**/*":
+		pattern = path.Clean(strings.TrimSpace(pattern))
+		for strings.HasPrefix(pattern, "**/") {
+			pattern = strings.TrimPrefix(pattern, "**/")
+		}
+		switch pattern {
+		case ".", "*", "**":
 			return false, nil
 		}
 	}
