@@ -11,11 +11,13 @@ import (
 	"time"
 
 	gui "github.com/egoist/mygo/ui"
+	"my-bilibili/internal/account"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/desktop/design/gallery"
 	"my-bilibili/internal/desktop/format"
 	"my-bilibili/internal/desktop/pages/browse"
 	playerview "my-bilibili/internal/desktop/pages/player"
+	"my-bilibili/internal/history"
 )
 
 func visualCards() []catalog.Summary {
@@ -55,9 +57,22 @@ func visualFixture(t *testing.T, page string, size image.Point) *gui.Tester {
 	case "catalog":
 		click(t, c.harness, "视频搜索")
 		c.ui.Key(0, gui.KeyEscape)
+	case "empty":
+		c.search.state.Results = nil
+		click(t, c.harness, "视频搜索")
+		c.ui.Key(0, gui.KeyEscape)
 	case "history":
 		click(t, c.harness, "历史")
+	case "locked":
+		c.recent.state = history.State{Phase: history.Failed, Error: history.InUse}
+		c.status.HistoryPhase, c.status.HistoryError = history.Failed, history.InUse
+		click(t, c.harness, "历史")
 	case "account":
+		click(t, c.harness, "账号")
+	case "signed-in":
+		c.status.AccountPhase = account.SignedIn
+		c.account.state = account.State{Phase: account.SignedIn, Stored: true}
+		c.status.Profile.Name = "Test UP 01"
 		click(t, c.harness, "账号")
 	case "player":
 		c.view.Panel = &playerview.WatchPanel{Result: &playerview.WatchResult{}}
@@ -78,7 +93,7 @@ func TestVisualLayout(t *testing.T) {
 		}
 	}
 	for _, size := range []image.Point{{800, 600}, {1120, 760}, {1440, 900}} {
-		for _, page := range []string{"browse", "catalog", "history", "account", "player", "gallery"} {
+		for _, page := range []string{"browse", "catalog", "empty", "history", "locked", "account", "signed-in", "player", "gallery"} {
 			name := fmt.Sprintf("%s-%dx%d", page, size.X, size.Y)
 			t.Run(name, func(t *testing.T) {
 				ui := visualFixture(t, page, size)
@@ -207,10 +222,16 @@ func checkVisualLandmarks(t *testing.T, ui *gui.Tester, page string, size image.
 		}
 	case "catalog":
 		require("搜索视频", "「旅行」", "全部", "10 分钟内", "10–30 分钟", "30 分钟以上", "综合", "最新", "播放量", "播放视频", "加载下一页")
+	case "empty":
+		require("「旅行」", "没有找到相关视频。", "修改关键词")
 	case "history":
 		require("历史记录", "本机", "B 站", "本地历史记录", "清空历史记录…", "继续播放", "从头播放", "删除记录…")
+	case "locked":
+		require("本地历史记录", "正在自动重试", "立即重试")
 	case "account":
 		require("我的账号", "登录哔哩哔哩", "开始扫码登录", "关闭面板")
+	case "signed-in":
+		require("Test UP 01", "登录已保存", "完成", "退出登录…")
 	case "player":
 		require("返回", "视频画面", "测试视频", "00:01 / 00:10", "分集", "相关推荐", "评论")
 		picture, _ := ui.Find("视频画面")

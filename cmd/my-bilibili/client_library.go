@@ -101,6 +101,7 @@ func (a *clientApplication) syncLibrary(g *clientScope) {
 				l.failed = r
 			} else {
 				l.accept(r)
+				a.shell.MarkLibraryPage(section, r.page)
 			}
 		}
 	}

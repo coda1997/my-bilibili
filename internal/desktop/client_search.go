@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"math"
 	"slices"
 	"strings"
 
@@ -10,6 +11,17 @@ import (
 	"my-bilibili/internal/desktop/design/basic"
 	catalogview "my-bilibili/internal/desktop/pages/catalog"
 )
+
+func (v *Client) editQuery(query string) {
+	if v.tab != catalogTab || !v.CommandState(Search).Enabled {
+		return
+	}
+	if v.query.Peek() != query {
+		v.searchInput.ReplaceText(0, math.MaxInt, query)
+	}
+	v.searchInput.Focus()
+	v.searchInput.SetTextSelection(0, math.MaxInt)
+}
 
 // Only remember submitted keywords in the current account scope. Opening a
 // pasted video link must never add its URL to the suggestion list.

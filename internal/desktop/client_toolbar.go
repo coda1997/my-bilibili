@@ -146,6 +146,12 @@ func (v *Client) accountButton(compact bool) {
 		return "账号 · " + accountLabel(s.ClientStatus)
 	}
 	button := basic.Action(basic.AccountAction).Key("client-account").Label("账号").Tooltip(label).AccessSelected(func() bool { return state.Get().pane.tab == accountTab })
+	gui.Watch(func() clientRoute { return state.Get().pane.tab }, func(tab, _ clientRoute) {
+		if v.focusAccount && tab != accountTab && compact == (sidebarWidth(state.Peek().pane, gui.Current().Size().Peek().Width) == 0) {
+			v.focusAccount = false
+			button.AutoFocus()
+		}
+	})
 	if !compact {
 		button.Style(style.Width(style.Fill), style.Height(46), style.Justify(style.Start))
 	}

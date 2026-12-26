@@ -10,6 +10,62 @@ import (
 	"my-bilibili/internal/catalog"
 )
 
+func TestVerifiedSaveMarksFollowReceiptsAndScope(t *testing.T) {
+	var client Client
+	var target *SaveTarget
+	client.SaveAction = func(to *SaveTarget, from *SaveStatus, id int64) error {
+		target = to
+		client.SetSaveBusy(true)
+		return nil
+	}
+	cards := liveGridCards(1)
+	client.SetRecommendations(cards, shellCovers{}, func(catalog.Entry) error { return nil })
+	ui := gui.NewTester(func() {
+		client.Render(func() ClientStatus { return ClientStatus{AccountPhase: account.SignedIn} })
+	}, 1120, 760)
+	defer ui.Close()
+	h := &harness{ui: ui}
+	ui.Advance(250 * time.Millisecond)
+	const favorite, later = "收藏 · 推荐 01", "稍后再看 · 推荐 01"
+	check := func(fav, watch bool) {
+		t.Helper()
+		ui.Frame()
+		if access(t, h, favorite).Selected != fav || access(t, h, later).Selected != watch {
+			t.Fatalf("expected favorite=%t later=%t", fav, watch)
+		}
+	}
+	check(false, false)
+	client.MarkLibraryPage(catalog.WatchLater, catalog.LibraryPage{Videos: []catalog.LibraryVideo{{Summary: cards[0]}}})
+	check(false, true)
+	click(t, h, favorite)
+	if !ui.HasText("正在核对") {
+		t.Fatal("unknown membership skipped verification")
+	}
+	ui.Key(0, gui.KeyEscape)
+	ui.Advance(250 * time.Millisecond)
+	item := catalog.SavedItem{Section: catalog.Favorites, Video: cards[0].ID, Destinations: []catalog.Destination{{}, {Saved: true}}}
+	client.SetSaveBusy(false)
+	client.SetSaveStatus(target, &SaveStatus{Item: item})
+	check(true, true)
+	click(t, h, later)
+	client.SetSaveBusy(false)
+	client.SetSaveStatus(target, &SaveStatus{Item: catalog.SavedItem{Section: catalog.WatchLater, Video: cards[0].ID, Destinations: []catalog.Destination{{Saved: true}}}})
+	ui.Frame()
+	click(t, h, "移出稍后再看")
+	client.SetSaveBusy(false)
+	client.SetSaveStatus(target, &SaveStatus{Changing: true, Error: catalog.Network})
+	ui.Frame()
+	if !ui.HasText("重新核对") {
+		t.Fatal("uncertain receipt cannot be checked")
+	}
+	ui.Key(0, gui.KeyEscape)
+	ui.Advance(250 * time.Millisecond)
+	check(true, false)
+	client.SetScope(2)
+	client.SetSaveStatus(target, &SaveStatus{Item: item})
+	check(false, false)
+}
+
 func TestSaveDialogCloseTarget(t *testing.T) {
 	for _, size := range [][2]int{{800, 600}, {1120, 760}} {
 		for _, count := range []int{0, 1, 2, 12} {

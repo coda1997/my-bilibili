@@ -49,6 +49,10 @@ func (v *Client) SetScope(revision uint64) {
 		v.History.ResetMedia()
 	}
 	v.dismissSave()
+	v.save.last = nil
+	for _, marks := range v.save.marks {
+		marks.Set(make(map[catalog.VideoID]bool))
+	}
 	v.SetSaveBusy(false)
 	v.scope = revision
 	if v.recent != nil {

@@ -840,6 +840,65 @@ func TestHistoryToastDoesNotMoveContentOrRepeatOnRefresh(t *testing.T) {
 	}
 }
 
+func TestHistoryContentionHasOneRecoveryActionAndClearsInPlace(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	defer h.ui.Close()
+	h.recent.state = history.State{Phase: history.Failed, Error: history.InUse}
+	h.status.HistoryPhase, h.status.HistoryError = history.Failed, history.InUse
+	h.ui.Frame()
+	h.ui.Advance(2 * time.Second)
+	click(t, h.harness, "历史")
+	h.ui.Advance(2 * time.Second)
+	if !h.ui.HasText("正在自动重试") || !h.ui.HasText("本机历史记录被占用") || h.ui.HasText("关闭提示") || h.ui.HasText("关闭应用") || h.ui.HasText("重置历史记录") {
+		t.Fatal("lock contention should only offer inline recovery", h.ui.Texts())
+	}
+	h.recent.state.Busy = true
+	h.ui.Frame()
+	if !access(t, h.harness, "立即重试").Disabled {
+		t.Fatal("retry available while busy")
+	}
+	h.recent.state.Busy = false
+	h.ui.Frame()
+	click(t, h.harness, "立即重试")
+	h.recent.state = history.State{Phase: history.Ready}
+	h.status.HistoryPhase, h.status.HistoryError = history.Ready, history.None
+	h.ui.Frame()
+	if !slices.Equal(h.recent.calls, []string{"retry"}) || len(h.closes) != 0 || h.ui.HasText("重试") || !h.ui.HasText("还没有播放记录") {
+		t.Fatal("history recovery did not settle in place", h.ui.Texts())
+	}
+}
+
+func TestAccountIdentityAndFocusAfterCancelAndDone(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	defer h.ui.Close()
+	h.status.AccountPhase = account.SignedIn
+	h.account.state = account.State{Phase: account.SignedIn, Stored: true}
+	h.status.Profile.Name = "Test UP 01"
+	for _, compact := range []bool{false, true} {
+		if compact {
+			click(t, h.harness, "切换侧栏")
+			h.ui.Advance(250 * time.Millisecond)
+		}
+		click(t, h.harness, "账号")
+		done, logout := rect(t, h.harness, "完成"), rect(t, h.harness, "退出登录…")
+		if !h.ui.HasText("登录已保存") || done.Y+done.H >= logout.Y || compact && !h.ui.HasText("Test UP 01") {
+			t.Fatal("account header or separate logout missing", h.ui.Texts())
+		}
+		click(t, h.harness, "退出登录…")
+		if !h.ui.Focused("取消退出") || !h.ui.HasText("确认退出登录") {
+			t.Fatal("confirmation did not default to cancel")
+		}
+		click(t, h.harness, "取消退出")
+		if !h.ui.Focused("退出登录…") || len(h.account.calls) > 0 {
+			t.Fatal("cancel did not return to logout")
+		}
+		click(t, h.harness, "完成")
+		if !h.ui.Focused("账号") || h.client.Account.Visible() || len(h.account.calls) > 0 {
+			t.Fatalf("did not restore account trigger, compact=%t", compact)
+		}
+	}
+}
+
 func TestClientKeepAccountCloseOnlyForIdleDeleteFailure(t *testing.T) {
 	for _, test := range []struct {
 		name                    string

@@ -93,6 +93,7 @@ type Client struct {
 	status                  func() ClientStatus
 	nextFrame               *gui.FrameLoop
 	focusField, focusRoute  bool
+	focusAccount            bool
 	openFromField           bool
 	scope, sequence         uint64
 	navigation              NavigationID
@@ -134,6 +135,7 @@ func (v *Client) ShowAccount() { v.show(accountTab) }
 func (v *Client) DismissAccount() {
 	if v.tab == accountTab {
 		v.show(v.accountOrigin)
+		v.focusAccount = true
 	}
 }
 
@@ -173,7 +175,7 @@ func (v *Client) show(tab clientRoute) {
 			pane.Show()
 		}
 	}
-	v.focusField, v.focusRoute = false, false
+	v.focusField, v.focusRoute, v.focusAccount = false, false, false
 	v.tab = tab
 	if previousSection != v.LibrarySection() && v.LibraryRouteChanged != nil {
 		v.LibraryRouteChanged()
@@ -379,6 +381,7 @@ func (v *Client) renderPane(context *gui.Context, pane clientPane, width, height
 	switch pane.tab {
 	case accountTab:
 		if pane.account != nil {
+			pane.account.Identity = func() string { return v.presentation.Get().Profile.Name }
 			pane.account.RenderSized(context, width)
 		} else {
 			clientPlaceholder(width, height, "账号面板暂不可用。")
@@ -400,6 +403,8 @@ func (v *Client) renderPane(context *gui.Context, pane clientPane, width, height
 			pane.catalog.Recent = v.recentSearches
 			pane.catalog.OpenCreator = v.OpenCreator
 			pane.catalog.SetQuery = func(query string) { v.query.Set(query); v.rememberSearch(query) }
+			pane.catalog.Typing = func() bool { return v.query.Get() != "" }
+			pane.catalog.EditQuery = v.editQuery
 			pane.catalog.Render(context, width, height)
 		} else {
 			clientPlaceholder(width, height, "搜索页面正在准备…")

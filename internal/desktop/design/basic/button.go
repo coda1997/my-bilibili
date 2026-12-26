@@ -149,15 +149,26 @@ func Selectable(selected func() bool) style.Attr {
 	})
 }
 
-func LabeledIconButton(label string, icon *gui.SVG, overlay bool) gui.Element {
+func LabeledIconButton(label string, icon *gui.SVG, overlay bool, selected func() bool) gui.Element {
+	symbol := func() *gui.SVG {
+		if selected() {
+			return SavedIcon
+		}
+		return icon
+	}
 	if overlay {
-		button := Action(OverlayAction).Label(label)
-		button.Children(func() { Icon(icon, 17, OnMedia) })
+		button := Action(OverlayAction).Label(label).AccessSelected(selected)
+		button.Children(func() {
+			Icon(icon, 17, OnMedia)
+			gui.Show(selected, func() {
+				Icon(SavedIcon, 13, OnMedia).Style(style.Position(style.Absolute), style.Right(0), style.Bottom(0), style.Background(f.Media), style.Radius(7))
+			})
+		})
 		return button
 	}
-	button := Action(Pill).Label(label).Style(style.Height(30), style.PaddingX(10), style.Gap(5))
+	button := Action(Pill).Label(label).AccessSelected(selected).Style(style.Height(30), style.PaddingX(10), style.Gap(5), Selectable(selected))
 	button.Children(func() {
-		Icon(icon, 17, PrimaryInk)
+		Icon(symbol, 17, PrimaryInk)
 		Text(label)
 	})
 	return button

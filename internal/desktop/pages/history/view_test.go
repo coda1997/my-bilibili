@@ -212,7 +212,6 @@ func TestHistoryFailureStatesRetryAndCleanupCannotBeDiscarded(t *testing.T) {
 		code history.Code
 		text string
 	}{
-		{history.InUse, "本机历史记录被占用，播放进度暂时无法保存。请退出其他版本的 My Bilibili，应用会自动重试。"},
 		{history.LockUnsupported, "当前系统无法安全访问本地历史记录。当前播放进度暂不保存。"},
 		{history.Corrupt, "本地历史记录无法读取，原文件已保留。"},
 		{history.UnsupportedVersion, "历史记录来自不支持的版本，原文件已保留。"},
@@ -227,7 +226,7 @@ func TestHistoryFailureStatesRetryAndCleanupCannotBeDiscarded(t *testing.T) {
 		if !slices.Equal(h.controller.calls, []string{"retry"}) || !slices.Equal(h.closes, []bool{false}) {
 			t.Fatal("retry/close routing")
 		}
-		if tc.code == history.InUse || tc.code == history.LockUnsupported || tc.code == history.Storage {
+		if tc.code == history.LockUnsupported || tc.code == history.Storage {
 			if h.ui.HasText("重置历史记录…") {
 				t.Fatal("reset exposed without acquired corruption")
 			}

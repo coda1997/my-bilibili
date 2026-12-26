@@ -40,6 +40,8 @@ type View struct {
 	listQuery      string
 	filter, order  int
 	SetQuery       func(string)
+	Typing         func() bool
+	EditQuery      func(string)
 	list           *gui.ListElement[catalog.Summary, catalog.VideoID]
 	scroll         *gui.ScrollState
 	paneSize       gui.Size
@@ -57,7 +59,7 @@ type View struct {
 type searchStatus struct {
 	query                                  string
 	page, total, filter, order             int
-	initial, showFilters                   bool
+	initial, showFilters, empty            bool
 	loading                                bool
 	message, sourceError, actionError      string
 	retryDisabled, nextDisabled            bool
@@ -166,6 +168,7 @@ func (v *View) snapshot() ([]catalog.Summary, searchStatus) {
 		status.loading = true
 		status.message = "正在搜索…"
 	case catalog.SearchReady:
+		status.empty = !status.hasRows && !status.loadingMore && state.Error == catalog.None
 		if !status.hasRows && status.showFilters {
 			status.message = "已加载的结果中暂无「" + navigation.DurationLabel(v.filter) + "」的视频"
 		} else if !status.hasRows && !status.hasNext {
@@ -228,11 +231,24 @@ func (v *View) Render(c *gui.Context, width, height float32) {
 			feedback.ErrorText("client-action-error", func() string { return status.Get().actionError }).Style(style.Width(content))
 		})
 		gui.Show(func() bool { return !status.Get().initial && status.Get().message != "" }, func() {
-			gui.Row().Style(style.Width(content), style.Height(height*.45), style.Gap(9), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			gui.Column().Style(style.Width(content), style.Height(height*.4), style.Gap(12), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 				gui.Show(func() bool { return status.Get().loading }, func() {
 					basic.Spinner().Label("正在搜索").Style(style.Size(16))
 				})
 				basic.Text(func() string { return status.Get().message }).Key("client-search-state").Style(style.MaxWidth(max(1, content-26)), basic.Reading)
+				gui.Show(func() bool { return status.Get().empty && status.Get().showFilters }, func() {
+					basic.Button("清除筛选", basic.Primary).OnClick(func() { v.changeFilter(status, 0, v.order) })
+				})
+				gui.Show(func() bool {
+					s := status.Get()
+					return s.empty && !s.showFilters && s.query != "" && v.EditQuery != nil
+				}, func() {
+					basic.Button("修改关键词", basic.Primary).OnClick(func() {
+						if v.status == status && !v.hidden {
+							v.EditQuery(status.Peek().query)
+						}
+					})
+				})
 			})
 		})
 		retry := func(label string, size style.Attr) {
@@ -364,13 +380,23 @@ func (v *View) Close() {
 	v.controller, v.open, v.covers = nil, nil, nil
 	v.listQuery, v.restore = "", ""
 	v.Progress, v.SetQuery, v.Recent, v.OpenCreator = nil, nil, nil, nil
+	v.Typing, v.EditQuery = nil, nil
 	v.rows, v.list, v.status, v.scroll, v.actionError = nil, nil, nil, nil, ""
 }
 
 var Suggestions = []string{"美食制作", "游戏实况", "旅行记录", "科普"}
 
+func (v *View) changeFilter(status *gui.Signal[searchStatus], filter, order int) {
+	if v.status != status || v.hidden {
+		return
+	}
+	v.filter, v.order = filter, order
+	v.scroll.ScrollTo(0, 0)
+	v.Refresh()
+}
+
 func (v *View) searchHeader(status *gui.Signal[searchStatus], content float32) {
-	gui.Show(func() bool { return status.Get().initial }, func() {
+	gui.Show(func() bool { return status.Get().initial && (v.Typing == nil || !v.Typing()) }, func() {
 		gui.Column().Style(style.Width(content), style.Height(300), style.Align(style.Center), style.Justify(style.Center), style.Gap(16)).Children(func() {
 			basic.Text(func() string { return status.Get().message }).Key("client-search-state").Style(basic.PageTitle)
 			if v.Recent != nil {
@@ -408,23 +434,15 @@ func (v *View) searchHeader(status *gui.Signal[searchStatus], content float32) {
 	})
 	gui.Show(func() bool { return status.Get().showFilters }, func() {
 		gui.DynamicOn(func() [2]int { s := status.Get(); return [2]int{s.filter, s.order} }, func(current [2]int) {
-			change := func(filter, order int) {
-				if v.status != status || v.hidden {
-					return
-				}
-				v.filter, v.order = filter, order
-				v.scroll.ScrollTo(0, 0)
-				v.Refresh()
-			}
 			gui.Row().Style(style.Width(content), style.Wrap(true), style.Gap(4), style.Align(style.Center)).Children(func() {
-				navigation.DurationFilters(current[0], false, func(filter int) { change(filter, current[1]) })
+				navigation.DurationFilters(current[0], false, func(filter int) { v.changeFilter(status, filter, current[1]) })
 				basic.Spacer()
 				basic.Text("已加载结果").Style(basic.Caption)
 				basic.ToolbarGroup().Children(func() {
 					for order, name := range []string{"综合", "最新", "播放量"} {
 						active := order == current[1]
 						b := navigation.Choice(name, func() bool { return active }).Style(style.PaddingX(8))
-						b.OnClick(func() { change(current[0], order) })
+						b.OnClick(func() { v.changeFilter(status, current[0], order) })
 					}
 				})
 			})

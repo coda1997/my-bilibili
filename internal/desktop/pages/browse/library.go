@@ -253,20 +253,21 @@ func (opts LibraryOptions) folderMenu(state State, width float32, busy bool) {
 	}
 	open := gui.NewSignal(false)
 	opts.TrackPopup(open)
-	button := basic.Action(basic.Pill).Key("library-folders").Label("切换收藏夹").Description(title).Tooltip(title).HasPopup(gui.PopupMenu).Disabled(busy)
+	button := basic.Action(basic.Pill).Key("library-folders").Label("切换收藏夹").Tooltip(title).HasPopup(gui.PopupMenu).Disabled(busy)
 	button.Children(func() {
 		basic.Text(title).Style(style.SingleLine(true), style.MaxWidth(width-300), basic.Headline)
 		basic.Icon(basic.DownIcon, 14, basic.SecondaryInk)
 	})
 	button.OnClick(func() { open.Set(!open.Peek()) })
 	basic.Popover(button, open, basic.PopupOptions{Menu: true}, func() {
-		gui.ScrollView().Style(style.Width(240), style.Height(float32(min(308, len(page.Folders)*38))), style.Gap(4)).Children(func() {
+		menuWidth := min(float32(420), width-40)
+		gui.ScrollView().Style(style.Width(menuWidth), style.Height(float32(min(308, len(page.Folders)*38))), style.Gap(4)).Children(func() {
 			for index, folder := range page.Folders {
 				selected := folder.ID == page.Folder
-				option := basic.MenuRow(234, func() bool { return selected }).Label(folder.Title).
+				option := basic.MenuRow(menuWidth-6, func() bool { return selected }).Label(folder.Title).Tooltip(folder.Title).
 					Key(fmt.Sprintf("library-folder-%d", index)).Style(style.Height(34), style.Shrink(0)).AccessSelected(selected)
 				option.Children(func() {
-					basic.Text(folder.Title).Style(style.SingleLine(true), style.Width(0), style.Grow(1)).TooltipTruncated()
+					basic.Text(folder.Title).Style(style.SingleLine(true), style.Width(0), style.Grow(1))
 				})
 				option.OnClick(func() {
 					open.Set(false)

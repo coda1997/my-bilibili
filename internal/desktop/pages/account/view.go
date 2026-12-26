@@ -16,6 +16,7 @@ import (
 // View and all bitmap work belong to the UI thread. The controller publishes
 // copied state; composition owns window close and the application's quit gate.
 type View struct {
+	Identity        func() string
 	stateGeneration uint64
 	controller      domain.Controller
 	requestClose    func(bool)
@@ -31,6 +32,7 @@ type View struct {
 	phase           domain.Phase
 	actionError     domain.Code
 	confirmLogout   bool
+	restoreLogout   bool
 	context         *gui.Context
 	width           float32
 	current         *gui.Signal[presentation]
@@ -185,6 +187,7 @@ func (v *View) snapshot() presentation {
 	s := v.controller.Snapshot()
 	if v.phase != s.Phase || v.stateGeneration != s.Generation {
 		v.confirmLogout = false
+		v.restoreLogout = false
 		v.actionError = domain.None
 		v.phase = s.Phase
 		v.stateGeneration = s.Generation
@@ -200,7 +203,7 @@ func (v *View) snapshot() presentation {
 	if v.embedded {
 		switch s.Phase {
 		case domain.SignedIn:
-			body = "登录已保存在这台 Mac 的钥匙串中。关闭面板后仍可继续使用。"
+			body = "登录已保存在这台 Mac 的钥匙串中。"
 		case domain.DeleteFailed:
 			body = "登录可能仍保存在钥匙串中。可以重试退出，也可以稍后处理。"
 		}
@@ -247,10 +250,21 @@ func (v *View) RenderSized(c *gui.Context, width float32) {
 	})
 	gui.Show(func() bool { return current.Get().visible }, func() {
 		gui.ScrollView().Key("login-scroll").Style(style.Size(style.Fill), style.Padding(24), style.Gap(16), basic.ContentBackground).Children(func() {
+			signedIn := func() bool { return current.Get().actions.Phase == domain.SignedIn }
 			gui.Column().Style(style.Width(width), style.Gap(8)).Children(func() {
-				basic.Text("My Bilibili").Style(basic.LargeTitle)
+				basic.Text(func() string {
+					if signedIn() && v.Identity != nil {
+						if name := v.Identity(); name != "" {
+							return name
+						}
+					}
+					return "My Bilibili"
+				}).Style(style.Width(width), style.SingleLine(true), basic.LargeTitle).TooltipTruncated()
 				basic.Text(func() string { return current.Get().heading }).Key("login-status").Style(style.Width(width), basic.Title)
 				basic.Text(func() string { return current.Get().body }).Key("login-explanation").Style(style.Width(width), basic.Secondary)
+				gui.Show(func() bool { return signedIn() && !current.Get().actions.confirmLogout }, func() {
+					basic.Button("完成", basic.Primary).Key("close-login").Style(style.Height(36), style.MinWidth(180)).OnClick(v.closePane)
+				})
 			})
 			gui.DynamicOn(func() *gui.Bitmap { return current.Get().bitmap }, func(bitmap *gui.Bitmap) {
 				if bitmap == nil {
@@ -276,13 +290,30 @@ func (v *View) RenderSized(c *gui.Context, width float32) {
 			gui.Column().Key("login-actions").Style(style.Width(width), style.Gap(10)).Children(func() {
 				gui.DynamicOn(func() actionState { return current.Get().actions }, func(state actionState) { v.actions(state, width) })
 			})
-			basic.Text("登录仅保存在这台 Mac 的钥匙串中。会话失效时需要重新登录。").Style(style.Width(width), basic.Secondary)
+			gui.Show(func() bool { return !signedIn() }, func() {
+				basic.Text("登录仅保存在这台 Mac 的钥匙串中。会话失效时需要重新登录。").Style(style.Width(width), basic.Secondary)
+			})
 		})
 	})
 }
 
-func (v *View) button(key, label string, disabled bool, fn func()) {
-	basic.Button(label, basic.SecondaryAction).Key(key).Style(style.Height(36), style.MinWidth(180)).Disabled(disabled).OnClick(func() {
+func (v *View) closePane() {
+	if !v.visible {
+		return
+	}
+	if v.embedded {
+		_ = v.Hide() // The safe cancellation result remains in actionError.
+		if v.dismiss != nil {
+			v.dismiss()
+		}
+		return
+	}
+	v.clearQR()
+	v.requestClose(false)
+}
+
+func (v *View) button(key, label string, disabled bool, fn func()) gui.Element {
+	return basic.Button(label, basic.SecondaryAction).Key(key).Style(style.Height(36), style.MinWidth(180)).Disabled(disabled).OnClick(func() {
 		if v.visible {
 			fn()
 			v.Refresh()
@@ -291,10 +322,13 @@ func (v *View) button(key, label string, disabled bool, fn func()) {
 }
 func (v *View) actions(s actionState, width float32) {
 	act := func(key, label string, fn func() error) { v.button(key, label, s.Busy, func() { v.action(fn) }) }
+	if s.Phase == domain.SignedIn && s.Stored {
+		basic.Divider()
+	}
 	if s.confirmLogout {
 		basic.Text("退出会移除已保存的登录，下次需要重新扫码。是否继续？").Style(style.Width(width), basic.Body)
-		v.button("cancel-logout", "取消退出", false, func() { v.confirmLogout = false })
-		v.button("confirm-logout", "确认退出登录", s.Busy, func() { v.confirmLogout = false; v.action(v.controller.Logout) })
+		v.button("cancel-logout", "取消退出", false, func() { v.confirmLogout, v.restoreLogout = false, true }).AutoFocus()
+		v.button("confirm-logout", "确认退出登录", s.Busy, func() { v.confirmLogout = false; v.action(v.controller.Logout) }).Style(basic.Danger)
 		return
 	}
 	switch s.Phase {
@@ -331,26 +365,17 @@ func (v *View) actions(s actionState, width float32) {
 		}
 	}
 	if s.Stored && !s.Busy && (s.Phase == domain.SignedIn || s.Phase == domain.VerifyFailed || s.Phase == domain.Expired) {
-		v.button("logout", "退出登录…", false, func() { v.confirmLogout = true })
+		logout := v.button("logout", "退出登录…", false, func() { v.confirmLogout = true }).Style(basic.Danger)
+		if v.restoreLogout {
+			v.restoreLogout = false
+			logout.AutoFocus()
+		}
 	}
-	if s.Phase != domain.Done {
+	if s.Phase != domain.Done && s.Phase != domain.SignedIn {
 		label := "关闭窗口"
 		if v.embedded {
 			label = "关闭面板"
 		}
-		if s.Phase == domain.SignedIn {
-			label = "完成"
-		}
-		v.button("close-login", label, false, func() {
-			if v.embedded {
-				_ = v.Hide() // The safe cancellation result remains in actionError.
-				if v.dismiss != nil {
-					v.dismiss()
-				}
-				return
-			}
-			v.clearQR()
-			v.requestClose(false)
-		})
+		v.button("close-login", label, false, v.closePane)
 	}
 }

@@ -192,6 +192,17 @@ func TestLibraryListAccessibleNameFollowsSection(t *testing.T) {
 		h.client.show(tc.tab)
 		h.client.SetLibrary(browse.State{Section: tc.section, Page: page, Number: 1, Covers: shellCovers{}})
 		h.ui.Frame()
+		if tc.tab != cloudTab {
+			title := libraryTitle(tc.tab)
+			if heading, ok := h.ui.AccessByRole(gui.RoleText, title); !ok || heading.Bounds.Y >= ToolbarHeight {
+				t.Errorf("missing toolbar heading %q", title)
+			}
+			for _, name := range []string{"关注动态", "我的收藏", "稍后再看"} {
+				if tab, ok := h.ui.AccessByRole(gui.RoleTab, name); !ok || tab.Selected != (name == title) {
+					t.Errorf("incorrect sidebar selection %q for %q", name, title)
+				}
+			}
+		}
 		if list, ok := h.ui.AccessNamed(tc.label); !ok || list.Offscreen {
 			t.Errorf("missing visible list named %q", tc.label)
 		}
@@ -226,6 +237,31 @@ func TestLibraryTabRestoresScrollOnlyWithinScope(t *testing.T) {
 	favorites()
 	if h.client.VisibleCoverIDs()[0] != "1" {
 		t.Fatal("restored scroll across account scopes")
+	}
+}
+
+func TestLongFolderNameAvailableInHeaderAndMenu(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	defer h.ui.Close()
+	h.client.LibraryAction = func(browse.State, browse.Action) error { return nil }
+	const name = "Folder 2026 · 长收藏夹名 · Travel and documentary videos for the weekend · 01"
+	page := &catalog.LibraryPage{Folder: 1, Folders: []catalog.Folder{{ID: 1, Title: name}}}
+	h.client.show(favoritesTab)
+	h.client.SetLibrary(browse.State{Section: catalog.Favorites, Page: page, Number: 2})
+	h.ui.Frame()
+	trigger := access(t, h.harness, "切换收藏夹")
+	if trigger.Description != name || !trigger.Bounds.Intersect(rect(t, h.harness, "上一页")).Empty() {
+		t.Fatalf("folder description=%q trigger=%v pager=%v", trigger.Description, trigger.Bounds, rect(t, h.harness, "上一页"))
+	}
+	click(t, h.harness, "切换收藏夹")
+	option := access(t, h.harness, name)
+	if !option.Selected || option.Offscreen || option.Bounds.X+option.Bounds.W > 800 {
+		t.Fatal("selected folder is not visible in the menu")
+	}
+	h.ui.MoveTo(option.Bounds.Center())
+	h.ui.Advance(time.Second)
+	if _, ok := h.ui.AccessByRole(gui.RoleTooltip, name); !ok {
+		t.Fatal("cannot inspect the full folder name")
 	}
 }
 
@@ -403,10 +439,8 @@ func TestWatchPanelViewportTabsShortcutsAndReturn(t *testing.T) {
 		t.Fatal("comment missing")
 	}
 	click(t, h.harness, "相关推荐")
-	panel.Result = videos
-	h.ui.Frame()
-	if len(h.client.VisibleCoverIDs()) == 0 {
-		t.Fatal("no visible related covers")
+	if panel.Result != videos || len(h.client.VisibleCoverIDs()) == 0 {
+		t.Fatal("previously read recommendations were not immediately available")
 	}
 	visible := h.view.Danmaku.Settings().Visible
 	h.ui.Key(0, gui.KeyD)
