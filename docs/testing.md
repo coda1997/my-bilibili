@@ -44,7 +44,24 @@ on Ubuntu 24.04 once the workflow is on `master`. It installs the Go version
 from `go.mod`, runs `go mod download` even on cache misses, then checks
 `go mod tidy -diff`, `go build ./...` and MyGo vet. Tidy and the MyGo CLI
 fetch additional dependencies needed for offline checks. Setup does not
-replace the race tests or cross-compilation below.
+replace verification of the changed checkout.
+
+## Cloud Linux verification
+
+Use cloud Linux (Ubuntu) for deterministic verification and a local Mac for
+[native checks](#native-macos-client-checks). After focused tests, run **all**
+of the following in a cloud session, regardless of change scope:
+
+1. `go run ./cmd/dev check --race`
+2. `go test -count=1 -race -tags e2e ./...`
+3. Run `mygo vet` from the pinned module using the [commands below](#desktop-and-platform-checks).
+4. Run the [cross-compilation loop](#desktop-and-platform-checks): with
+   `CGO_ENABLED=0`, vet and build both default and `-tags e2e` for
+   `darwin/amd64`, `darwin/arm64`, `windows/amd64` and `windows/arm64`.
+
+On Linux, do not run `package-preview`, `preview-smoke` or native libmpv
+checks. Report macOS packaging, UI, Metal and libmpv smoke and Windows native
+runtime as `not-tested`. Hand off any required native checks to the target OS.
 
 ## Local checks
 
@@ -56,7 +73,8 @@ go test -count=1 -race -run '^TestRecordedCheckDisplayFailures$' ./cmd/dev
 go test -count=1 -race -run '^TestUnicodeWriteScopes$' ./internal/spec
 ```
 
-Before handoff, choose **one** repository check:
+Outside [cloud Linux](#cloud-linux-verification), choose **one** repository
+check before handoff:
 
 - Code changes: `go run ./cmd/dev check --race`.
 - Non-code changes: `go run ./cmd/dev check` unless the assignment requires `--race`.
@@ -121,6 +139,7 @@ Staticcheck is not part of `dev check` or CI.
 
 ## Desktop and platform checks
 
+Cloud Linux sessions run all three blocks. Elsewhere, select by change scope.
 For desktop, UI or playback changes, run the tagged offline tests:
 
 ```sh
@@ -190,9 +209,38 @@ Run the driver once per assigned stage. Pass `-app` the absolute path to
 digests with `-app-sha256` and `-driver-sha256`, and use a fresh absolute
 `-output` directory with an existing parent for each run.
 
-Real service, account or playback verification uses the [normal developer app](../README.md#run-the-macos-developer-app)
-and a separately authorized plan. Keep session material and signed media URLs
-out of logs, screenshots and reports.
+Native fixture stages do not need a real account. For live checks, follow
+the [separate approval rules](#live-bilibili-checks).
+
+## Live Bilibili checks
+
+Routine UI components and layout, player controls and interaction, danmaku,
+local history, caches, state machines and display of existing fields **do not
+require a real account**. Use offline unit tests, stateful Fake Bilibili
+fixtures, contract tests and `-tags e2e` as applicable.
+
+Request real-account verification **only on a local Mac** and only for:
+
+1. Changes to `internal/adapters/bilibili/transport/`, such as new routes,
+   WBI signing, header or cookie routing, or write endpoints.
+2. Changes to `internal/adapters/credentials/`, QR login or Keychain restore.
+3. Periodic milestone or release-candidate sign-off on the macOS `.app`.
+
+These triggers do not grant permission. Live guest and signed-in checks each
+require separate user approval for a specific plan. A read-only plan never
+authorizes writes. Use the [normal developer app](../README.md#run-the-macos-developer-app)
+for live app and playback checks.
+
+For transport changes or suspected upstream schema drift, an approved local
+headless, read-only probe on macOS can check decoder compatibility without
+building or clicking through the `.app`. Prefer guest access. Schema drift
+alone is not a signed-in trigger, and a probe cannot establish app sign-off.
+
+Never put real Bilibili cookies (including `SESSDATA` and `bili_jct`) or
+other credentials in cloud sessions, GitHub Actions secrets or committed
+files. Cloud datacenter IPs can also trigger Bilibili risk control (`-352`).
+Keep session material, signed media URLs and private media out of logs,
+screenshots and reports.
 
 ## Orchestrator offline checks
 
