@@ -140,14 +140,21 @@ func normalize(text string) string {
 	return out.String()
 }
 
-func (t *Timeline) Configure(settings Settings) error {
-	if t.closed {
-		return IsClosed
-	}
+func (settings Settings) Validate() error {
 	if !finite(settings.Opacity) || settings.Opacity < 0 || settings.Opacity > 1 ||
 		!finite(settings.FontSize) || settings.FontSize < 16 || settings.FontSize > 40 ||
 		!finite(settings.Speed) || settings.Speed < .5 || settings.Speed > 2 {
 		return Invalid
+	}
+	return nil
+}
+
+func (t *Timeline) Configure(settings Settings) error {
+	if t.closed {
+		return IsClosed
+	}
+	if err := settings.Validate(); err != nil {
+		return err
 	}
 	if settings.Speed != t.settings.Speed {
 		t.schedule = nil

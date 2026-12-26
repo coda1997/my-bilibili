@@ -23,6 +23,10 @@ func (v *View) popup(anchor gui.Element, open *gui.Signal[bool], key string, con
 		if open.Peek() {
 			v.setMenu(nil)
 		} else {
+			// A popup can consume Space and close before the next client tick.
+			if v.Player.State().AwaitingNextVideo {
+				v.action(v.Player.Pause)
+			}
 			v.setMenu(open)
 		}
 		v.clearClick()
@@ -32,7 +36,7 @@ func (v *View) popup(anchor gui.Element, open *gui.Signal[bool], key string, con
 	if v.RealContent {
 		place = gui.Placement{Side: gui.SideTop, Align: style.Center, Offset: seekHeight + playerBarTop + playerBarGap + 8}
 	}
-	basic.Popover(anchor, open, basic.PopupOptions{Key: key, Media: true, Menu: open != v.danmakuOpen, Placement: place}, content)
+	basic.Popover(anchor, open, basic.PopupOptions{Key: key, Media: true, Menu: open != v.danmakuOpen && open != v.modeOpen, Placement: place}, content)
 }
 
 func (v *View) transportIcon(key string, label func() string, icon func() *gui.SVG) gui.Element {
@@ -67,6 +71,9 @@ func (v *View) transport(width float32, partsMenu bool) {
 	row.Children(func() {
 		toggle := func() string {
 			frame := current.Get()
+			if frame.AwaitingNextVideo {
+				return "取消连播"
+			}
 			if frame.DesiredPlaying {
 				return v.words("Pause", "暂停")
 			}
@@ -76,7 +83,7 @@ func (v *View) transport(width float32, partsMenu bool) {
 			return v.words("Play", "播放")
 		}
 		v.transportIcon("play-toggle", toggle, func() *gui.SVG {
-			if current.Get().DesiredPlaying {
+			if current.Get().DesiredPlaying || current.Get().AwaitingNextVideo {
 				return basic.PauseIcon
 			}
 			return basic.PlayIcon
@@ -133,6 +140,7 @@ func (v *View) transport(width float32, partsMenu bool) {
 			})
 		})
 		if v.RealContent {
+			v.modeMenu(closing)
 			v.danmakuMenu(current, closing)
 			v.quality(width < 800)
 		}

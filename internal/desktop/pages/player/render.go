@@ -109,6 +109,7 @@ func (v *View) render(window *gui.Context, width, height float32, shortcuts func
 	v.controlsHeld = false
 	v.partsOpen, v.speedOpen = gui.NewSignal(false), gui.NewSignal(false)
 	v.danmakuOpen, v.qualityOpen = gui.NewSignal(false), gui.NewSignal(false)
+	v.modeOpen = gui.NewSignal(false)
 	v.seek = sliderState{value: gui.NewSignal(seekSample(state))}
 	v.volume = sliderState{value: gui.NewSignal(state.Volume)}
 	v.sample(state)
@@ -224,6 +225,9 @@ func (v *View) Refresh() {
 	}
 	if !Usable(state) {
 		v.speedOpen.Set(false)
+	}
+	if !v.RealContent || Closed(state) {
+		v.modeOpen.Set(false)
 	}
 	if v.Danmaku == nil || Closed(state) {
 		v.danmakuOpen.Set(false)

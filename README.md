@@ -35,6 +35,11 @@ restores a saved session from Keychain. To sign in by QR code, open **账号**.
   only. When resuming from Bilibili history, it uses the more recent visit.
   Changing quality during resume keeps the saved position. If another instance
   holds local history, the app retries automatically or you can use **立即重试**.
+- Open **连播** in the player to automatically advance parts or play a related
+  video after the last part. Press Space to cancel a pending recommendation.
+  **单集循环** repeats the current part instead. All three switches default to
+  off. This device remembers them, your preferred available quality, speed,
+  volume (including mute), and danmaku settings across restarts.
 - Use **我的收藏** and **稍后再看** to find saved videos. Adding or removing
   a video from either list updates your Bilibili account. A check mark indicates
   confirmed membership. If a change could not be confirmed, use **重新核对**

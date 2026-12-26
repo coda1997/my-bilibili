@@ -30,6 +30,7 @@ type clientVideo struct {
 	historyMedia      bool
 	artwork           string
 	related, comments watchRead
+	nextVideoAt       time.Time
 	session           *app.Session
 	player            *playerview.View
 	expectedAudio     bool
@@ -103,10 +104,8 @@ func (c *clientCore) Open(entry catalog.Entry, options app.Options) error {
 	v := &clientVideo{deadline: deadline, overlay: danmakuview.New()}
 	v.ctx, v.cancel = context.WithCancel(g.scope.Context())
 	options.InputPolicy = c.config.policy
-	options.Audio = c.audio
-	if g.video != nil && !g.video.retiring {
-		options.Audio = g.video.session.AudioSettings()
-	}
+	c.syncPreferences()
+	options.Settings = c.preferences.current.Playback
 	opener := observedOpener{delegate: c.config.opener, metrics: c.config.metrics, accepted: func(input playback.Input) {
 		v.expectedAudio = c.config.fixtureAudio || input.AudioURL != ""
 	}}
@@ -122,11 +121,7 @@ func (c *clientCore) Open(entry catalog.Entry, options app.Options) error {
 		v.overlay.Close()
 		return catalog.FailureCode(err)
 	}
-	settings := c.settings
-	if g.video != nil && !g.video.retiring {
-		settings = g.video.overlay.Settings()
-	}
-	if err = v.overlay.Configure(settings); err != nil {
+	if err = v.overlay.Configure(c.preferences.current.Danmaku); err != nil {
 		v.cancel()
 		v.overlay.Close()
 		_ = v.session.Close()
@@ -212,9 +207,8 @@ func (c *clientCore) retireVideo(v *clientVideo) {
 	if v == nil || v.retiring {
 		return
 	}
+	c.preferences.capture(v)
 	v.retiring = true
-	c.settings = v.overlay.Settings()
-	c.audio = v.session.AudioSettings()
 	v.overlay.Close()
 	if v.loader != nil {
 		v.loader.Close()

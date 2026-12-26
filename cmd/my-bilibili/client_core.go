@@ -21,24 +21,25 @@ import (
 // clientConfig selects the composition root's actual external capabilities.
 // Construction transfers their ownership without starting network or file work.
 type clientConfig struct {
-	fixedReads     bool
-	gateway        account.Gateway
-	store          account.Store
-	closeGateway   func()
-	service        *transport.Client
-	coverTransport http.RoundTripper
-	imageCache     *catalogapi.ImageCache
-	historyStore   history.Store
-	opener         playback.Opener
-	policy         playback.InputPolicy
-	fixtureAudio   bool
-	newSource      func(*transport.Scope, *catalogapi.Client, catalog.Entry) (app.Source, error)
-	newSegments    func(*transport.Scope, catalog.Video) (danmaku.SegmentSource, error)
-	feed           []catalog.Summary
-	newFeed        func(*transport.Scope, *catalogapi.Client) catalog.RecommendationSource
-	newCoverSource func(*transport.Scope, catalog.CoverSource) catalog.CoverSource
-	pauseSettled   func(playback.Engine) bool
-	metrics        *clientMetrics
+	fixedReads      bool
+	gateway         account.Gateway
+	store           account.Store
+	closeGateway    func()
+	service         *transport.Client
+	coverTransport  http.RoundTripper
+	imageCache      *catalogapi.ImageCache
+	historyStore    history.Store
+	preferenceStore app.PreferenceStore
+	opener          playback.Opener
+	policy          playback.InputPolicy
+	fixtureAudio    bool
+	newSource       func(*transport.Scope, *catalogapi.Client, catalog.Entry) (app.Source, error)
+	newSegments     func(*transport.Scope, catalog.Video) (danmaku.SegmentSource, error)
+	feed            []catalog.Summary
+	newFeed         func(*transport.Scope, *catalogapi.Client) catalog.RecommendationSource
+	newCoverSource  func(*transport.Scope, catalog.CoverSource) catalog.CoverSource
+	pauseSettled    func(playback.Engine) bool
+	metrics         *clientMetrics
 }
 
 // Mutable composition state and its methods belong to the UI thread. Tick
@@ -62,8 +63,7 @@ type clientCore struct {
 	navigation      uint64
 	navigationError catalog.Code
 	openError       catalog.Code
-	settings        danmaku.Settings
-	audio           app.AudioSettings
+	preferences     clientPreferences
 	lastPlayback    playback.Snapshot
 
 	visit             uint64
@@ -107,7 +107,7 @@ func newClientCore(config clientConfig) (*clientCore, error) {
 		config:       config,
 		account:      newAccount(config.gateway, config.store, config.service),
 		history:      h,
-		settings:     danmaku.DefaultSettings(),
+		preferences:  clientPreferences{current: app.DefaultPreferences()},
 		done:         make(chan struct{}),
 		lastPlayback: playback.Snapshot{State: playback.Idle, Rate: 1, Volume: 1},
 	}
@@ -130,6 +130,7 @@ func (c *clientCore) Start(parent context.Context) error {
 	}
 	c.started = true
 	c.ctx, c.cancel = context.WithCancel(parent)
+	c.preferences.start(c.config.preferenceStore)
 	if err := c.history.Start(); err != nil {
 		c.RequestClose(false)
 		return err
@@ -173,6 +174,7 @@ func (c *clientCore) Tick() {
 		c.RequestClose(false)
 		return
 	}
+	c.syncPreferences()
 	c.syncScope()
 	c.tickFeed()
 	g := c.group
@@ -203,11 +205,17 @@ func (c *clientCore) Tick() {
 		g.video.session.Tick()
 		c.bindSegments(g.video)
 		c.observeHistory(g.video)
+		if err := g.video.session.AdvancePart(); err != nil {
+			c.navigationError = catalog.FailureCode(err)
+		}
 	}
 }
 
 func (c *clientCore) ownerChannels() []<-chan struct{} {
 	owners := []<-chan struct{}{c.account.Done(), c.history.Done(), c.config.service.Done()}
+	if c.preferences.done != nil {
+		owners = append(owners, c.preferences.done)
+	}
 	owners = append(owners, c.retiring.Owners()...)
 	if g := c.group; g != nil {
 		owners = append(owners, g.retiredReads...)
@@ -273,6 +281,9 @@ func (c *clientCore) RequestClose(discardHistory bool) {
 	c.lastRequest, c.openError = nil, catalog.None
 	c.cancelPendingVideo()
 	c.retireScope()
+	if c.preferences.updates != nil {
+		close(c.preferences.updates)
+	}
 	c.account.RequestClose(false)
 	c.history.RequestClose(discardHistory)
 	c.config.service.Close()

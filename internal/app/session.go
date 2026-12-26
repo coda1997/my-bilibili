@@ -55,8 +55,9 @@ type Session struct {
 	initializing        bool
 	settingsSent        bool
 	generation          uint64
-	volume, rate        float64
-	unmutedVolume       float64
+	settings            PlaybackSettings
+	edits               PreferenceEdits
+	completion          completion
 	now                 func() time.Time
 }
 
@@ -73,15 +74,17 @@ func NewWithOptions(source Source, controller *playback.Controller, options Opti
 		options.InitialPart != "" && options.InitialPage != 0 || options.StartAt < 0 || options.StartAt > 7*24*time.Hour {
 		return nil, playback.Invalid
 	}
-	audio := options.Audio
-	if audio.unmuted == 0 {
-		audio = AudioSettings{level: 1, unmuted: 1}
+	settings := options.Settings
+	if settings == (PlaybackSettings{}) {
+		settings = DefaultPreferences().Playback
+	}
+	if err := settings.Validate(); err != nil {
+		return nil, err
 	}
 	return &Session{
 		source: source, controller: controller, options: options, detailPhase: DetailInitial,
 		requests: make(chan sourceRequest, 1), results: make(chan sourceResult, 1), done: make(chan struct{}),
-		requestContext: context.WithTimeout, now: time.Now,
-		volume: audio.level, rate: 1, unmutedVolume: audio.unmuted,
+		requestContext: context.WithTimeout, now: time.Now, settings: settings,
 	}, nil
 }
 
@@ -145,7 +148,8 @@ func (s *Session) State() State {
 		PlaybackRetryError: s.playbackRetryError, Playback: s.controller.Snapshot(),
 		SelectedQuality: s.selectedQuality, PlaybackQuality: s.playbackQuality, Qualities: cloneQualities(s.qualities),
 		Resuming: s.resume.active, ResumeError: s.resume.err, WatchSequence: s.watchSequence,
-		DesiredPlaying: s.intent, Volume: s.volume, Rate: s.rate}
+		Modes: s.settings.Modes, AwaitingNextVideo: s.completion == nextVideo,
+		DesiredPlaying: s.intent, Volume: s.settings.level(), Rate: s.settings.Rate}
 	if s.pending != nil && s.pending.request.purpose != detailRequest {
 		state.ResolvingPart, state.DesiredPlaying = s.pending.request.part, s.pending.intent
 	}
@@ -242,7 +246,11 @@ func (s *Session) submit(purpose sourcePurpose, part catalog.PartID, intent bool
 }
 
 func (s *Session) submitTarget(purpose sourcePurpose, target ResolveRequest, intent bool, startAt time.Duration, newWatch bool) {
+	s.completion = stop
 	s.retireRequest()
+	if purpose == selectionRequest {
+		target.Quality = s.settings.Quality
+	}
 	ctx, cancel := s.requestContext(s.ctx, sourceTimeout)
 	request := sourceRequest{generation: s.sourceGeneration, purpose: purpose, part: target.Part, quality: target.Quality, ctx: ctx}
 	s.pending = &sourceAttempt{request: request, cancel: cancel, intent: intent, startAt: startAt, newWatch: newWatch}
@@ -335,6 +343,7 @@ func (s *Session) reopen(intent, newWatch, fromZero bool) error {
 }
 
 func (s *Session) open(id catalog.PartID, in playback.Input, expiresAt time.Time, intent bool, startAt time.Duration, newWatch bool) error {
+	s.completion = stop
 	if s.closed {
 		return playback.IsClosed
 	}
@@ -434,6 +443,10 @@ func (s *Session) play(intent bool) error {
 
 func (s *Session) setPlaying(intent bool) error {
 	state := s.controller.Snapshot().State
+	if !intent && s.completion != stop {
+		s.completion = stop
+		return nil
+	}
 	if s.pending != nil {
 		s.pending.intent = intent
 		// Do not replay an old ended/failed engine over a pending target, or
@@ -473,6 +486,10 @@ func (s *Session) Toggle() error {
 	if err := s.detailReady(); err != nil {
 		return err
 	}
+	if s.completion != stop {
+		s.completion = stop
+		return nil
+	}
 	if s.pending != nil {
 		return s.setPlaying(!s.pending.intent)
 	}
@@ -487,14 +504,14 @@ func (s *Session) Seek(position time.Duration) error {
 		return err
 	}
 	state := s.controller.Snapshot()
+	if s.completion == nextVideo && position >= 0 && state.Duration > 0 {
+		s.submitTarget(playbackRequest, ResolveRequest{Part: s.playback, Quality: s.playbackQuality}, true, position, true)
+		return nil
+	}
 	if s.resume.active || s.resume.err != catalog.None || position < 0 || state.Duration <= 0 || (state.State != playback.Ready && state.State != playback.Paused && state.State != playback.Playing) {
 		return playback.Invalid
 	}
 	return s.command(playback.Command{Kind: playback.Seek, Position: position})
-}
-
-func (s *Session) AudioSettings() AudioSettings {
-	return AudioSettings{level: s.volume, unmuted: s.unmutedVolume}
 }
 
 func (s *Session) SetVolume(volume float64) error {
@@ -513,12 +530,14 @@ func (s *Session) setting(cmd playback.Command) error {
 		return err
 	}
 	if cmd.Kind == playback.Volume {
-		s.volume = cmd.Value
+		s.edits |= EditedAudio
+		s.settings.Muted = cmd.Value == 0
 		if cmd.Value > 0 {
-			s.unmutedVolume = cmd.Value
+			s.settings.Volume = cmd.Value
 		}
 	} else {
-		s.rate = cmd.Value
+		s.edits |= EditedRate
+		s.settings.Rate = cmd.Value
 	}
 	if !s.controller.CanConfigure() {
 		return nil
@@ -528,8 +547,8 @@ func (s *Session) setting(cmd playback.Command) error {
 
 func (s *Session) ToggleMute() error {
 	volume := 0.0
-	if s.volume == 0 {
-		volume = s.unmutedVolume
+	if s.settings.Muted {
+		volume = s.settings.Volume
 	}
 	return s.SetVolume(volume)
 }
@@ -544,6 +563,9 @@ func (s *Session) command(cmd playback.Command) error {
 }
 
 func (s *Session) observeTerminal(state playback.Snapshot) {
+	if state.State != playback.Ended {
+		s.completion = stop
+	}
 	switch state.State {
 	case playback.Failed:
 		if s.resume.active {
@@ -551,6 +573,9 @@ func (s *Session) observeTerminal(state playback.Snapshot) {
 		}
 		s.intent, s.initializing = false, false
 	case playback.Ended:
+		if s.intent {
+			s.completion = s.onEnd()
+		}
 		if s.pending != nil && s.pending.request.purpose == qualityRequest {
 			s.retireRequest()
 			s.selectedQuality = s.playbackQuality
@@ -615,7 +640,7 @@ func (s *Session) accept(result sourceResult) {
 			if err == nil {
 				err = validateQualities(result.resolution)
 			}
-			if err == nil && result.request.quality != "" && result.resolution.Quality.ID != result.request.quality {
+			if err == nil && result.request.purpose != selectionRequest && result.request.quality != "" && result.resolution.Quality.ID != result.request.quality {
 				err = catalog.QualityUnavailable
 			}
 			if err == nil && !s.usable(result.resolution.ExpiresAt) {
@@ -648,6 +673,10 @@ func (s *Session) accept(result sourceResult) {
 	err = s.open(result.request.part, result.resolution.Input, result.resolution.ExpiresAt, attempt.intent, attempt.startAt, attempt.newWatch)
 	if s.controller.Snapshot().Generation != before {
 		s.playbackQuality = result.resolution.Quality.ID
+		if result.request.purpose == qualityRequest && err == nil {
+			s.settings.Quality = s.playbackQuality
+			s.edits |= EditedQuality
+		}
 		s.qualities = cloneQualities(result.resolution.Qualities)
 		s.refreshOnRetry = result.resolution.RefreshOnRetry
 		if s.selected == s.playback {
@@ -693,6 +722,7 @@ func (s *Session) stopSource() {
 		return
 	}
 	s.closed = true
+	s.completion = stop
 	s.intent, s.retryIntent, s.initializing = false, false, false
 	s.resume = resumeState{}
 	s.selectionRetry = ""

@@ -69,6 +69,8 @@ func (s *Session) SelectQuality(id QualityID) error {
 	s.selectedQuality = id
 	s.selectionError, s.selectionRetry = catalog.None, ""
 	if id == s.playbackQuality {
+		s.settings.Quality = id
+		s.edits |= EditedQuality
 		if s.pending != nil && s.pending.request.purpose == qualityRequest {
 			s.retireRequest()
 		}

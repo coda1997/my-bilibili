@@ -15,6 +15,7 @@ import (
 	"my-bilibili/internal/adapters/bilibili/transport"
 	"my-bilibili/internal/adapters/credentials"
 	"my-bilibili/internal/adapters/localhistory"
+	"my-bilibili/internal/adapters/localprefs"
 	"my-bilibili/internal/adapters/mpv"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/history"
@@ -75,6 +76,7 @@ func composeNormalClient(verifier *liveverify.Run) (clientBackend, error) {
 	config := clientConfig{fixedReads: verifier != nil, gateway: gateway, store: accountStore, closeGateway: gateway.Close, service: service,
 		coverTransport: cover, historyStore: historyStore, opener: opener, policy: playback.HTTPSPolicy{}, metrics: metrics}
 	if verifier == nil {
+		config.preferenceStore = localprefs.New()
 		images.DisableKeepAlives = false
 		images.MaxIdleConnsPerHost = catalog.ImageWorkers
 		images.MaxIdleConns = 2 * catalog.ImageWorkers

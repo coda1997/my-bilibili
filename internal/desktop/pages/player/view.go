@@ -53,6 +53,7 @@ type View struct {
 	partsOpen, speedOpen *gui.Signal[bool]
 	danmakuOpen          *gui.Signal[bool]
 	qualityOpen          *gui.Signal[bool]
+	modeOpen             *gui.Signal[bool]
 	qualityPart          catalog.PartID
 	resuming             bool
 	seekEpoch            uint64
@@ -132,11 +133,11 @@ func (v *View) clearClick() {
 }
 
 func (v *View) menuOpen() bool {
-	return v.partsOpen.Peek() || v.speedOpen.Peek() || v.danmakuOpen.Peek() || v.qualityOpen.Peek()
+	return v.partsOpen.Peek() || v.speedOpen.Peek() || v.danmakuOpen.Peek() || v.qualityOpen.Peek() || v.modeOpen.Peek()
 }
 
 func (v *View) setMenu(open *gui.Signal[bool]) {
-	for _, menu := range []*gui.Signal[bool]{v.partsOpen, v.speedOpen, v.danmakuOpen, v.qualityOpen} {
+	for _, menu := range []*gui.Signal[bool]{v.partsOpen, v.speedOpen, v.danmakuOpen, v.qualityOpen, v.modeOpen} {
 		if menu != nil {
 			menu.Set(menu == open)
 		}
@@ -383,7 +384,7 @@ func Usable(s app.State) bool {
 	return partsReady(s) && (s.ResolvingPart != "" || s.Playback.State != playback.Idle)
 }
 func seekable(s app.State) bool {
-	return partsReady(s) && !s.Resuming && s.Playback.Duration > 0 && (s.Playback.State == playback.Ready || s.Playback.State == playback.Paused || s.Playback.State == playback.Playing)
+	return partsReady(s) && !s.Resuming && s.Playback.Duration > 0 && (s.Playback.State == playback.Ready || s.Playback.State == playback.Paused || s.Playback.State == playback.Playing || s.AwaitingNextVideo)
 }
 
 func qualityReady(s app.State) bool {
