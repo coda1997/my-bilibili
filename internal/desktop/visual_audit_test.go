@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -12,9 +13,18 @@ import (
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/desktop/design/gallery"
+	"my-bilibili/internal/desktop/format"
 	"my-bilibili/internal/desktop/pages/browse"
 	playerview "my-bilibili/internal/desktop/pages/player"
 )
+
+func visualCards() []catalog.Summary {
+	cards := liveGridCards(1)[:4]
+	for i := range cards {
+		cards[i].Creator = fmt.Sprintf("作者 %02d", i+1)
+	}
+	return cards
+}
 
 func visualFixture(t *testing.T, page string, size image.Point) *gui.Tester {
 	t.Helper()
@@ -27,9 +37,10 @@ func visualFixture(t *testing.T, page string, size image.Point) *gui.Tester {
 	t.Cleanup(c.ui.Close)
 	c.client.LibraryAction = func(browse.State, browse.Action) error { return nil }
 	c.search.state.Query = "旅行"
-	c.search.state.Results = liveGridCards(1)[:1]
+	c.search.state.Results = visualCards()[:1]
+	c.search.state.Results[0].AvatarID = "synthetic-avatar"
 	c.client.SetRecommendationFeed(1, catalog.RecommendationState{
-		Phase: catalog.RecommendationReady, Videos: liveGridCards(1)[:4],
+		Phase: catalog.RecommendationReady, Videos: visualCards(),
 	}, true, "", shellCovers{}, func(catalog.Entry) error { return nil }, func(uint64, uint64) error { return nil }, nil)
 	c.ui.Frame()
 	switch page {
@@ -84,7 +95,7 @@ func TestVisualLayout(t *testing.T) {
 						if dir != "" {
 							writeSnapshot(t, filepath.Join(dir, name+"-"+mode.name+".png"), img)
 						}
-						checkVisualLayout(t, ui, page, size)
+						checkVisualLayout(t, ui, page, size, img)
 						means[mode.name] = frameLuma(t, img, size)
 						if page == "gallery" {
 							checkGalleryMaterial(t, ui, img, mode.prefs)
@@ -99,16 +110,42 @@ func TestVisualLayout(t *testing.T) {
 	}
 }
 
-func checkVisualLayout(t *testing.T, ui *gui.Tester, page string, size image.Point) {
+func checkVisualLayout(t *testing.T, ui *gui.Tester, page string, size image.Point, img *image.RGBA) {
+	if err := auditLeaves(ui, size); err != nil {
+		t.Error(err)
+	}
+	checkVisualLandmarks(t, ui, page, size)
+	switch page {
+	case "browse":
+		for _, card := range visualCards() {
+			label := fmt.Sprintf("%s · %s · %s", card.Title, card.Creator, format.Clock(card.Duration))
+			if err := auditCardText(ui, img, label, card); err != nil {
+				t.Error(err)
+			}
+		}
+	case "catalog":
+		if err := auditCardText(ui, img, "播放视频", visualCards()[0]); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+func auditLeaves(ui *gui.Tester, size image.Point) error {
 	// Fixtures fit without scrolling. Only compare leaves: containers such as
 	// the result list and the video surface intentionally enclose controls.
 	var leaves []gui.AccessInfo
+	var problems []error
 	nodes := ui.AccessAll()
-	count := make(map[string]int)
-	for _, a := range nodes {
-		count[a.Name]++
+	// Access and AccessAll walk the same frame in tree order. The former
+	// gives the full box and the latter the part left after ancestor clips.
+	full := ui.Access().Nodes
+	if len(nodes) != len(full) {
+		return fmt.Errorf("access tree changed during audit: %d vs %d nodes", len(nodes), len(full))
 	}
-	for _, a := range nodes {
+	for i, a := range nodes {
+		if full[i].Role != a.Role || full[i].Label != a.Name {
+			return fmt.Errorf("access node %d changed during audit: %q vs %q", i, full[i].Label, a.Name)
+		}
 		switch a.Role {
 		case gui.RoleText:
 			if a.Name == "" {
@@ -116,31 +153,28 @@ func checkVisualLayout(t *testing.T, ui *gui.Tester, page string, size image.Poi
 			}
 		case gui.RoleButton, gui.RoleTab, gui.RoleMenuButton, gui.RoleSlider, gui.RoleComboBox, gui.RoleTextField, gui.RoleSwitch, gui.RoleCheckBox:
 			if a.Bounds.W < 28 || a.Bounds.H < 28 {
-				t.Errorf("%q hit target below 28×28: %v", a.Name, a.Bounds)
+				problems = append(problems, fmt.Errorf("%q hit target below 28×28: %v", a.Name, a.Bounds))
 			}
 		default:
 			continue
 		}
 		r := a.Bounds
 		if a.Offscreen || !(r.W > 0 && r.H > 0 && r.X >= 0 && r.Y >= 0 && r.X+r.W <= float32(size.X) && r.Y+r.H <= float32(size.Y)) {
-			t.Errorf("%q missing or outside %v: %v", a.Name, size, r)
+			problems = append(problems, fmt.Errorf("%q missing or outside %v: %v", a.Name, size, r))
 		}
-		// Find returns the first match before clipping. A spinner and its
-		// caption can share a name. Allow fractional DIP rounding in grids.
-		if count[a.Name] == 1 {
-			box, ok := ui.Find(a.Name)
-			if !ok || box.W-r.W > .01 || box.H-r.H > .01 {
-				t.Errorf("%q clipped: %v visible %v", a.Name, box, r)
-			}
+		// Allow fractional DIP rounding in grids.
+		box := full[i].Bounds
+		if float32(box.W)-r.W > .01 || float32(box.H)-r.H > .01 {
+			problems = append(problems, fmt.Errorf("%q clipped: %v visible %v", a.Name, box, r))
 		}
 		for _, other := range leaves {
 			if overlap := a.Bounds.Intersect(other.Bounds); overlap.W > .01 && overlap.H > .01 {
-				t.Errorf("%q %v overlaps %q %v", a.Name, a.Bounds, other.Name, other.Bounds)
+				problems = append(problems, fmt.Errorf("%q %v overlaps %q %v", a.Name, r, other.Name, other.Bounds))
 			}
 		}
 		leaves = append(leaves, a)
 	}
-	checkVisualLandmarks(t, ui, page, size)
+	return errors.Join(problems...)
 }
 
 func checkVisualLandmarks(t *testing.T, ui *gui.Tester, page string, size image.Point) {
@@ -160,7 +194,7 @@ func checkVisualLandmarks(t *testing.T, ui *gui.Tester, page string, size image.
 	}
 	switch page {
 	case "browse":
-		require("为你推荐", "网格视图", "列表视图", "换一换", "推荐 01 · 作者 · 00:30", "推荐 04 · 作者 · 00:30")
+		require("为你推荐", "网格视图", "列表视图", "换一换")
 		if size.X == 800 {
 			require("全部时长")
 		} else {

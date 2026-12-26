@@ -43,7 +43,9 @@ type shellCovers struct{}
 
 func (shellCovers) CachedCover(string) *gui.Bitmap { return nil }
 
-func (shellCovers) Avatar(_, _ string, _ float32, fallback func()) { fallback() }
+func (shellCovers) Avatar(_, _ string, size float32, fallback func()) {
+	gui.Box().Style(style.Size(size)).Label("Synthetic avatar").Children(fallback)
+}
 
 func (shellCovers) Render(c *gui.Context, _ string, w, h float32) {
 	gui.Box().Style(style.Width(w), style.Height(h)).Label("Synthetic cover")
