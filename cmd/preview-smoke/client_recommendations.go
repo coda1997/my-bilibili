@@ -16,7 +16,6 @@ import (
 	"my-bilibili/internal/account"
 	"my-bilibili/internal/adapters/mpv"
 	"my-bilibili/internal/catalog"
-	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 )
 
@@ -273,8 +272,8 @@ func (c *client) clientRecommendationsScene(ctx context.Context, dir string, r *
 		return errors.New("invalid recommendations stage")
 	}
 	initial, err := c.clientUntil(ctx, 10*time.Second, func(o clientObserved) bool {
-		return recommendationsFeedReady(o, 1, recommendationsCards, phase) && o.HistoryPhase == history.Ready && !o.HistoryBusy &&
-			o.HistoryError == history.None && o.HistoryCount == 0 && o.CoverRequests > 0 && o.CoverRetained > 0 && o.CoverRetained <= 12
+		return recommendationsFeedReady(o, 1, recommendationsCards, phase) &&
+			o.CoverRequests > 0 && o.CoverRetained > 0 && o.CoverRetained <= 12
 	})
 	if err != nil {
 		return fmt.Errorf("%s first recording-feed batch: %w", phase, err)
@@ -429,7 +428,7 @@ func (c *client) clientRecommendationsScene(ctx context.Context, dir string, r *
 }
 
 func runRecommendations(ctx context.Context, executable, dir string, r *report) error {
-	return scenarioInvocation(ctx, executable, r.Stage, "", r.Stage, "", dir, r, func(ctx context.Context, c *client, p *ownedProcess) error {
+	return scenarioInvocation(ctx, executable, r.Stage, "", r.Stage, dir, r, func(ctx context.Context, c *client, p *ownedProcess) error {
 		if err := c.clientRecommendationsScene(ctx, dir, r); err != nil {
 			return err
 		}

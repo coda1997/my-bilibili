@@ -163,10 +163,10 @@ func browseDrained(o clientObserved, navigation uint64) bool {
 		!o.VideoTrack && !o.AudioTrack && !o.PicturePresented
 }
 
-func browseResumedNearBack(before, resumed clientObserved) bool {
+func browseStartedFresh(before, resumed clientObserved) bool {
 	return clientPlaying(before) && clientPlaying(resumed) && resumed.Navigation > before.Navigation &&
-		resumed.PlaybackPart == before.PlaybackPart &&
-		absDuration(resumed.Playback.Position-before.Playback.Position) <= 750*time.Millisecond
+		resumed.PlaybackPart == 1 &&
+		resumed.Playback.Position < time.Second
 }
 
 func (c *client) browseReady(ctx context.Context, prior clientObserved, card, part, parts int) (clientObserved, error) {
@@ -233,7 +233,7 @@ func (c *client) browseFullscreen(ctx context.Context, w window, card, part int,
 }
 
 func (c *client) clientBrowseScene(ctx context.Context, dir string, r *report) error {
-	initial, err := c.clientStart(ctx, true)
+	initial, err := c.clientStart(ctx)
 	if err != nil {
 		return fmt.Errorf("browse start: %w", err)
 	}
@@ -250,8 +250,8 @@ func (c *client) clientBrowseScene(ctx context.Context, dir string, r *report) e
 		return fmt.Errorf("cold recommendation grid: %w", err)
 	}
 	start, err := clientObservation(tree.Nodes)
-	if err != nil || start.SearchCalls != 0 || start.CoverRetained > 12 || start.HistoryCount != 0 {
-		return errors.New("browse landing required Search, exceeded cover cap or had nonempty memory history")
+	if err != nil || start.SearchCalls != 0 || start.CoverRetained > 12 {
+		return errors.New("browse landing required Search or exceeded cover cap")
 	}
 	top, _ := renderedBrowseViewport(tree)
 	if err = c.browseLayoutCapture(ctx, dir, "browse-wide-grid.png"); err != nil {
@@ -316,6 +316,12 @@ func (c *client) clientBrowseScene(ctx context.Context, dir string, r *report) e
 	if err != nil {
 		return fmt.Errorf("browse pause before History: %w", err)
 	}
+	if _, err := c.browseTreeUntil(ctx, func(tree treeResult) bool {
+		list, err := uniqueNode(tree.Nodes, browseGridKey)
+		return err == nil && list.Label == "B 站历史列表"
+	}); err != nil {
+		return fmt.Errorf("browse cloud history list: %w", err)
+	}
 	if err = c.clientAction(ctx, "client-return-player"); err != nil {
 		return err
 	}
@@ -347,31 +353,31 @@ func (c *client) clientBrowseScene(ctx context.Context, dir string, r *report) e
 	}); err != nil {
 		return fmt.Errorf("browse exact viewport and card focus: %w", err)
 	}
-	drained, err := c.clientUntil(ctx, 5*time.Second, func(o clientObserved) bool { return browseDrained(o, current.Navigation) && o.HistoryCount >= 1 })
+	drained, err := c.clientUntil(ctx, 5*time.Second, func(o clientObserved) bool { return browseDrained(o, current.Navigation) })
 	if err != nil {
 		return fmt.Errorf("browse Back drain: %w", err)
 	}
-	r.passClient("browse-temporary-history-and-terminal-back", fmt.Sprintf("confirmed temporary History at %s; Back from active playback near %s restores card focus and anchor within 1pt, retains history and drains playback owners", suspended.Playback.Position, beforeBack.Playback.Position), drained)
+	r.passClient("browse-temporary-history-and-terminal-back", fmt.Sprintf("confirmed temporary History at %s; Back from active playback near %s restores card focus and anchor within 1pt and drains playback owners", suspended.Playback.Position, beforeBack.Playback.Position), drained)
 	if err = c.key(ctx, "Enter"); err != nil {
 		return err
 	}
-	reopened, err := c.browseReady(ctx, drained, selected, 2, 2)
+	reopened, err := c.browseReady(ctx, drained, selected, 1, 2)
 	if err != nil {
 		return fmt.Errorf("browse keyboard reopened focused card: %w", err)
 	}
-	if !browseResumedNearBack(beforeBack, reopened) {
-		return fmt.Errorf("card reopened at %s, expected near %s", reopened.Playback.Position, beforeBack.Playback.Position)
+	if !browseStartedFresh(beforeBack, reopened) {
+		return fmt.Errorf("card reopened at %s, expected a fresh start", reopened.Playback.Position)
 	}
 	if err = c.act(ctx, "e2e-narrow"); err != nil {
 		return err
 	}
 	if _, err = c.browseTreeUntil(ctx, func(tree treeResult) bool {
 		bar, err := uniqueNode(tree.Nodes, "client-toolbar")
-		return err == nil && math.Abs(bar.Bounds.Width-800) <= 1 && matchesBrowseMedia(tree, selected, 2, reopened)
+		return err == nil && math.Abs(bar.Bounds.Width-800) <= 1 && matchesBrowseMedia(tree, selected, 1, reopened)
 	}); err != nil {
 		return fmt.Errorf("browse compact player: %w", err)
 	}
-	beforeBack, err = c.clientUntil(ctx, 3*time.Second, func(o clientObserved) bool { return clientProgressed(reopened, o) && o.PlaybackPart == 2 })
+	_, err = c.clientUntil(ctx, 3*time.Second, func(o clientObserved) bool { return clientProgressed(reopened, o) && o.PlaybackPart == 1 })
 	if err != nil {
 		return fmt.Errorf("reopened part did not advance: %w", err)
 	}
@@ -415,34 +421,7 @@ func (c *client) clientBrowseScene(ctx context.Context, dir string, r *report) e
 			return errors.New("single part exposed a multiple-part control")
 		}
 	}
-	r.passClient("browse-reflow-single-part", "Enter resumes the second part near the saved position; resize to 800pt restores focus by identity, and card 18 has no second part controls", single)
-	if err = c.clientAction(ctx, "client-back"); err != nil {
-		return err
-	}
-	if err = c.clientAction(ctx, "client-history"); err != nil {
-		return err
-	}
-	continueKey := fmt.Sprintf("history-continue-BV%010d-%d", selected, 100*selected+2)
-	if err = c.clientAction(ctx, continueKey); err != nil {
-		return fmt.Errorf("browse Continue recorded second part: %w", err)
-	}
-	resumed, err := c.clientUntil(ctx, 10*time.Second, func(o clientObserved) bool {
-		return clientPlaying(o) && o.Navigation > single.Navigation
-	})
-	if err != nil {
-		return fmt.Errorf("browse Continue native position: %w", err)
-	}
-	if !browseResumedNearBack(beforeBack, resumed) {
-		return fmt.Errorf("browse Continue missed Back checkpoint: resumed at %s, expected near %s", resumed.Playback.Position, beforeBack.Playback.Position)
-	}
-	progressed, err := c.clientProgress(ctx, resumed)
-	if err != nil {
-		return fmt.Errorf("browse Continue native progress: %w", err)
-	}
-	if _, err = c.browseTreeUntil(ctx, func(tree treeResult) bool { return matchesBrowseMedia(tree, selected, 2, progressed) }); err != nil {
-		return fmt.Errorf("browse Continue accepted part: %w", err)
-	}
-	r.passClient("browse-back-continue-same-part", fmt.Sprintf("local Continue opens the same BV/CID near Back checkpoint %s, starting at %s and advancing in one engine", beforeBack.Playback.Position, resumed.Playback.Position), progressed)
+	r.passClient("browse-reflow-single-part", "Enter opens the first part from the beginning; resize to 800pt restores focus by identity, and card 18 has no second part controls", single)
 	if err = c.clientText(ctx, "client-search-text", "www.bilibili.com/video/BV0000000001"); err != nil {
 		return err
 	}
@@ -452,8 +431,8 @@ func (c *client) clientBrowseScene(ctx context.Context, dir string, r *report) e
 	if _, err = c.browseTreeUntil(ctx, func(tree treeResult) bool {
 		o, readErr := clientObservation(tree.Nodes)
 		notice := slices.ContainsFunc(tree.Nodes, func(n node) bool { return n.Label == "输入内容不符合要求，请检查后重试。" })
-		return notice && readErr == nil && o.Navigation == resumed.Navigation && o.SourceCalls == resumed.SourceCalls &&
-			o.SearchCalls == resumed.SearchCalls && matchesBrowseMedia(tree, selected, 2, resumed)
+		return notice && readErr == nil && o.Navigation == single.Navigation && o.SourceCalls == single.SourceCalls &&
+			o.SearchCalls == single.SearchCalls && matchesBrowseMedia(tree, 18, 1, single)
 	}); err != nil {
 		return errors.New("invalid toolbar open changed the accepted visit")
 	}
@@ -478,7 +457,7 @@ func (c *client) clientBrowseScene(ctx context.Context, dir string, r *report) e
 	var last clientObserved
 	search, err := c.clientUntil(ctx, 5*time.Second, func(o clientObserved) bool {
 		last = o
-		return o.SearchPhase == catalog.SearchReady && o.SearchCalls == resumed.SearchCalls+1 && o.Results > 0 && browseDrained(o, resumed.Navigation)
+		return o.SearchPhase == catalog.SearchReady && o.SearchCalls == single.SearchCalls+1 && o.Results > 0 && browseDrained(o, single.Navigation)
 	})
 	if err != nil {
 		return fmt.Errorf("browse keyword Search (navigation=%d phase=%s calls=%d playback=%s resources=%v): %w",

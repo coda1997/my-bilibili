@@ -46,12 +46,3 @@ func PublicationDate(stamp int64, now time.Time) (short, exact string) {
 		return date.Format("1 月 2 日"), exact
 	}
 }
-
-// History uses elapsed minutes even for a recording over an hour long.
-func HistoryTime(position, duration time.Duration) string {
-	clock := func(value time.Duration) string {
-		seconds := int(max(value, 0) / time.Second)
-		return fmt.Sprintf("%d:%02d", seconds/60, seconds%60)
-	}
-	return clock(position) + " / " + clock(duration)
-}

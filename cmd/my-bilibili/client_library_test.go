@@ -81,7 +81,7 @@ func TestLibraryRetryLeaveAndCloseJoin(t *testing.T) {
 	if count.Load() != 2 || h.core.group.library.joined() {
 		t.Fatal("started replacement before canceled read ended")
 	}
-	h.core.RequestClose(false)
+	h.core.RequestClose()
 	h.core.Tick()
 	if h.core.closed || h.core.PendingOwners() == 0 {
 		t.Fatal("abandoned in-flight read")
@@ -99,10 +99,7 @@ func TestGuestLibraryHasLoginActionAndNoRequests(t *testing.T) {
 	a := shellForCore(h)
 	ui := gui.NewTester(a.testView, 800, 600)
 	defer ui.Close()
-	if err := ui.Click("历史"); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"B 站", "关注动态", "稍后再看", "我的收藏"} {
+	for _, name := range []string{"历史", "关注动态", "稍后再看", "我的收藏"} {
 		if err := ui.Click(name); err != nil {
 			t.Fatal(err)
 		}

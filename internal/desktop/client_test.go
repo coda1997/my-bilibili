@@ -17,9 +17,7 @@ import (
 	accountview "my-bilibili/internal/desktop/pages/account"
 	"my-bilibili/internal/desktop/pages/browse"
 	catalogview "my-bilibili/internal/desktop/pages/catalog"
-	historyview "my-bilibili/internal/desktop/pages/history"
 	playerview "my-bilibili/internal/desktop/pages/player"
-	"my-bilibili/internal/history"
 )
 
 type shellSearch struct {
@@ -52,21 +50,6 @@ func (shellCovers) Render(c *gui.Context, _ string, w, h float32) {
 	gui.Box().Style(style.Width(w), style.Height(h)).Label("Synthetic cover")
 }
 
-type shellHistory struct {
-	state history.State
-	calls []string
-}
-
-func (s *shellHistory) State() history.State {
-	value := s.state
-	value.Records = slices.Clone(value.Records)
-	return value
-}
-func (s *shellHistory) Delete(catalog.PartRef) error { s.calls = append(s.calls, "delete"); return nil }
-func (s *shellHistory) Clear() error                 { s.calls = append(s.calls, "clear"); return nil }
-func (s *shellHistory) ResetCorrupt() error          { s.calls = append(s.calls, "reset"); return nil }
-func (s *shellHistory) Retry() error                 { s.calls = append(s.calls, "retry"); return nil }
-
 type shellAccount struct {
 	state         account.State
 	calls         []string
@@ -87,16 +70,12 @@ func (s *shellAccount) RequestClose(bool) bool   { s.closes++; return false }
 
 type clientHarness struct {
 	*harness
-	client              *Client
-	status              ClientStatus
-	search              *shellSearch
-	recent              *shellHistory
-	account             *shellAccount
-	opened              []catalog.Entry
-	continued, replayed []history.Record
-	closes              []bool
-	onOpen              func(catalog.Entry) error
-	onContinue          func(history.Record) error
+	client  *Client
+	status  ClientStatus
+	search  *shellSearch
+	account *shellAccount
+	opened  []catalog.Entry
+	onOpen  func(catalog.Entry) error
 }
 
 func newClientHarness(t *testing.T, width, height int) *clientHarness {
@@ -104,9 +83,8 @@ func newClientHarness(t *testing.T, width, height int) *clientHarness {
 	h := &clientHarness{
 		harness: newRealHarness(t),
 		search:  &shellSearch{state: catalog.SearchState{Phase: catalog.SearchReady, Page: 1, TotalPages: 1, Results: []catalog.Summary{{ID: "BV0123456789", Title: "搜索结果", Creator: "测试作者", CoverID: "synthetic-cover"}}}},
-		recent:  &shellHistory{state: history.State{Phase: history.Ready, Records: []history.Record{{Ref: catalog.PartRef{Video: "BV0123456789", Part: "123"}, Title: "历史视频", PartTitle: "第一集", Position: 17 * time.Second, Duration: time.Minute}}}},
 		account: &shellAccount{state: account.State{Phase: account.SignedOut}},
-		status:  ClientStatus{AccountPhase: account.SignedOut, HistoryPhase: history.Ready},
+		status:  ClientStatus{AccountPhase: account.SignedOut},
 	}
 	h.client = &Client{}
 	h.client.SetScope(1)
@@ -120,20 +98,6 @@ func newClientHarness(t *testing.T, width, height int) *clientHarness {
 		}
 		return nil
 	}, shellCovers{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.client.History, err = historyview.New(h.recent, historyview.Actions{
-		Continue: func(record history.Record) error {
-			h.continued = append(h.continued, record)
-			if h.onContinue != nil {
-				return h.onContinue(record)
-			}
-			return nil
-		},
-		Replay:       func(record history.Record) error { h.replayed = append(h.replayed, record); return nil },
-		RequestClose: func(discard bool) { h.closes = append(h.closes, discard) },
-	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +139,7 @@ func TestSidebarStaysAlignedAcrossRoutes(t *testing.T) {
 	}
 }
 
-func TestHistorySourcesShareNavigationAndReturnToPlayer(t *testing.T) {
+func TestHistoryOpensCloudAndReturnsToPlayer(t *testing.T) {
 	h := newClientHarness(t, 800, 600)
 	h.client.LibraryAction = func(browse.State, browse.Action) error { return nil }
 	h.client.SetRecommendations(liveGridCards(1), shellCovers{}, nil)
@@ -187,21 +151,19 @@ func TestHistorySourcesShareNavigationAndReturnToPlayer(t *testing.T) {
 	}
 	h.openPlayer(h.view)
 	click(t, h.harness, "历史")
-	if !access(t, h.harness, "本机").Selected || !h.ui.HasText("历史视频") {
-		t.Fatal("current device progress unavailable on entry")
+	if h.client.LibrarySection() != catalog.CloudHistory || !access(t, h.harness, "历史").Selected || !h.ui.HasText("登录后查看B 站历史") {
+		t.Fatal("history did not open the signed-out cloud library")
 	}
-	click(t, h.harness, "B 站")
-	if !access(t, h.harness, "历史").Selected || !access(t, h.harness, "B 站").Selected || h.ui.HasText("历史视频") {
-		t.Fatal("cloud source lost sidebar selection or exposed local records")
+	for _, label := range []string{"本机", "B 站", "历史记录来源"} {
+		if _, ok := h.ui.AccessNamed(label); ok {
+			t.Fatal("obsolete source switch", label)
+		}
 	}
-	click(t, h.harness, "本机")
-	if !h.ui.HasText("历史视频") {
-		t.Fatal("switching back lost the local record")
-	}
-	click(t, h.harness, "B 站")
+	click(t, h.harness, "前往登录")
+	click(t, h.harness, "关闭面板")
 	click(t, h.harness, "返回播放器")
 	if !h.client.PlayerVisible() {
-		t.Fatal("switching history sources discarded the suspended player")
+		t.Fatal("history discarded the suspended player")
 	}
 }
 
@@ -221,7 +183,7 @@ func TestClientCompactWideAccountAndFullscreenLayout(t *testing.T) {
 		t.Fatalf("compact video bounds=%+v", video)
 	}
 	click(t, h.harness, "历史")
-	if h.client.PlayerVisible() || h.ui.HasText("视频画面") || !h.ui.HasText("本地历史记录") {
+	if h.client.PlayerVisible() || h.ui.HasText("视频画面") || !h.ui.HasText("登录后查看B 站历史") {
 		t.Fatal("compact history mounted wrong pane")
 	}
 	click(t, h.harness, "账号")
@@ -237,18 +199,18 @@ func TestClientCompactWideAccountAndFullscreenLayout(t *testing.T) {
 		t.Fatalf("wide account was squeezed: %+v", r)
 	}
 	click(t, h.harness, "关闭面板")
-	if !h.ui.HasText("本地历史记录") {
+	if !h.ui.HasText("登录后查看B 站历史") {
 		t.Fatal("account dismissal did not restore the covered history route")
 	}
 	click(t, h.harness, "返回播放器")
 	search, video := rect(t, h.harness, toolbarLabel), rect(t, h.harness, "视频画面")
-	if !h.client.PlayerVisible() || h.ui.HasText("本地历史记录") || search.Y+search.H > video.Y || video.X+video.W > 1320 {
+	if !h.client.PlayerVisible() || h.ui.HasText("登录后查看B 站历史") || search.Y+search.H > video.Y || video.X+video.W > 1320 {
 		t.Fatalf("wide pane bounds: search=%+v video=%+v", search, video)
 	}
 	h.full = true
 	h.ui.Frame()
 	video = rect(t, h.harness, "视频画面")
-	if video != (gui.Rect{W: 1320, H: 800}) || !h.client.PlayerVisible() || h.ui.HasText("本地历史记录") || h.ui.HasText(toolbarLabel) {
+	if video != (gui.Rect{W: 1320, H: 800}) || !h.client.PlayerVisible() || h.ui.HasText("登录后查看B 站历史") || h.ui.HasText(toolbarLabel) {
 		t.Fatalf("fullscreen retained shell: %+v", video)
 	}
 	if !reflect.DeepEqual(before, h.player.State()) || h.player.Ticks != 0 || len(h.player.Calls) != 0 {
@@ -285,12 +247,12 @@ func TestClientPaneTransitionsAreExplicitAndAccountHideErrorsStayVisible(t *test
 	if h.account.reads != reads || len(h.account.calls) != 1 {
 		t.Fatal("hidden painting or another tab repeated account Hide work")
 	}
-	if len(h.search.calls) != 0 || len(h.recent.calls) != 0 || len(h.closes) != 0 || len(h.player.Calls) != 0 {
+	if len(h.search.calls) != 0 || len(h.player.Calls) != 0 {
 		t.Fatal("pane transition took controller lifecycle authority")
 	}
 }
 
-func TestClientTabsRetireCoverDemandAndHistoryConfirmation(t *testing.T) {
+func TestClientTabsRetireCoverDemand(t *testing.T) {
 	h := newClientHarness(t, 1320, 800)
 	if ids := h.client.Catalog.VisibleCoverIDs(); !slices.Equal(ids, []string{"synthetic-cover"}) {
 		t.Fatalf("test did not establish visible cover demand: %v", ids)
@@ -298,18 +260,6 @@ func TestClientTabsRetireCoverDemandAndHistoryConfirmation(t *testing.T) {
 	h.client.ShowAccount()
 	if len(h.client.Catalog.VisibleCoverIDs()) != 0 {
 		t.Fatal("explicit account transition retained hidden search cover demand")
-	}
-	h.client.ShowHistory()
-	h.ui.Frame()
-	click(t, h.harness, "清空历史记录…")
-	if !h.ui.HasText("确认清空这台设备上的全部历史记录？") {
-		t.Fatal("test did not open history confirmation")
-	}
-	h.openPlayer(h.view)
-	h.client.ShowHistory()
-	h.ui.Frame()
-	if h.ui.HasText("确认清空这台设备上的全部历史记录？") || len(h.recent.calls) != 0 {
-		t.Fatal("tab transition retained a destructive confirmation or executed it")
 	}
 }
 
@@ -522,45 +472,28 @@ func TestClientFeatureInputsOwnKeysBeforePlayerShortcuts(t *testing.T) {
 }
 
 func TestClientToleratesSynchronousPaneAndPlayerRetirement(t *testing.T) {
-	for _, feature := range []string{"catalog", "history"} {
-		t.Run(feature, func(t *testing.T) {
-			h := newClientHarness(t, 1320, 800)
-			retired, stalePaints := false, 0
-			h.view.Surface = func(c *gui.Context, w, height float32) {
-				if retired {
-					stalePaints++
-				}
-				gui.Box().Style(style.Width(w), style.Height(height))
-			}
-			retire := func() {
-				retired = true
-				h.client.AcceptOpen(NavigationID{1, 1})
-				if feature == "catalog" {
-					h.client.Catalog.Close()
-					h.client.Catalog = nil
-				} else {
-					h.client.History.Close()
-					h.client.History = nil
-				}
-			}
-			if feature == "catalog" {
-				h.onOpen = func(catalog.Entry) error { retire(); return nil }
-			} else {
-				h.onContinue = func(history.Record) error { retire(); return nil }
-				h.client.ShowHistory()
-			}
-			h.ui.Frame()
-			label := "播放视频"
-			if feature == "history" {
-				label = "继续播放"
-			}
-			click(t, h.harness, label)
-			if !retired || stalePaints != 0 || h.client.PlayerVisible() || !h.ui.HasText("正在准备视频…") {
-				t.Fatalf("retired pane or player was used again: stale=%d", stalePaints)
-			}
-			wantCalls(t, h.harness)
-		})
+	h := newClientHarness(t, 1320, 800)
+	retired, stalePaints := false, 0
+	h.view.Surface = func(c *gui.Context, w, height float32) {
+		if retired {
+			stalePaints++
+		}
+		gui.Box().Style(style.Width(w), style.Height(height))
 	}
+	retire := func() {
+		retired = true
+		h.client.AcceptOpen(NavigationID{1, 1})
+		h.client.Catalog.Close()
+		h.client.Catalog = nil
+	}
+	h.onOpen = func(catalog.Entry) error { retire(); return nil }
+	h.ui.Frame()
+	label := "播放视频"
+	click(t, h.harness, label)
+	if !retired || stalePaints != 0 || h.client.PlayerVisible() || !h.ui.HasText("正在准备视频…") {
+		t.Fatalf("retired pane or player was used again: stale=%d", stalePaints)
+	}
+	wantCalls(t, h.harness)
 }
 
 func TestClientNavigationRetryIsExplicitSafeAndRetirementTolerant(t *testing.T) {
@@ -730,7 +663,7 @@ func TestNavigationRejectsStaleUpdatesAndRevokedAccountReturn(t *testing.T) {
 	}
 }
 
-func TestSearchAndHistoryReturnUseStableItem(t *testing.T) {
+func TestSearchReturnUsesStableItem(t *testing.T) {
 	h := newClientHarness(t, 800, 600)
 	h.onOpen = func(catalog.Entry) error {
 		h.client.AcceptOpen(NavigationID{1, 1})
@@ -740,21 +673,6 @@ func TestSearchAndHistoryReturnUseStableItem(t *testing.T) {
 	click(t, h.harness, "返回")
 	if !h.ui.Focused("播放视频") || len(h.search.calls) != 0 || !h.ui.HasText("搜索结果") {
 		t.Fatal("search return did not preserve the accepted results")
-	}
-	click(t, h.harness, "历史")
-	h.onContinue = func(history.Record) error {
-		h.client.AcceptOpen(NavigationID{1, 2})
-		return nil
-	}
-	click(t, h.harness, "继续播放")
-	want := h.recent.state.Records[0]
-	other := want
-	other.Ref.Part = "456"
-	h.recent.state.Records = append([]history.Record{other}, want)
-	click(t, h.harness, "返回")
-	h.ui.Key(0, gui.KeyEnter)
-	if len(h.continued) != 2 || h.continued[1].Ref != want.Ref {
-		t.Fatalf("history focus moved to a different part after reordering: %+v", h.continued)
 	}
 }
 
@@ -775,97 +693,6 @@ func TestClientPartSelectorAdaptsToWidthAndPartCount(t *testing.T) {
 				t.Fatalf("single part exposed %s at width %d", label, width)
 			}
 		}
-	}
-}
-
-func TestHistoryToastDoesNotMoveContentOrRepeatOnRefresh(t *testing.T) {
-	h := newClientHarness(t, 800, 600)
-	h.client.SetRecommendations(liveGridCards(6), shellCovers{}, nil)
-	h.ui.Frame()
-	grid := rect(t, h.harness, "推荐视频列表")
-	sidebar := rect(t, h.harness, "视频搜索")
-	h.recent.state = history.State{Phase: history.Failed, Error: history.InUse}
-	h.status.HistoryPhase, h.status.HistoryError = history.Failed, history.InUse
-	h.ui.Frame()
-	if grid != rect(t, h.harness, "推荐视频列表") || sidebar != rect(t, h.harness, "视频搜索") || h.ui.HasText("立即重试") {
-		t.Fatal("brief contention interrupted browsing")
-	}
-	h.ui.Advance(2 * time.Second)
-	if !h.ui.HasText("本机历史记录被占用") || grid != rect(t, h.harness, "推荐视频列表") || rect(t, h.harness, "立即重试").Y < 500 {
-		t.Fatal("expected an actionable toast over the bottom of the unchanged page")
-	}
-	h.status.HistoryBusy, h.recent.state.Busy = true, true
-	h.ui.Frame()
-	if !access(t, h.harness, "立即重试").Disabled {
-		t.Fatal("manual retry available during an automatic retry")
-	}
-	h.status.HistoryBusy, h.recent.state.Busy = false, false
-	h.ui.Frame()
-	if access(t, h.harness, "立即重试").Disabled {
-		t.Fatal("manual retry unavailable after automatic retry")
-	}
-	click(t, h.harness, "关闭提示")
-	h.client.ShowHistory()
-	h.ui.Frame()
-	h.client.ShowCatalog()
-	h.ui.Frame()
-	h.ui.Advance(2 * time.Second)
-	if h.ui.HasText("立即重试") {
-		t.Fatal("leaving local history revived a dismissed toast")
-	}
-	h.ui.Advance(10 * time.Second)
-	if h.ui.HasText("立即重试") || len(h.recent.calls) != 0 {
-		t.Fatal("dismissed toast returned or triggered storage work")
-	}
-	h.status.HistoryPhase, h.status.HistoryError = history.Ready, history.None
-	h.ui.Frame()
-	h.status.HistoryPhase, h.status.HistoryError = history.Failed, history.InUse
-	h.ui.Frame()
-	h.ui.Advance(2 * time.Second)
-	click(t, h.harness, "立即重试")
-	if !slices.Equal(h.recent.calls, []string{"retry"}) || h.ui.HasText("立即重试") {
-		t.Fatal("toast did not send a single explicit retry")
-	}
-	h.status.HistoryPhase = history.Loading
-	h.ui.Frame()
-	h.status.HistoryPhase = history.Failed
-	h.ui.Frame()
-	h.ui.Advance(2 * time.Second)
-	if !h.ui.HasText("立即重试") {
-		t.Fatal("failed manual retry did not show feedback")
-	}
-	h.status.HistoryPhase, h.status.HistoryError = history.Ready, history.None
-	h.ui.Frame()
-	if h.ui.HasText("立即重试") {
-		t.Fatal("recovery left stale toast")
-	}
-}
-
-func TestHistoryContentionHasOneRecoveryActionAndClearsInPlace(t *testing.T) {
-	h := newClientHarness(t, 800, 600)
-	defer h.ui.Close()
-	h.recent.state = history.State{Phase: history.Failed, Error: history.InUse}
-	h.status.HistoryPhase, h.status.HistoryError = history.Failed, history.InUse
-	h.ui.Frame()
-	h.ui.Advance(2 * time.Second)
-	click(t, h.harness, "历史")
-	h.ui.Advance(2 * time.Second)
-	if !h.ui.HasText("正在自动重试") || !h.ui.HasText("本机历史记录被占用") || h.ui.HasText("关闭提示") || h.ui.HasText("关闭应用") || h.ui.HasText("重置历史记录") {
-		t.Fatal("lock contention should only offer inline recovery", h.ui.Texts())
-	}
-	h.recent.state.Busy = true
-	h.ui.Frame()
-	if !access(t, h.harness, "立即重试").Disabled {
-		t.Fatal("retry available while busy")
-	}
-	h.recent.state.Busy = false
-	h.ui.Frame()
-	click(t, h.harness, "立即重试")
-	h.recent.state = history.State{Phase: history.Ready}
-	h.status.HistoryPhase, h.status.HistoryError = history.Ready, history.None
-	h.ui.Frame()
-	if !slices.Equal(h.recent.calls, []string{"retry"}) || len(h.closes) != 0 || h.ui.HasText("重试") || !h.ui.HasText("还没有播放记录") {
-		t.Fatal("history recovery did not settle in place", h.ui.Texts())
 	}
 }
 
@@ -933,36 +760,10 @@ func TestClientKeepAccountCloseOnlyForIdleDeleteFailure(t *testing.T) {
 					t.Fatal("keep-close was not one explicit action")
 				}
 			}
-			if h.account.closes != 0 || len(h.account.calls) != 0 || len(h.closes) != 0 {
+			if h.account.closes != 0 || len(h.account.calls) != 0 {
 				t.Fatal("shell independently closed or changed a domain owner")
 			}
 		})
-	}
-}
-
-func TestClientPassesHistoryClosingStateWithoutAutomaticRecovery(t *testing.T) {
-	h := newClientHarness(t, 800, 600)
-	h.status.Closing, h.status.HistoryPhase, h.status.HistoryError = true, history.Failed, history.Storage
-	h.recent.state.Phase, h.recent.state.Error = history.Failed, history.Storage
-	h.client.ShowHistory()
-	h.ui.Frame()
-	_, closeOffered := h.ui.AccessByRole(gui.RoleButton, "关闭应用")
-	_, discardOffered := h.ui.AccessByRole(gui.RoleButton, "不确认保存并关闭")
-	if !h.ui.HasText("历史记录清理未完成，请重试。") || closeOffered || discardOffered {
-		t.Fatal("terminal cleanup failure was treated as ordinary history load failure")
-	}
-	if len(h.recent.calls) != 0 || len(h.closes) != 0 {
-		t.Fatal("history failure recovered automatically")
-	}
-	click(t, h.harness, "重试")
-	if !slices.Equal(h.recent.calls, []string{"retry"}) {
-		t.Fatal("history recovery lost explicit action")
-	}
-	h.recent.state.Dirty, h.status.HistoryDirty = true, true
-	h.ui.Frame()
-	click(t, h.harness, "不确认保存并关闭")
-	if !slices.Equal(h.closes, []bool{true}) {
-		t.Fatal("history discard choice did not reach its existing controller action")
 	}
 }
 
@@ -979,7 +780,7 @@ func TestClientStatusCopyIsSafeAndNilViewsRemainUsable(t *testing.T) {
 		}
 	}
 	sentinel := "private-status-sentinel"
-	h.status = ClientStatus{AccountPhase: account.Phase(sentinel), AccountError: account.Code(sentinel), HistoryPhase: history.Phase(sentinel), HistoryError: history.Code(sentinel), Error: catalog.Code(sentinel)}
+	h.status = ClientStatus{AccountPhase: account.Phase(sentinel), AccountError: account.Code(sentinel), Error: catalog.Code(sentinel)}
 	h.ui.Frame()
 	if h.ui.HasText(sentinel) || h.ui.HasText("LOCAL PREVIEW") {
 		t.Fatal("shell exposed arbitrary status text")

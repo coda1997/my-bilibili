@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"runtime"
-	"slices"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -18,8 +17,6 @@ import (
 	"my-bilibili/internal/desktop"
 	accountview "my-bilibili/internal/desktop/pages/account"
 	"my-bilibili/internal/desktop/pages/browse"
-	historyview "my-bilibili/internal/desktop/pages/history"
-	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 )
 
@@ -30,7 +27,6 @@ type clientBackend struct {
 	render  func(*clientApplication)
 	tick    func(*clientApplication, time.Time)
 	closed  func(*clientApplication)
-	pending func() int
 	cleanup func() error
 }
 
@@ -70,7 +66,7 @@ func runClient(resources string, options clientOptions) error {
 		return err
 	}
 	if backend.verify != nil {
-		defer backend.verify.Close()
+		defer backend.verify.Stop()
 	}
 	core, err := newClientCore(backend.config)
 	if err != nil {
@@ -85,7 +81,7 @@ func runClient(resources string, options clientOptions) error {
 		a.interval, err = doubleClickInterval()
 		if err != nil {
 			a.closeError = err
-			core.RequestClose(false)
+			core.RequestClose()
 			mygo.App.Quit()
 			return
 		}
@@ -108,15 +104,6 @@ func runClient(resources string, options clientOptions) error {
 			accountController = backend.verify.AccountController(accountController)
 		}
 		a.shell.Account = accountview.NewPane(accountController, a.shell.DismissAccount)
-		a.shell.History, err = historyview.New(core.history, historyview.Actions{
-			Continue: core.Continue, Replay: core.Replay, RequestClose: a.requestClose,
-		})
-		if err != nil {
-			a.closeError = err
-			core.RequestClose(false)
-			mygo.App.Quit()
-			return
-		}
 		a.window = mygo.NewWindow(a.windowOptions())
 		a.window.OnResize(a.wake)
 		a.window.OnFocus(a.wake)
@@ -128,7 +115,7 @@ func runClient(resources string, options clientOptions) error {
 		a.window.OnClose(func(e *mygo.CloseEvent) {
 			if !a.closeQueued {
 				e.PreventDefault()
-				a.requestClose(false)
+				a.requestClose()
 			}
 		})
 		a.window.OnClosed(func() {
@@ -145,14 +132,14 @@ func runClient(resources string, options clientOptions) error {
 		mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 			if !a.closeQueued {
 				e.PreventDefault()
-				a.requestClose(false)
+				a.requestClose()
 			}
 		})
 		if backend.verify != nil {
 			a.verifier, err = liveverify.NewController(backend.verify, a.verificationActions())
 			if err != nil {
 				a.closeError = err
-				a.requestClose(false)
+				a.requestClose()
 			}
 		}
 		if backend.setup != nil {
@@ -162,7 +149,7 @@ func runClient(resources string, options clientOptions) error {
 		if !core.closing {
 			if err := core.Start(context.Background()); err != nil {
 				a.closeError = err
-				a.requestClose(false)
+				a.requestClose()
 			}
 		}
 		a.syncViews()
@@ -176,19 +163,16 @@ func runClient(resources string, options clientOptions) error {
 			a.pump.Stop()
 			<-a.pump.Done()
 		}
-		core.RequestClose(false)
-		for !core.closed || backend.pending != nil && backend.pending() != 0 {
+		core.RequestClose()
+		for !core.closed {
 			if backend.tick != nil {
 				backend.tick(a, time.Now())
 			}
 			core.Tick()
-			if s := core.history.Status(); s.Phase == history.Failed {
-				return history.Storage
-			}
 			if s := core.account.Snapshot(); !s.Busy && (s.Unsaved || s.Phase == account.DeleteFailed) {
 				return account.Storage
 			}
-			if !core.closed || backend.pending != nil && backend.pending() != 0 {
+			if !core.closed {
 				time.Sleep(time.Millisecond)
 			}
 		}
@@ -233,11 +217,11 @@ func (a *clientApplication) reopen() {
 	showStartupWindow(a.window)
 }
 
-func (a *clientApplication) requestClose(discard bool) {
+func (a *clientApplication) requestClose() {
 	if a.closed {
 		return
 	}
-	a.core.RequestClose(discard)
+	a.core.RequestClose()
 	a.wake()
 	a.syncViews()
 	a.refresh()
@@ -250,7 +234,7 @@ func (a *clientApplication) idle() bool {
 	if a.verifier != nil || c.closing || g == nil || g.retiring || g.video != nil || c.pending != nil || c.retiring.Busy() {
 		return false
 	}
-	if c.account.Snapshot().Busy || c.history.Status().Busy || g.saving != nil || g.engaging != nil || g.library.pending != nil || g.creator.busy() {
+	if c.account.Snapshot().Busy || g.saving != nil || g.engaging != nil || g.library.pending != nil || g.creator.busy() {
 		return false
 	}
 	return !g.browser.Busy() && (g.feed == nil || !g.feed.Busy()) && g.covers != nil && !g.covers.Busy()
@@ -272,12 +256,9 @@ func (a *clientApplication) tick() {
 		a.verifier.Tick(now)
 	}
 	if a.core.closing && !a.core.closed {
-		accountState, historyState := a.core.account.Snapshot(), a.core.history.Status()
+		accountState := a.core.account.Snapshot()
 		if !accountState.Busy && (accountState.Unsaved || accountState.Phase == account.DeleteFailed) {
 			a.shell.ShowAccount()
-			a.window.Show()
-		} else if historyState.Phase == history.Failed {
-			a.shell.ShowHistory()
 			a.window.Show()
 		}
 	}
@@ -286,8 +267,7 @@ func (a *clientApplication) tick() {
 	if a.pump != nil {
 		a.pump.idle = a.idle()
 	}
-	if a.core.closed && a.finalJoin == nil && (a.backend.pending == nil || a.backend.pending() == 0) {
-		a.shell.History.Close()
+	if a.core.closed && a.finalJoin == nil {
 		_ = a.shell.Account.Hide()
 		a.pump.Stop()
 		done := make(chan struct{})
@@ -346,14 +326,6 @@ func (a *clientApplication) syncViews() {
 			g.profile = desktop.AccountProfile{Name: name, AvatarID: g.catalog.SetAccountAvatar(face), Covers: scopeCoverView{g}}
 		}
 	}
-	if !g.historyRestored && a.shell.History != nil && a.backend.verify == nil && a.core.history.Status().Phase == history.Ready {
-		g.historyRestored = true
-		for _, record := range slices.Backward(a.core.history.State().Records) {
-			if record.Creator != "" || record.Artwork != "" {
-				a.shell.History.RememberVideo(catalog.Video{ID: record.Ref.Video, Creator: record.Creator, CoverID: g.catalog.RestoreArtwork(record.Artwork)}, scopeCoverView{g})
-			}
-		}
-	}
 	a.syncSaved(g)
 	a.finishEngagement(g)
 	a.syncCreator(g)
@@ -374,10 +346,6 @@ func (a *clientApplication) syncViews() {
 		a.shell.OpenFailed(v.navigation, state.DetailError, true)
 		a.mounted = nil
 		return
-	}
-	if a.shell.History != nil && !v.historyMedia && state.PlaybackPart != "" {
-		a.shell.History.RememberVideo(state.Video, scopeCoverView{g})
-		v.historyMedia = true
 	}
 	if a.mounted != v {
 		a.mounted = v
@@ -430,13 +398,12 @@ func (a *clientApplication) render() {
 }
 
 func (a *clientApplication) status() desktop.ClientStatus {
-	accountState, historyState := a.core.account.Snapshot(), a.core.history.Status()
+	accountState := a.core.account.Snapshot()
 	var profile desktop.AccountProfile
 	if g := a.core.group; g != nil && !g.retiring && accountState.Phase == account.SignedIn && g.scope.State().Authenticated {
 		profile = g.profile
 	}
 	return desktop.ClientStatus{Profile: profile, AccountPhase: accountState.Phase, AccountError: accountState.Error, AccountBusy: accountState.Busy, Stored: accountState.Stored,
-		HistoryPhase: historyState.Phase, HistoryError: historyState.Error, HistoryDirty: historyState.Dirty, HistoryBusy: historyState.Busy,
 		Switching: a.core.pending != nil, Closing: a.core.closing,
 		Error: a.core.shellError()}
 }
@@ -452,9 +419,6 @@ func (a *clientApplication) pendingOwners() int {
 		return 0
 	}
 	n := a.core.PendingOwners()
-	if a.backend.pending != nil {
-		n += a.backend.pending()
-	}
 	if a.pump != nil && !channelDone(a.pump.Done()) {
 		n++
 	}

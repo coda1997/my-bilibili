@@ -14,11 +14,9 @@ import (
 	catalogapi "my-bilibili/internal/adapters/bilibili/catalog"
 	"my-bilibili/internal/adapters/bilibili/transport"
 	"my-bilibili/internal/adapters/credentials"
-	"my-bilibili/internal/adapters/localhistory"
 	"my-bilibili/internal/adapters/localprefs"
 	"my-bilibili/internal/adapters/mpv"
 	"my-bilibili/internal/catalog"
-	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 	"my-bilibili/internal/previewbundle"
 )
@@ -41,30 +39,13 @@ func composeClient(_ string, options clientOptions) (clientBackend, error) {
 }
 
 func composeNormalClient(verifier *liveverify.Run) (clientBackend, error) {
-	directory := ""
-	if verifier != nil {
-		directory = verifier.HistoryDirectory()
-	}
-	local, err := localhistory.New(directory)
-	if err != nil {
-		if verifier != nil {
-			verifier.Close()
-		}
-		return clientBackend{}, err
-	}
 	var accountStore account.Store = credentials.New()
-	var historyStore history.Store = local
 	var api http.RoundTripper = clientHTTPTransport()
 	images := clientHTTPTransport()
 	var cover http.RoundTripper = images
 	var opener playback.Opener = mpv.Opener{Library: previewbundle.Library, Policy: playback.HTTPSPolicy{}}
 	if verifier != nil {
 		accountStore = verifier.AccountStore(accountStore)
-		historyStore, err = verifier.HistoryStore(historyStore)
-		if err != nil {
-			verifier.Close()
-			return clientBackend{}, err
-		}
 		api, cover = verifier.APITransport(api), verifier.CoverTransport(cover)
 		opener = verifier.Opener(opener)
 	}
@@ -74,7 +55,7 @@ func composeNormalClient(verifier *liveverify.Run) (clientBackend, error) {
 	gateway := accountapi.New(api)
 	service := transport.New(api)
 	config := clientConfig{fixedReads: verifier != nil, gateway: gateway, store: accountStore, closeGateway: gateway.Close, service: service,
-		coverTransport: cover, historyStore: historyStore, opener: opener, policy: playback.HTTPSPolicy{}, metrics: metrics}
+		coverTransport: cover, opener: opener, policy: playback.HTTPSPolicy{}, metrics: metrics}
 	if verifier == nil {
 		config.reportHistory = true
 		config.preferenceStore = localprefs.New()

@@ -29,7 +29,7 @@ Do not create empty packages for every imagined future feature.
 Business modules must not import UI types, platform handles, database drivers,
 or Bilibili transport DTOs. Cross-module dependencies must be explicit.
 [Dependency tests](../internal/architecture/imports_test.go) check the plain
-business boundary across `catalog`, `app`, `playback`, `danmaku` and `history`,
+business boundary across `catalog`, `app`, `playback` and `danmaku`,
 including their tests. They also keep `experiments/` out of product imports.
 The [account check](../internal/architecture/account_imports_test.go) rejects
 `net/http`, its subpackages and nonstandard packages. These checks cover all
@@ -48,7 +48,6 @@ for Darwin arm64 and Windows amd64.
 | `internal/adapters/localprefs` | Load and atomically replace device playback and danmaku preferences in the user config directory. |
 | `internal/playback`; `internal/adapters/mpv` | Validate input under the chosen policy and own the native playback engine. The mpv adapter reports when the current engine has actually painted a picture. |
 | `internal/danmaku` | Load bounded segments for the accepted part/generation and schedule visible comments against native playback time. |
-| `internal/history`; `internal/adapters/localhistory` | Track visits and progress; acquire exclusive ownership before reading or mutating the local history file and release it after the final save. |
 | `internal/desktop` | Native recommendations, discovery, history, account and player views. Render fitted video and Chinese text without owning transport data. |
 | `cmd/my-bilibili` | Compose the normal or synthetic backends, publish verified account changes, retire outgoing work and close the window after ownership ends. |
 | [`cmd/my-bilibili/internal/liveverify`](../cmd/my-bilibili/internal/liveverify) | Run the fixed `--verify-readonly` plan. Own the account restrictions, request limits, restart checks and sanitized receipts. |
@@ -66,7 +65,7 @@ resolves the latest requested part/quality; its timeout includes queue wait.
 Only a UI-thread tick can accept the current result. The player refreshes a
 cached input inside its expiry margin. A quality change keeps the current
 part and restores position; an explicit part change starts a new visit. To
-resume after a restart, the composition root opens the stored video and part,
+resume from History or Watch Later, the composition root opens the video and part returned by Bilibili,
 resolves fresh media and confirms the seek before resuming playback.
 
 The normal client owns one preferences worker across account changes. It
@@ -87,10 +86,6 @@ per rune and caps the total at 16 simultaneous comments. The renderer checks
 actual glyph widths for active entries, retaining only the width of a rejected
 layout. It clips text to the fitted video and retires the previous generation
 on a part or quality change.
-History saves progress locally under an exclusive lock; deleting the current
-visit suppresses its recreation on a quality change. A later explicit visit can
-create a new record. See [the P0 contract](../specs/0027-p0-real-client/spec.md)
-and [verification on macOS](../reports/0039-p0-real-client.md).
 
 ## Desktop design system
 
@@ -101,13 +96,14 @@ private to the design system.
 
 - `cmd/my-bilibili` owns the window, account scopes, controllers, image
   presenter and media workers. `desktop.Client` owns route changes, return
-  bookmarks, shortcuts, search input and save dialogs on the UI thread.
+  bookmarks, shortcuts and search input on the UI thread.
 - `pages/browse` holds separate feed, library and creator space state with a
-  shared grid. A creator visit retains its submission bookmark across playback.
+  shared grid. The library includes Bilibili history. A creator visit retains
+  its submission bookmark across playback.
   The account scope cancels hidden reads but owns an admitted follow change
   through reconciliation; a manual recheck never repeats the write.
-  `pages/catalog`, `pages/history` and `pages/account` own their respective
-  search, history and sign-in views. Pages coordinate through callbacks to
+  `pages/catalog` and `pages/account` own the search and sign-in views.
+  Pages coordinate through callbacks to
   the shell. They never import each other or start requests while painting.
 - `pages/player` owns the mounted controls, menus and related video rail.
   Detaching cancels captured input and delayed clicks and exits fullscreen.
@@ -147,18 +143,9 @@ and observation text in the two E2E driver files.
 ## Window and playback updates
 
 Ordinary launches use MyGo's single-instance lock. A second launch restores
-the existing window. The history worker still needs exclusive file access.
-Only lock contention triggers automatic retries, spaced 1, 2, 4 and then 8
-seconds apart. The history pane keeps recovery actions available after the
-temporary notification disappears.
-
-Automatic resume compares the latest device visit with the cloud watch time.
-Watch Later lacks this timestamp, so the device visit takes precedence. A late
-history load can supply the first selection until detail resolution finishes.
-After playback starts, early samples cannot replace a later saved position.
-The local store reads version 1 and writes version 2 when a record includes a
-creator or public archive key. Earlier clients require version 1. Replaying
-an old item fills its missing metadata.
+the existing window. The client does not read or write device watch history.
+History opens the cloud library; guests see its sign-in prompt. Progress on
+library cards and the initial playback position come from the same server row.
 
 The normal client mounts a retained mygo view once. The [client pump](../cmd/my-bilibili/client_pump.go)
 dispatches one acknowledged UI-thread update at a time. It normally runs every
@@ -181,19 +168,21 @@ processing results. A [queued video](../cmd/my-bilibili/client_video.go) waits
 for the previous session worker. Images, retired panel reads and danmaku
 drain independently. The scope joins those workers at shutdown. Each tick advances the
 active session before updating [danmaku](../cmd/my-bilibili/client_danmaku.go)
-and [history](../cmd/my-bilibili/client_history.go).
+and [cloud history](../cmd/my-bilibili/client_cloud_history.go).
 
 The normal signed-in client sends confirmed progress through one
 [history worker](../cmd/my-bilibili/client_cloud_history.go) per account scope.
-Only the first visit waits for late device history. Explicit part changes
-can report even if that read failed. User seeks require a position sample
-after the matching native command reply, within target tolerance. Playing samples are
+User seeks require a position sample after the matching native command reply,
+within target tolerance. Playing samples are
 reported every 15 seconds when progress changes. Pause, confirmed user seeks,
 EOF and leaving a part or video flush the last sample. The queue retains the
 latest sample per visit for up to four pending visits. Sign-out cancels the
 worker; app close allows one second for a final drain before revoking the
-scope. Reports are best effort, never persisted for retry. Guest, fixture
-and read-only verification clients do not enable reporting.
+scope. Reports are best effort, never persisted for retry. Opening history
+from a playing video waits for both native pause confirmation and the
+controller's paused position sample. The history page waits for queued reports
+before offering resume and refreshes the server rows after a successful report.
+Guest, fixture and read-only verification clients do not enable reporting.
 
 The [home feed](../cmd/my-bilibili/client_feed.go) admits a signed-in request
 only when the verified account and service scope share the same session epoch.

@@ -17,7 +17,6 @@ import (
 	"my-bilibili/internal/desktop/format"
 	"my-bilibili/internal/desktop/pages/browse"
 	playerview "my-bilibili/internal/desktop/pages/player"
-	"my-bilibili/internal/history"
 )
 
 func visualCards() []catalog.Summary {
@@ -94,10 +93,14 @@ func visualFixture(t *testing.T, page string, size image.Point) *gui.Tester {
 		click(t, c.harness, "视频搜索")
 		c.ui.Key(0, gui.KeyEscape)
 	case "history":
+		c.status.AccountPhase = account.SignedIn
 		click(t, c.harness, "历史")
-	case "locked":
-		c.recent.state = history.State{Phase: history.Failed, Error: history.InUse}
-		c.status.HistoryPhase, c.status.HistoryError = history.Failed, history.InUse
+		page := &catalog.LibraryPage{}
+		for _, card := range visualCards()[:3] {
+			page.Videos = append(page.Videos, catalog.LibraryVideo{Summary: card, Position: 17 * time.Second})
+		}
+		c.client.SetLibrary(browse.State{Section: catalog.CloudHistory, Page: page, Covers: shellCovers{}})
+	case "history-guest":
 		click(t, c.harness, "历史")
 	case "account":
 		click(t, c.harness, "账号")
@@ -139,7 +142,7 @@ func TestVisualLayout(t *testing.T) {
 		}
 	}
 	for _, size := range []image.Point{{800, 600}, {1120, 760}, {1440, 900}} {
-		for _, page := range []string{"browse", "creator", "catalog", "filtered", "creators", "empty", "history", "locked", "account", "signed-in", "player", "comments", "gallery"} {
+		for _, page := range []string{"browse", "creator", "catalog", "filtered", "creators", "empty", "history", "history-guest", "account", "signed-in", "player", "comments", "gallery"} {
 			name := fmt.Sprintf("%s-%dx%d", page, size.X, size.Y)
 			t.Run(name, func(t *testing.T) {
 				ui := visualFixture(t, page, size)
@@ -349,9 +352,12 @@ func checkVisualLandmarks(t *testing.T, ui *gui.Tester, page string, size image.
 	case "empty":
 		require("「旅行」", "没有找到相关视频。", "修改关键词")
 	case "history":
-		require("历史记录", "本机", "B 站", "本地历史记录", "清空历史记录…", "继续播放", "从头播放", "删除记录…")
-	case "locked":
-		require("本地历史记录", "正在自动重试", "立即重试")
+		require("历史记录", "B 站历史 · 只读", "B 站历史列表", "刷新")
+		if row, ok := ui.AccessNamed(visualCardLabel(visualCards()[0])); !ok || row.Description != "继续播放 · 00:17 / 00:30" {
+			t.Errorf("missing cloud progress in accessible description: %q", row.Description)
+		}
+	case "history-guest":
+		require("历史记录", "登录后查看B 站历史", "前往登录")
 	case "account":
 		require("我的账号", "登录哔哩哔哩", "开始扫码登录", "关闭面板")
 	case "signed-in":

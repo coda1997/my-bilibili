@@ -341,32 +341,3 @@ func decodeCover(body []byte) (domain.Cover, error) {
 	}
 	return cover, nil
 }
-
-// ArtworkKey retains only the CDN shard and public archive object's name.
-// A transient ID, arbitrary HTTPS URL or signed media location cannot persist.
-func (c *Client) ArtworkKey(id string) string {
-	c.mu.Lock()
-	location := c.urls[id]
-	c.mu.Unlock()
-	archive, ok := archiveCoverURL(location)
-	if !ok {
-		return ""
-	}
-	host, name, ok := strings.Cut(strings.TrimPrefix(archive, "https://"), ".hdslb.com/bfs/archive/")
-	if !ok {
-		return ""
-	}
-	return host + "." + name
-}
-
-func (c *Client) RestoreArtwork(key string) string {
-	shard, name, ok := strings.Cut(key, ".")
-	if !ok || shard != "i0" && shard != "i1" && shard != "i2" {
-		return ""
-	}
-	location, ok := archiveCoverURL("https://" + shard + ".hdslb.com/bfs/archive/" + name)
-	if !ok {
-		return ""
-	}
-	return c.registerCover(location)
-}

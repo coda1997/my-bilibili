@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,7 +16,6 @@ import (
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/danmaku"
-	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 )
 
@@ -84,60 +82,6 @@ func coreMaterial(t *testing.T) account.Material {
 		t.Fatal(err)
 	}
 	return material
-}
-
-type coreHistoryStore struct {
-	mu                             sync.Mutex
-	records                        []history.Record
-	saveGate                       <-chan struct{}
-	closeFailure                   bool
-	acquired, closed               bool
-	acquires, loads, saves, closes atomic.Int32
-}
-
-func (s *coreHistoryStore) Acquire() error {
-	s.acquires.Add(1)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.acquired = true
-	return nil
-}
-func (s *coreHistoryStore) Load() ([]history.Record, error) {
-	s.loads.Add(1)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Clone(s.records), nil
-}
-func (s *coreHistoryStore) Save(records []history.Record) error {
-	s.saves.Add(1)
-	s.mu.Lock()
-	gate := s.saveGate
-	s.mu.Unlock()
-	if gate != nil {
-		<-gate
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !s.acquired || s.closed {
-		return history.Closed
-	}
-	s.records = slices.Clone(records)
-	return nil
-}
-func (s *coreHistoryStore) Close() error {
-	s.closes.Add(1)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closeFailure {
-		return history.Storage
-	}
-	s.closed = true
-	return nil
-}
-func (s *coreHistoryStore) snapshot() []history.Record {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Clone(s.records)
 }
 
 type coreSource struct {
@@ -229,7 +173,6 @@ func (o *coreOpener) Open(_ context.Context, input playback.Input) (playback.Eng
 type coreHarness struct {
 	core         *clientCore
 	accountStore *coreAccountStore
-	historyStore *coreHistoryStore
 	gateway      *coreGateway
 	opener       *coreOpener
 	sources      map[string]*coreSource
@@ -242,13 +185,13 @@ func newCoreHarness(t *testing.T, signed bool) *coreHarness {
 
 func newCoreHarnessWithTransport(t *testing.T, signed bool, api http.RoundTripper) *coreHarness {
 	t.Helper()
-	h := &coreHarness{accountStore: &coreAccountStore{}, historyStore: &coreHistoryStore{}, gateway: &coreGateway{}, opener: &coreOpener{}, sources: map[string]*coreSource{}}
+	h := &coreHarness{accountStore: &coreAccountStore{}, gateway: &coreGateway{}, opener: &coreOpener{}, sources: map[string]*coreSource{}}
 	h.gateway.material = coreMaterial(t)
 	if signed {
 		h.accountStore.material = h.gateway.material
 	}
 	service := transport.New(api)
-	cfg := clientConfig{gateway: h.gateway, store: h.accountStore, service: service, historyStore: h.historyStore, opener: h.opener, coverTransport: coreTestRT{},
+	cfg := clientConfig{gateway: h.gateway, store: h.accountStore, service: service, opener: h.opener, coverTransport: coreTestRT{},
 		newSource: func(_ *transport.Scope, _ *catalogapi.Client, entry catalog.Entry) (app.Source, error) {
 			source := h.sources[entry.ID]
 			if source == nil {
@@ -262,7 +205,7 @@ func newCoreHarnessWithTransport(t *testing.T, signed bool, api http.RoundTrippe
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { h.core.RequestClose(false); waitCore(t, h.core, func() bool { return h.core.closed }) })
+	t.Cleanup(func() { h.core.RequestClose(); waitCore(t, h.core, func() bool { return h.core.closed }) })
 	return h
 }
 func waitCore(t *testing.T, c *clientCore, predicate func() bool) {
@@ -281,16 +224,11 @@ func waitCore(t *testing.T, c *clientCore, predicate func() bool) {
 }
 func startCore(t *testing.T, h *coreHarness) {
 	t.Helper()
-	startCoreWithHistoryPhase(t, h, history.Ready)
-}
-
-func startCoreWithHistoryPhase(t *testing.T, h *coreHarness, phase history.Phase) {
-	t.Helper()
 	if err := h.core.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	waitCore(t, h.core, func() bool {
-		return !h.core.account.Snapshot().Busy && h.core.history.Status().Phase == phase && h.core.group != nil && !h.core.group.retiring && !h.core.group.scope.State().Closed
+		return !h.core.account.Snapshot().Busy && h.core.group != nil && !h.core.group.retiring && !h.core.group.scope.State().Closed
 	})
 }
 func openCore(t *testing.T, h *coreHarness, id string) {
@@ -326,12 +264,12 @@ func TestClientOpenEntryAutoplaysUntilUserPauses(t *testing.T) {
 
 func TestClientConstructionAndCloseBeforeStartArePure(t *testing.T) {
 	h := newCoreHarness(t, false)
-	if h.accountStore.loads.Load() != 0 || h.historyStore.acquires.Load() != 0 || h.gateway.verifies.Load() != 0 || len(h.opener.engines) != 0 {
+	if h.accountStore.loads.Load() != 0 || h.gateway.verifies.Load() != 0 || len(h.opener.engines) != 0 {
 		t.Fatal("construction performed work")
 	}
-	h.core.RequestClose(false)
+	h.core.RequestClose()
 	waitCore(t, h.core, func() bool { return h.core.closed })
-	if h.historyStore.loads.Load() != 0 || h.historyStore.acquires.Load() != 0 || h.accountStore.loads.Load() != 0 || h.core.PendingOwners() != 0 {
+	if h.accountStore.loads.Load() != 0 || h.core.PendingOwners() != 0 {
 		t.Fatal("unstarted close acquired data or kept owners")
 	}
 	if !errors.Is(h.core.Start(context.Background()), catalog.Closed) {
@@ -395,22 +333,18 @@ func TestClientLatestNavigationWaitsForActualOldSourceAndKeepsSearchUsable(t *te
 	}
 }
 
-func TestClientQualityResumeCannotEraseHistoryOrCreateAnotherVisit(t *testing.T) {
+func TestClientQualityResumeKeepsVisit(t *testing.T) {
 	h := newCoreHarness(t, false)
 	startCore(t, h)
 	openCore(t, h, "BV0000000001")
 	v := h.core.group.video
-	if len(h.core.history.State().Records) != 0 {
-		t.Fatal("detail-only history row")
-	}
 	if err := v.session.Play(); err != nil {
 		t.Fatal(err)
 	}
 	e := h.opener.engines[0]
 	e.state.Position = 7 * time.Second
 	waitCore(t, h.core, func() bool {
-		s := h.core.history.State()
-		return len(s.Records) == 1 && s.Records[0].Position == 7*time.Second
+		return v.session.State().Playback.Position == 7*time.Second
 	})
 	if err := v.session.Pause(); err != nil {
 		t.Fatal(err)
@@ -429,45 +363,15 @@ func TestClientQualityResumeCannotEraseHistoryOrCreateAnotherVisit(t *testing.T)
 	if visit := h.core.currentVisit(v); visit.options.InitialPart != v.session.State().PlaybackPart || visit.options.StartAt != 7*time.Second {
 		t.Fatal("leaving for a creator lost the pending quality resume", visit.options)
 	}
-	if h.core.history.State().Records[0].Position != 7*time.Second || h.core.visit != visit {
-		t.Fatal("unconfirmed resume erased history or changed visit")
+	if !v.session.State().Resuming || h.core.visit != visit {
+		t.Fatal("unconfirmed resume ended or changed visit")
 	}
 	h.opener.engines[1].state.Position = 7 * time.Second
 	waitCore(t, h.core, func() bool { return !v.session.State().Resuming })
-	ref := h.core.history.State().Records[0].Ref
-	if err := h.core.history.Delete(ref); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 20; i++ {
-		h.core.Tick()
-	}
-	if len(h.core.history.State().Records) != 0 {
-		t.Fatal("same visit resurrected deleted history")
-	}
 	if err := v.session.SelectPart("101"); err != nil {
 		t.Fatal(err)
 	}
-	waitCore(t, h.core, func() bool { return h.core.visit > visit && len(h.core.history.State().Records) == 1 })
-}
-
-func TestClientReplayStartsCompletedPartAtZero(t *testing.T) {
-	h := newCoreHarness(t, false)
-	startCore(t, h)
-	record := history.Record{Ref: catalog.PartRef{Video: "BV0000000001", Part: "102"}, Position: 30 * time.Second, Completed: true}
-	if err := h.core.Continue(record); err != catalog.Invalid || len(h.sources) != 0 {
-		t.Fatal("Continue opened a completed part", err)
-	}
-	if err := h.core.Replay(record); err != nil {
-		t.Fatal(err)
-	}
-	waitCore(t, h.core, func() bool {
-		v := h.core.group.video
-		return v != nil && v.session.State().Playback.State == playback.Playing
-	})
-	state := h.core.group.video.session.State()
-	if state.Video.ID != record.Ref.Video || state.PlaybackPart != record.Ref.Part || state.Playback.Position != 0 || len(h.opener.engines[0].seeks) != 0 {
-		t.Fatal("Replay did not start the recorded part from the beginning")
-	}
+	waitCore(t, h.core, func() bool { return h.core.visit > visit })
 }
 
 func TestClientDanmakuSetupRetriesOnlyOnRequestForAnActiveVideo(t *testing.T) {
@@ -577,16 +481,13 @@ func TestClientRevocationRetiresPendingNavigationAndDoesNotReopenAnonymously(t *
 	}
 }
 
-func TestClientCloseJoinsHeldSourceAndHistoryWithoutPaint(t *testing.T) {
+func TestClientCloseJoinsHeldSourceWithoutPaint(t *testing.T) {
 	h := newCoreHarness(t, false)
 	startCore(t, h)
 	openCore(t, h, "BV0000000001")
-	saveGate, sourceGate := make(chan struct{}), make(chan struct{})
-	var saveOnce, sourceOnce sync.Once
-	t.Cleanup(func() { saveOnce.Do(func() { close(saveGate) }); sourceOnce.Do(func() { close(sourceGate) }) })
-	h.historyStore.mu.Lock()
-	h.historyStore.saveGate = saveGate
-	h.historyStore.mu.Unlock()
+	sourceGate := make(chan struct{})
+	var sourceOnce sync.Once
+	t.Cleanup(func() { sourceOnce.Do(func() { close(sourceGate) }) })
 	v := h.core.group.video
 	h.sources["BV0000000001"].resolveGate = sourceGate
 	h.sources["BV0000000001"].resolveQuality = "32"
@@ -594,51 +495,19 @@ func TestClientCloseJoinsHeldSourceAndHistoryWithoutPaint(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.opener.engines[0].state.Position = 5 * time.Second
-	waitCore(t, h.core, func() bool { return h.historyStore.saves.Load() > 0 && h.core.history.State().Busy })
 	if err := v.session.SelectQuality("32"); err != nil {
 		t.Fatal(err)
 	}
 	waitCore(t, h.core, func() bool { return h.sources["BV0000000001"].resolveCalls.Load() == 2 })
-	h.core.RequestClose(false)
+	h.core.RequestClose()
 	if h.core.closed || h.core.PendingOwners() == 0 || !h.opener.engines[0].closed {
 		t.Fatal("close fabricated completion or left native open")
 	}
 	sourceOnce.Do(func() { close(sourceGate) })
 	waitCore(t, h.core, func() bool { return channelDone(v.session.Done()) })
-	if h.core.closed || h.core.PendingOwners() == 0 {
-		t.Fatal("held file operation was not owned")
-	}
-	saveOnce.Do(func() { close(saveGate) })
 	waitCore(t, h.core, func() bool { return h.core.closed })
-	if h.core.PendingOwners() != 0 || h.historyStore.closes.Load() != 1 || len(h.opener.engines) != 1 || len(h.historyStore.snapshot()) != 1 {
-		t.Fatal("close did not save/join exactly the accepted owners")
-	}
-}
-
-func TestClientCleanupFailureRequiresExplicitRetryAndCannotBeDiscarded(t *testing.T) {
-	h := newCoreHarness(t, false)
-	startCore(t, h)
-	h.historyStore.mu.Lock()
-	h.historyStore.closeFailure = true
-	h.historyStore.mu.Unlock()
-	h.core.RequestClose(false)
-	waitCore(t, h.core, func() bool { s := h.core.history.State(); return s.Phase == history.Failed && !s.Busy })
-	h.core.RequestClose(true)
-	for i := 0; i < 20; i++ {
-		h.core.Tick()
-	}
-	if h.core.closed || h.historyStore.closes.Load() != 1 || h.core.PendingOwners() == 0 {
-		t.Fatal("cleanup failure retried or bypassed implicitly")
-	}
-	h.historyStore.mu.Lock()
-	h.historyStore.closeFailure = false
-	h.historyStore.mu.Unlock()
-	if err := h.core.history.Retry(); err != nil {
-		t.Fatal(err)
-	}
-	waitCore(t, h.core, func() bool { return h.core.closed })
-	if h.historyStore.closes.Load() != 2 {
-		t.Fatal("cleanup retry did not retain original ownership")
+	if h.core.PendingOwners() != 0 || len(h.opener.engines) != 1 {
+		t.Fatal("close did not join exactly the accepted owners")
 	}
 }
 
@@ -653,7 +522,7 @@ func TestClientPendingCloseUnsavedDiscardRetainsStoredData(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitCore(t, h.core, func() bool { s := action.Snapshot(); return s.Phase == account.SaveFailed && !s.Busy })
-	h.core.RequestClose(false)
+	h.core.RequestClose()
 	if h.core.closed {
 		t.Fatal("unconfirmed account save silently discarded")
 	}

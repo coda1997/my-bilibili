@@ -97,10 +97,10 @@ type verificationCloseBody struct {
 }
 
 func (b *verificationCloseBody) Close() error { b.closed.Add(1); return b.closeErr }
-func verifyTestBudget(t *testing.T, counts verificationCounts, launch int) *Run {
+func verifyTestBudget(t *testing.T, counts verificationCounts) *Run {
 	t.Helper()
 	now := time.Now()
-	r := &Run{plan: verificationPlan{Launch: launch}, started: now, now: time.Now, budget: newVerificationBudget(counts, launch, now.Add(verificationProcessLimit))}
+	r := &Run{plan: verificationPlan{Launch: 1}, started: now, now: time.Now, budget: newVerificationBudget(counts, now.Add(verificationProcessLimit))}
 	t.Cleanup(r.Stop)
 	return r
 }
@@ -116,10 +116,10 @@ func verifyTestResponse() *http.Response {
 	return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"code":0,"data":{}}`))}
 }
 
-func TestVerificationWholePlanBudgetsDoNotResetAcrossLaunches(t *testing.T) {
+func TestVerificationRunBudgetsRejectOverflow(t *testing.T) {
 	for _, kind := range []string{"api", "bootstrap", "cover", "media"} {
 		t.Run(kind, func(t *testing.T) {
-			r := verifyTestBudget(t, verificationCounts{APIRequests: 23, BootstrapRequests: 1, CoverRequests: 3, MediaOpens: 3}, 2)
+			r := verifyTestBudget(t, verificationCounts{APIRequests: 23, BootstrapRequests: 1, CoverRequests: 3, MediaOpens: 2})
 			calls := 0
 			base := verificationRTFunc(func(*http.Request) (*http.Response, error) { calls++; return verifyTestResponse(), nil })
 			perform := func() error {
@@ -149,36 +149,31 @@ func TestVerificationWholePlanBudgetsDoNotResetAcrossLaunches(t *testing.T) {
 				t.Fatal("remaining whole-plan allowance reset or overflow delegated")
 			}
 			state := r.budget.snapshot()
-			if state.APIRequests > 24 || state.BootstrapRequests > 2 || state.CoverRequests > 4 || state.MediaOpens > 4 || state.Error == catalog.None {
+			if state.APIRequests > 24 || state.BootstrapRequests > 2 || state.CoverRequests > 4 || state.MediaOpens > 3 || state.Error == catalog.None {
 				t.Fatal("budget overflow became successful bounded state")
 			}
 		})
 	}
-	for _, launch := range []int{1, 2} {
-		r := verifyTestBudget(t, verificationCounts{}, launch)
-		calls := 0
-		opener := r.Opener(verificationOpenFunc(func(context.Context, playback.Input) (playback.Engine, error) {
-			calls++
-			return &verificationFakeEngine{}, nil
-		}))
-		limit := 3
-		if launch == 2 {
-			limit = 1
+	r := verifyTestBudget(t, verificationCounts{})
+	calls := 0
+	opener := r.Opener(verificationOpenFunc(func(context.Context, playback.Input) (playback.Engine, error) {
+		calls++
+		return &verificationFakeEngine{}, nil
+	}))
+	limit := 3
+	for range limit {
+		if _, err := opener.Open(context.Background(), playback.Input{}); err != nil {
+			t.Fatal("allowed native attempt rejected")
 		}
-		for range limit {
-			if _, err := opener.Open(context.Background(), playback.Input{}); err != nil {
-				t.Fatal("allowed native attempt rejected")
-			}
-		}
-		if _, err := opener.Open(context.Background(), playback.Input{}); err == nil || calls != limit {
-			t.Fatal("per-launch media limit bypassed")
-		}
+	}
+	if _, err := opener.Open(context.Background(), playback.Input{}); err == nil || calls != limit {
+		t.Fatal("per-launch media limit bypassed")
 	}
 }
 
 func TestVerificationTransportOnlyAdmitsFixedRoutesAndCookieFreeCoversBootstrap(t *testing.T) {
 	for _, path := range []string{"/x/web-interface/nav", "/x/web-interface/wbi/search/type", "/x/web-interface/view", "/x/player/wbi/playurl", "/x/v2/dm/web/view", "/x/v2/dm/web/seg.so"} {
-		r := verifyTestBudget(t, verificationCounts{}, 1)
+		r := verifyTestBudget(t, verificationCounts{})
 		calls := 0
 		rt := r.APITransport(verificationRTFunc(func(req *http.Request) (*http.Response, error) {
 			calls++
@@ -193,7 +188,7 @@ func TestVerificationTransportOnlyAdmitsFixedRoutesAndCookieFreeCoversBootstrap(
 		}
 	}
 	for _, kind := range []string{"route", "host", "http", "post", "fragment", "user", "body", "bootstrap-cookie", "cover-cookie", "cover-auth", "cover-http", "cover-port", "cover-escape"} {
-		r := verifyTestBudget(t, verificationCounts{}, 1)
+		r := verifyTestBudget(t, verificationCounts{})
 		calls := 0
 		base := verificationRTFunc(func(*http.Request) (*http.Response, error) { calls++; return verifyTestResponse(), nil })
 		rt := r.APITransport(base)
@@ -235,7 +230,7 @@ func TestVerificationTransportOnlyAdmitsFixedRoutesAndCookieFreeCoversBootstrap(
 			t.Fatal("unplanned route/destination/material delegated")
 		}
 	}
-	r := verifyTestBudget(t, verificationCounts{}, 1)
+	r := verifyTestBudget(t, verificationCounts{})
 	rt := r.APITransport(verificationRTFunc(func(*http.Request) (*http.Response, error) { return verifyTestResponse(), nil }))
 	var responses []*http.Response
 	for range 4 {
@@ -268,7 +263,7 @@ func verifyTestAwait[T any](t *testing.T, ch <-chan T) T {
 }
 func TestVerificationBudgetCancellationJoinsRequestsAndNeverExtendsCallerDeadline(t *testing.T) {
 	for _, stopRun := range []bool{false, true} {
-		r := verifyTestBudget(t, verificationCounts{}, 1)
+		r := verifyTestBudget(t, verificationCounts{})
 		entered := make(chan struct{})
 		done := make(chan error, 1)
 		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
@@ -307,7 +302,7 @@ func TestVerificationBudgetCancellationJoinsRequestsAndNeverExtendsCallerDeadlin
 
 func TestVerificationRefusalAndCleanupFailuresRemainLatched(t *testing.T) {
 	for _, status := range []int{302, 403, 429, 503} {
-		r := verifyTestBudget(t, verificationCounts{}, 1)
+		r := verifyTestBudget(t, verificationCounts{})
 		calls := 0
 		rt := r.APITransport(verificationRTFunc(func(*http.Request) (*http.Response, error) {
 			calls++
@@ -323,7 +318,7 @@ func TestVerificationRefusalAndCleanupFailuresRemainLatched(t *testing.T) {
 			t.Fatal("unexpected denial permitted an automatic retry")
 		}
 	}
-	r := verifyTestBudget(t, verificationCounts{}, 1)
+	r := verifyTestBudget(t, verificationCounts{})
 	body := &verificationCloseBody{Reader: strings.NewReader("synthetic"), closeErr: errors.New(verifyTestPrivate)}
 	rt := r.APITransport(verificationRTFunc(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: body}, nil
@@ -336,7 +331,7 @@ func TestVerificationRefusalAndCleanupFailuresRemainLatched(t *testing.T) {
 		t.Fatal("uncertain body close became zero ownership or safe success")
 	}
 	for _, code := range []playback.ErrorCode{playback.Unsupported, playback.Timeout, playback.Canceled, playback.Media} {
-		r := verifyTestBudget(t, verificationCounts{}, 1)
+		r := verifyTestBudget(t, verificationCounts{})
 		engine := &verificationFakeEngine{}
 		opened, err := r.Opener(verificationOpenFunc(func(context.Context, playback.Input) (playback.Engine, error) { return engine, code })).Open(context.Background(), playback.Input{})
 		if opened != nil || err != code || engine.closed != 1 || r.budget.snapshot().Error == catalog.None {
@@ -346,7 +341,7 @@ func TestVerificationRefusalAndCleanupFailuresRemainLatched(t *testing.T) {
 }
 
 func TestVerificationTransportPreservesServiceRefusalWithPlayableData(t *testing.T) {
-	r := verifyTestBudget(t, verificationCounts{}, 1)
+	r := verifyTestBudget(t, verificationCounts{})
 	calls := 0
 	base := verificationRTFunc(func(req *http.Request) (*http.Response, error) {
 		calls++

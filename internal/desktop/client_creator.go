@@ -89,7 +89,6 @@ func (v *Client) renderCreator(width, height float32, closing bool) {
 	}
 	opts := v.cardOptions()
 	opts.OpenCreator = nil
-	opts.Progress = v.localProgress()
 	visit.view.Render(width, height, closing, browse.CreatorOptions{
 		CardOptions: opts,
 		Open: func(entry catalog.Entry) error {

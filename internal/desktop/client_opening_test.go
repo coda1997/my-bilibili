@@ -191,8 +191,8 @@ func TestPostedVisitCallbacksAfterScopeChange(t *testing.T) {
 	h.client.SetScope(2)
 	h.client.ShowHistory()
 	h.ui.Frame()
-	if !delivered || !h.ui.HasText("本地历史记录") || h.client.PlayerVisible() {
-		t.Fatal("late completion displaced local history")
+	if !delivered || !h.ui.HasText("登录后查看B 站历史") || h.client.PlayerVisible() {
+		t.Fatal("late completion displaced cloud history")
 	}
 }
 

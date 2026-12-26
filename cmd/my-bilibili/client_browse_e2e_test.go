@@ -4,20 +4,55 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
-	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 )
 
+func TestBrowseFixtureSuspendsPlayerOnCloudHistory(t *testing.T) {
+	c, backend, _ := syntheticCore(t, "browse")
+	c.config.pauseSettled = func(engine playback.Engine) bool { return engine.Snapshot().State == playback.Paused }
+	a := &clientApplication{core: c, backend: backend}
+	a.wireShell()
+	a.syncViews()
+	ui := gui.NewTester(a.testView, 800, 600)
+	defer ui.Close()
+	if err := c.OpenEntry(catalog.Entry{Kind: catalog.BVEntry, ID: "BV0000000001", Page: 2}); err != nil {
+		t.Fatal(err)
+	}
+	waitCore(t, c, func() bool {
+		a.syncViews()
+		ui.Frame()
+		return a.mounted != nil && a.mounted.session.State().Playback.State == playback.Playing
+	})
+	v := a.mounted
+	if err := ui.Click("历史"); err != nil {
+		t.Fatal(err)
+	}
+	waitCore(t, c, func() bool {
+		a.syncViews()
+		a.advanceSuspension(time.Now())
+		ui.Frame()
+		_, found := ui.AccessNamed("B 站历史列表")
+		return found && v.session.State().Playback.State == playback.Paused
+	})
+	if err := ui.Click("返回播放器"); err != nil {
+		t.Fatal(err)
+	}
+	ui.Frame()
+	if !a.shell.PlayerVisible() || a.mounted != v || v.session.State().PlaybackPart != "102" {
+		t.Fatal("return lost the suspended second part")
+	}
+}
+
 func TestBrowseFixtureColdCoverDemandAndAllNativeInputs(t *testing.T) {
-	core, backend, opener := syntheticCore(t, "browse", "")
+	core, backend, opener := syntheticCore(t, "browse")
 	a := &clientApplication{core: core, backend: backend}
 	a.wireShell()
 	a.syncViews()
@@ -68,57 +103,5 @@ func TestBrowseFixtureColdCoverDemandAndAllNativeInputs(t *testing.T) {
 		if number == browseCards && owner.session.SelectPart("1802") == nil {
 			t.Fatal("card 18 exposed a second part")
 		}
-	}
-}
-
-func TestBrowseFixtureRejectsDiskHistoryAndOwnsMemoryStore(t *testing.T) {
-	sentinelDir := t.TempDir()
-	sentinel := filepath.Join(sentinelDir, "history.json")
-	const contents = "synthetic history sentinel"
-	if err := os.WriteFile(sentinel, []byte(contents), 0600); err != nil {
-		t.Fatal(err)
-	}
-	alias := filepath.Join(t.TempDir(), "alias")
-	if err := os.Symlink(sentinelDir, alias); err != nil {
-		t.Fatal(err)
-	}
-	for _, directory := range []string{sentinelDir, alias} {
-		t.Setenv("MY_BILIBILI_E2E_HISTORY_DIR", directory)
-		if _, err := composeClient("../../internal/fixture/assets", clientOptions{scenario: "browse"}); err != catalog.Invalid {
-			t.Fatal("browse accepted a disk path", err)
-		}
-		files, err := os.ReadDir(sentinelDir)
-		data, readErr := os.ReadFile(sentinel)
-		if err != nil || readErr != nil || len(files) != 1 || string(data) != contents {
-			t.Fatal("rejected startup modified synthetic local history")
-		}
-	}
-	t.Setenv("MY_BILIBILI_E2E_HISTORY_DIR", "")
-	backend, err := composeClient("../../internal/fixture/assets", clientOptions{scenario: "browse"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer backend.cleanup()
-	store := backend.config.historyStore
-	if _, err := store.Load(); err != history.Closed {
-		t.Fatal("Load was allowed before Acquire")
-	}
-	if err := store.Acquire(); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Acquire(); err != history.InUse {
-		t.Fatal("memory store accepted a concurrent owner")
-	}
-	rows := []history.Record{{Title: contents}}
-	if err := store.Save(rows); err != nil {
-		t.Fatal(err)
-	}
-	rows[0].Title = "mutation"
-	loaded, err := store.Load()
-	if err != nil || len(loaded) != 1 || loaded[0].Title != contents {
-		t.Fatal("memory store aliases the caller's data")
-	}
-	if err := store.Close(); err != nil || store.Save(nil) != history.Closed {
-		t.Fatal("close did not release and gate the store")
 	}
 }

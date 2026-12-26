@@ -11,43 +11,6 @@ import (
 	"time"
 )
 
-func TestClientConfirmationRequiresItsActualPopoverAncestry(t *testing.T) {
-	bounds := rectangle{Width: 100, Height: 30, complete: true}
-	nodes := []node{
-		{ID: "1", Key: "history-delete-confirmation", Bounds: bounds},
-		{ID: "2", Parent: "1", Key: "layout", Bounds: bounds},
-		{ID: "3", Parent: "2", Key: "confirm", Bounds: bounds},
-		{ID: "4", Key: "unrelated", Bounds: bounds},
-		{ID: "5", Parent: "4", Key: "confirm", Bounds: bounds},
-	}
-	if id, ready, err := scopedClientAction(nodes, "history-delete-confirmation", "confirm"); err != nil || !ready || id != "3" {
-		t.Fatal("confirmation not scoped to its own popover", id, ready, err)
-	}
-	if _, ready, err := scopedClientAction(nodes, "history-clear-confirmation", "confirm"); err != nil || ready {
-		t.Fatal("other popover's confirmation became available")
-	}
-	for name, mutate := range map[string]func([]node) []node{
-		"outside":          func(n []node) []node { n[2].Parent = "4"; return n },
-		"disabled":         func(n []node) []node { n[2].States = []string{"disabled"}; return n },
-		"offscreen":        func(n []node) []node { n[2].States = []string{"offscreen"}; return n },
-		"unpainted":        func(n []node) []node { n[2].Bounds.Width = 0; return n },
-		"missing-geometry": func(n []node) []node { n[2].Bounds.complete = false; return n },
-		"missing-parent":   func(n []node) []node { n[2].Parent = "missing"; return n },
-		"cycle":            func(n []node) []node { n[1].Parent = "2"; return n },
-		"duplicate-id":     func(n []node) []node { n[4].ID = "3"; return n },
-		"duplicate-action": func(n []node) []node { n[4].Parent = "1"; return n },
-		"duplicate-scope":  func(n []node) []node { n[3].Key = "history-delete-confirmation"; return n },
-	} {
-		t.Run(name, func(t *testing.T) {
-			copy := append([]node{}, nodes...)
-			_, ready, _ := scopedClientAction(mutate(copy), "history-delete-confirmation", "confirm")
-			if ready {
-				t.Fatal("invalid confirmation became actionable")
-			}
-		})
-	}
-}
-
 func TestClientTextUsesApplicationValueWithoutTracingText(t *testing.T) {
 	const value = "synthetic private query sentinel"
 	a, b := net.Pipe()
@@ -132,7 +95,7 @@ func TestClientNavigationWaitsForItsSelectedFrame(t *testing.T) {
 }
 
 func TestClientNavigationLeavesOrdinaryActionsUnchanged(t *testing.T) {
-	for _, key := range []string{"play-toggle", "quality-menu", "history-clear"} {
+	for _, key := range []string{"play-toggle", "quality-menu", "library-refresh"} {
 		t.Run(key, func(t *testing.T) {
 			c, trace := popupClient(t, func(request popupRequest) map[string]any {
 				if request.Method == "tree" {

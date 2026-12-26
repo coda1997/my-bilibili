@@ -14,17 +14,16 @@ import (
 // The source worker only produces results; Tick accepts them on this thread.
 // Construction and State perform no source or playback operations.
 type Session struct {
-	source       Source
-	controller   *playback.Controller
-	options      Options
-	resumeLookup func(catalog.VideoID) (catalog.PartID, time.Duration)
-	video        catalog.Video
-	detailPhase  DetailPhase
-	detailError  catalog.Code
-	ctx          context.Context
-	cancel       context.CancelFunc
-	started      bool
-	closed       bool
+	source      Source
+	controller  *playback.Controller
+	options     Options
+	video       catalog.Video
+	detailPhase DetailPhase
+	detailError catalog.Code
+	ctx         context.Context
+	cancel      context.CancelFunc
+	started     bool
+	closed      bool
 
 	requests         chan sourceRequest
 	results          chan sourceResult

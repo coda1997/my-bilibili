@@ -46,7 +46,7 @@ func (a clientAccountController) DiscardUnsaved() error {
 	return nil
 }
 func (a clientAccountController) RequestClose(discard bool) bool {
-	a.core.RequestClose(false)
+	a.core.RequestClose()
 	if discard {
 		state := a.core.account.Snapshot()
 		if !state.Busy && (state.Unsaved || state.Phase == account.DeleteFailed) {

@@ -11,7 +11,7 @@ import (
 	"my-bilibili/internal/playback"
 )
 
-func TestAutoNextPartCompletesHistoryAndStartsNextPart(t *testing.T) {
+func TestAutoNextPartStartsNextPart(t *testing.T) {
 	h := newCoreHarness(t, false)
 	startCore(t, h)
 	if err := h.core.OpenEntry(catalog.Entry{Kind: catalog.BVEntry, ID: "BV0000000001"}); err != nil {
@@ -30,12 +30,6 @@ func TestAutoNextPartCompletesHistoryAndStartsNextPart(t *testing.T) {
 	if !h.opener.engines[0].closed || len(h.opener.engines) != 2 || v.session.State().WatchSequence != 2 {
 		t.Fatal("incorrect part or engine lifetime")
 	}
-	for _, record := range h.core.history.State().Records {
-		if record.Ref.Part == "101" && record.Completed {
-			return
-		}
-	}
-	t.Fatal("advance dropped the previous part's completion")
 }
 
 func TestRelatedContinuationIsBoundToVisibleEndedVisit(t *testing.T) {

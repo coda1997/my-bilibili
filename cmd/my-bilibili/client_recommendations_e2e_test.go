@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"slices"
 	"testing"
 	"time"
@@ -26,7 +25,7 @@ func TestRecommendationSceneRealCompositionColdDemandRefreshAndEveryCardPlayBack
 }
 
 func TestRecommendationScrollAppendBackAndRefresh(t *testing.T) {
-	c, backend, _ := syntheticCore(t, "recommendations", "")
+	c, backend, _ := syntheticCore(t, "recommendations")
 	a := &clientApplication{core: c, backend: backend}
 	a.wireShell()
 	a.syncViews()
@@ -78,7 +77,7 @@ func TestRecommendationScrollAppendBackAndRefresh(t *testing.T) {
 }
 
 func TestRecommendationCreatorPicturesInBothLayouts(t *testing.T) {
-	c, backend, _ := syntheticCore(t, signedInRecommendations, "")
+	c, backend, _ := syntheticCore(t, signedInRecommendations)
 	a := &clientApplication{core: c, backend: backend}
 	a.wireShell()
 	a.syncViews()
@@ -126,7 +125,7 @@ func TestRecommendationCreatorPicturesInBothLayouts(t *testing.T) {
 }
 
 func checkRecommendationBatches(t *testing.T, scene string) {
-	c, backend, opener := syntheticCore(t, scene, "")
+	c, backend, opener := syntheticCore(t, scene)
 	a := &clientApplication{core: c, backend: backend}
 	a.wireShell()
 	a.syncViews()
@@ -146,9 +145,6 @@ func checkRecommendationBatches(t *testing.T, scene string) {
 		}
 	} else if state.Phase != account.SignedIn || !state.Stored || !state.Restored || !scope.Authenticated || state.SessionEpoch == 0 {
 		t.Fatal("scene did not restore a verified synthetic account")
-	}
-	if _, ok := c.config.historyStore.(*browseHistory); !ok {
-		t.Fatal("disk history used")
 	}
 	ids := slices.Clone(c.coverDemand)
 	if len(ids) == 0 || len(ids) >= 12 {
@@ -206,27 +202,13 @@ func checkRecommendationBatches(t *testing.T, scene string) {
 	if err != nil || o.FeedCalls != 2 || o.FeedPeak != 1 || o.FeedActive != 0 || o.FeedCount != 12 || o.FeedPhase != "ready" {
 		t.Fatal("actual feed observation", o, err)
 	}
-	c.RequestClose(false)
+	c.RequestClose()
 	waitCore(t, c, func() bool { return c.closed })
 	a.closed = true
 	data, _ = json.Marshal(a.clientObservation())
 	o, err = previewbundle.ParseClientObservation(data)
 	if err != nil || o.FeedCalls != 2 || o.FeedPhase != "closed" || o.FeedActive != 0 {
 		t.Fatal("closed feed observation", o, err)
-	}
-}
-
-func TestRecommendationsSceneRejectsDiskHistoryAndDoesNotMutateSentinel(t *testing.T) {
-	directory := t.TempDir()
-	t.Setenv("MY_BILIBILI_E2E_HISTORY_DIR", directory)
-	for _, scene := range []string{"recommendations", "recommendations-signed-in"} {
-		if _, err := composeClient("../../internal/fixture/assets", clientOptions{scenario: scene}); err != catalog.Invalid {
-			t.Fatal(scene, "disk path accepted", err)
-		}
-	}
-	files, err := os.ReadDir(directory)
-	if err != nil || len(files) != 0 {
-		t.Fatal("startup mutated rejected history directory")
 	}
 }
 
@@ -299,7 +281,7 @@ func waitRecommendationCover(t *testing.T, c *clientCore, ui *gui.Tester) {
 func checkRecommendationNavigation(t *testing.T, scene string) {
 	for _, width := range []int{800, 1120} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
-			c, backend, _ := syntheticCore(t, scene, "")
+			c, backend, _ := syntheticCore(t, scene)
 			a := &clientApplication{core: c, backend: backend, interval: 500 * time.Millisecond}
 			a.wireShell()
 			a.syncViews()

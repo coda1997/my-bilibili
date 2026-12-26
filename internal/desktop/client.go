@@ -13,9 +13,7 @@ import (
 	accountview "my-bilibili/internal/desktop/pages/account"
 	"my-bilibili/internal/desktop/pages/browse"
 	catalogview "my-bilibili/internal/desktop/pages/catalog"
-	historyview "my-bilibili/internal/desktop/pages/history"
 	playerview "my-bilibili/internal/desktop/pages/player"
-	"my-bilibili/internal/history"
 )
 
 type AccountProfile struct {
@@ -26,15 +24,12 @@ type AccountProfile struct {
 // ClientStatus contains presentation state only. Composition owns all account,
 // content, persistence and close decisions, including rechecking button actions.
 type ClientStatus struct {
-	Profile                   AccountProfile
-	AccountPhase              account.Phase
-	AccountError              account.Code
-	AccountBusy, Stored       bool
-	HistoryPhase              history.Phase
-	HistoryError              history.Code
-	HistoryDirty, HistoryBusy bool
-	Switching, Closing        bool
-	Error                     catalog.Code
+	Profile             AccountProfile
+	AccountPhase        account.Phase
+	AccountError        account.Code
+	AccountBusy, Stored bool
+	Switching, Closing  bool
+	Error               catalog.Code
 }
 
 type clientRoute uint8
@@ -42,7 +37,6 @@ type clientRoute uint8
 const (
 	catalogTab clientRoute = iota
 	playerTab
-	historyTab
 	accountTab
 	feedTab
 	followingTab
@@ -63,9 +57,7 @@ type Client struct {
 	OpenCreator                func(int64) error
 	CreatorAction              func(*CreatorVisit, CreatorAction) error
 	VideoLink                  func(catalog.VideoID, bool) error
-	LocalHistory               func() []history.Record
 	Catalog                    *catalogview.View
-	History                    *historyview.View
 	Account                    *accountview.View
 	KeepAccountAndClose        func()
 	Leave                      func(NavigationID)
@@ -110,13 +102,11 @@ type Client struct {
 }
 
 type clientPane struct {
-	historyReady                         bool
 	tab                                  clientRoute
 	navigation                           NavigationID
 	player                               *playerview.View
 	epoch                                uint64
 	catalog                              *catalogview.View
-	history                              *historyview.View
 	account                              *accountview.View
 	openError                            catalog.Code
 	canRetry, closing, full, hideSidebar bool
@@ -132,7 +122,7 @@ type clientPresentation struct {
 }
 
 func (v *Client) ShowCatalog() { v.browse(catalogTab) }
-func (v *Client) ShowHistory() { v.show(historyTab) }
+func (v *Client) ShowHistory() { v.show(cloudTab) }
 func (v *Client) ShowAccount() { v.show(accountTab) }
 
 func (v *Client) DismissAccount() {
@@ -165,10 +155,6 @@ func (v *Client) show(tab clientRoute) {
 		}
 	case followingTab, cloudTab, laterTab, favoritesTab:
 		v.library.Hide()
-	case historyTab:
-		if pane := v.History; pane != nil {
-			pane.Hide()
-		}
 	case accountTab:
 		if pane := v.Account; pane != nil {
 			if err := pane.Hide(); err != nil || pane.DismissFailed() {
@@ -223,17 +209,11 @@ func (v *Client) snapshot() clientPresentation {
 	switch v.tab {
 	case accountTab:
 		pane.account = v.Account
-	case historyTab:
-		pane.history = v.History
 	case playerTab:
 		pane.full = v.player != nil && v.player.Fullscreen()
 	case catalogTab:
 		pane.catalog = v.Catalog
-		pane.historyReady = status.HistoryPhase == history.Ready
-	case favoritesTab, followingTab, cloudTab, laterTab, creatorTab:
-		pane.historyReady = status.HistoryPhase == history.Ready
 	case feedTab:
-		pane.historyReady = status.HistoryPhase == history.Ready
 		// The feed already explains how to sign in again in place of the cards.
 		if v.feed.ShowsAccountNotice() && status.AccountError == account.ExpiredSession {
 			status.AccountError = account.None
@@ -270,10 +250,6 @@ func (v *Client) Refresh() {
 	case accountTab:
 		if v.Account != nil {
 			v.Account.Refresh()
-		}
-	case historyTab:
-		if v.History != nil {
-			v.History.Refresh()
 		}
 	case playerTab:
 		if v.PlayerVisible() {
@@ -394,14 +370,12 @@ func (v *Client) renderPane(context *gui.Context, pane clientPane, width, height
 		} else {
 			clientPlaceholder(width, height, "账号面板暂不可用。")
 		}
-	case historyTab, cloudTab:
-		v.renderHistory(context, pane, width, height)
+	case cloudTab:
+		v.renderHistory(pane, width, height)
 	case playerTab:
 		v.renderDetail(context, pane, width, height, shortcuts)
 	case feedTab:
-		options := v.cardOptions()
-		options.Progress = v.localProgress()
-		v.feed.Render(width, height, pane.closing, options)
+		v.feed.Render(width, height, pane.closing, v.cardOptions())
 	case followingTab, laterTab, favoritesTab:
 		v.renderLibrary(width, height, pane.closing)
 	case creatorTab:
@@ -409,7 +383,6 @@ func (v *Client) renderPane(context *gui.Context, pane clientPane, width, height
 	default:
 		if pane.catalog != nil {
 			pane.catalog.Wake = v.Wake
-			pane.catalog.Progress = v.localProgress()
 			pane.catalog.Recent = v.recentSearches
 			pane.catalog.OpenCreator = v.OpenCreator
 			pane.catalog.SetQuery = func(query string) { v.query.Set(query); v.rememberSearch(query) }
@@ -491,28 +464,5 @@ func accountMessage(code account.Code) string {
 		return "登录服务暂时无法完成请求，请在账号页重试。"
 	default:
 		return "账号操作未完成，请在账号页处理。"
-	}
-}
-
-func historyMessage(s ClientStatus) string {
-	if s.Closing || s.HistoryPhase == history.Loading {
-		return ""
-	}
-	if s.HistoryError == history.Uncertain || s.HistoryPhase == history.Failed && s.HistoryDirty {
-		return "最新播放进度尚未确认保存，请在历史页处理。"
-	}
-	switch s.HistoryError {
-	case history.None:
-		return ""
-	case history.InUse:
-		return "本机历史记录被占用"
-	case history.LockUnsupported:
-		return "当前系统无法安全访问历史记录，当前播放进度暂不保存。"
-	case history.Corrupt, history.UnsupportedVersion:
-		return "历史记录无法读取，原文件已保留，请在历史页处理。"
-	case history.Closed:
-		return "历史记录已关闭。"
-	default:
-		return "历史记录暂不可用，请在历史页重试。"
 	}
 }

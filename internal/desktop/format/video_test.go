@@ -24,9 +24,6 @@ func TestTimeAndCounts(t *testing.T) {
 			t.Errorf("%s: got %s, want %s", d, got, want)
 		}
 	}
-	if got := HistoryTime(3*time.Second, time.Hour); got != "0:03 / 60:00" {
-		t.Error(got)
-	}
 	for n, want := range map[int64]string{0: "0 播放", 9999: "9999 播放", 10000: "1.0万 播放", 123000000: "1.2亿 播放"} {
 		if got := ViewCount(n); got != want {
 			t.Errorf("%d: got %s, want %s", n, got, want)

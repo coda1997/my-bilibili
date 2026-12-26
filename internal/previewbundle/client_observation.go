@@ -14,7 +14,6 @@ import (
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/danmaku"
-	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 )
 
@@ -50,11 +49,6 @@ type ClientObservation struct {
 	DanmakuGeneration, DanmakuRevision                           uint64
 	Segment, CachedSegments, CachedEntries, CachedTextBytes      int
 	DanmakuActiveRequests, VisibleComments, TextLayouts          int
-	HistoryPhase                                                 history.Phase
-	HistoryError                                                 history.Code
-	HistoryCount                                                 int
-	HistoryRevision, HistorySavedRevision                        uint64
-	HistoryBusy, HistoryDirty                                    bool
 	PendingOwners                                                int
 	Resources                                                    mpv.Resources
 	Minimized, Closing, Closed                                   bool
@@ -90,7 +84,7 @@ func clientCalls(total, active, peak, cap int) bool {
 }
 
 func validClientObservation(o ClientObservation) bool {
-	if !clientPhases(o) || !clientAccountCode(o.AccountError) || !clientHistoryCode(o.HistoryError) {
+	if !clientPhases(o) || !clientAccountCode(o.AccountError) {
 		return false
 	}
 	for _, code := range []catalog.Code{o.SearchError, o.FeedError, o.DetailError, o.SelectionError, o.PlaybackRetryError, o.ResumeError, o.DanmakuError} {
@@ -128,8 +122,7 @@ func validClientObservation(o ClientObservation) bool {
 		o.VisibleComments > 0 && (o.DanmakuGeneration != s.Generation || o.PlaybackPart == 0) {
 		return false
 	}
-	if !clientCount(o.HistoryCount, 500) || o.HistorySavedRevision > o.HistoryRevision ||
-		!clientCount(o.PendingOwners, 10) || !o.Closing && !o.Closed && o.PendingOwners != 0 {
+	if !clientCount(o.PendingOwners, 10) || !o.Closing && !o.Closed && o.PendingOwners != 0 {
 		return false
 	}
 	r := o.Resources
@@ -143,9 +136,9 @@ func validClientObservation(o ClientObservation) bool {
 			o.SourceActive == 0 && o.SearchActive == 0 && o.APIActive == 0 && o.CoverActive == 0 &&
 			o.DanmakuActiveRequests == 0 && o.VisibleComments == 0 && o.TextLayouts == 0 &&
 			o.CachedSegments == 0 && o.CachedEntries == 0 && o.CachedTextBytes == 0 && o.CoverRetained == 0 &&
-			!o.Resolving && !o.Resuming && !o.DesiredPlaying && !o.HistoryBusy &&
+			!o.Resolving && !o.Resuming && !o.DesiredPlaying &&
 			o.AccountPhase == account.Done && o.SearchPhase == catalog.SearchClosed &&
-			o.DanmakuPhase == danmaku.LoadClosed && o.HistoryPhase == history.Done
+			o.DanmakuPhase == danmaku.LoadClosed
 	}
 	return true
 }
@@ -191,11 +184,6 @@ func clientPhases(o ClientObservation) bool {
 	}
 	switch o.DanmakuPhase {
 	case danmaku.LoadInitial, danmaku.LoadLoading, danmaku.LoadReady, danmaku.LoadFailed, danmaku.LoadClosed:
-	default:
-		return false
-	}
-	switch o.HistoryPhase {
-	case history.Initial, history.Loading, history.Ready, history.Failed, history.Closing, history.Done:
 		return true
 	}
 	return false
@@ -215,15 +203,6 @@ func clientAccountCode(code account.Code) bool {
 	switch code {
 	case account.None, account.Invalid, account.Network, account.ServiceRejected, account.ExpiredSession,
 		account.Storage, account.Missing, account.Busy, account.Canceled, account.Timeout, account.Closed:
-		return true
-	}
-	return false
-}
-
-func clientHistoryCode(code history.Code) bool {
-	switch code {
-	case history.None, history.Invalid, history.Storage, history.InUse, history.LockUnsupported, history.Corrupt,
-		history.UnsupportedVersion, history.Uncertain, history.Closed:
 		return true
 	}
 	return false

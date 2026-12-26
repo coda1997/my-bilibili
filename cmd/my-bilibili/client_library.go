@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"my-bilibili/internal/account"
+	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/desktop/pages/browse"
 )
@@ -99,6 +100,13 @@ func (a *clientApplication) syncLibrary(g *clientScope) {
 			l.pending = nil
 		}
 		a.shell.SetLibrary(browse.State{})
+		return
+	}
+	// A pending report may change both the resume target and the page order.
+	// Wait for the worker without blocking navigation or using local progress.
+	if section == catalog.CloudHistory && g.cloud != nil && g.cloud.writing.Load() {
+		l.cancel()
+		a.shell.SetLibrary(browse.State{Section: section, Loading: true})
 		return
 	}
 	if g.cloud != nil && g.cloud.changed.Swap(false) {
@@ -231,6 +239,10 @@ func (a *clientApplication) libraryAction(state browse.State, action browse.Acti
 	if a.shell.LibrarySection() != state.Section || state.Section == 0 {
 		return catalog.Canceled
 	}
+	if state.Section == catalog.CloudHistory && g.cloud != nil && (g.cloud.writing.Load() || g.cloud.changed.Load()) {
+		a.syncLibrary(g)
+		return catalog.Canceled
+	}
 	l := &g.library
 	if l.section != state.Section || l.page != state.Page ||
 		l.pending != nil && (action.Video == "" || l.pending.mode != libraryAppend || l.pending.cancel == nil) {
@@ -245,7 +257,7 @@ func (a *clientApplication) libraryAction(state browse.State, action browse.Acti
 				if state.Section == catalog.Favorites || state.Section == catalog.Following {
 					return a.core.OpenEntry(entry)
 				}
-				return a.core.openWithProgress(entry, v)
+				return a.core.Open(entry, app.Options{InitialPart: v.Part, StartAt: v.Position, Autoplay: true})
 			}
 		}
 		return catalog.Invalid

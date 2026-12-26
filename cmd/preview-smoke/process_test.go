@@ -60,7 +60,7 @@ func TestLiveSurvivalRejectsAlreadyExitedProcess(t *testing.T) {
 
 func TestBackgroundLaunchOverridesParentEnvironment(t *testing.T) {
 	for _, clientScene := range []string{"", "browse", "recommendations"} {
-		env, err := scenarioEnvironment([]string{"MYGO_DEV_BACKGROUND=0"}, "/owned/socket", "", clientScene, "", false)
+		env, err := scenarioEnvironment([]string{"MYGO_DEV_BACKGROUND=0"}, "/owned/socket", "", clientScene, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -72,7 +72,7 @@ func TestBackgroundLaunchOverridesParentEnvironment(t *testing.T) {
 }
 
 func TestFullscreenLaunchDoesNotInheritBackgroundSetting(t *testing.T) {
-	env, err := scenarioEnvironment([]string{"MYGO_DEV_BACKGROUND=1"}, "/owned/socket", "", "browse", "", true)
+	env, err := scenarioEnvironment([]string{"MYGO_DEV_BACKGROUND=1"}, "/owned/socket", "", "browse", true)
 	if err != nil || strings.Contains(strings.Join(env, "\n"), "MYGO_DEV_BACKGROUND=") {
 		t.Fatal("foreground browse must start with normal macOS activation", err)
 	}

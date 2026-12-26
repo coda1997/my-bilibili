@@ -1,11 +1,8 @@
 package desktop
 
 import (
-	"time"
-
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/desktop/components/video"
-	"my-bilibili/internal/desktop/format"
 )
 
 func (v *Client) SetRecommendations(cards []catalog.Summary, covers video.Images, open func(catalog.Entry) error) {
@@ -43,10 +40,6 @@ func (v *Client) ShowRecommendations() {
 
 func (v *Client) VisibleCoverIDs() []string {
 	switch v.tab {
-	case historyTab:
-		if v.History != nil {
-			return v.History.VisibleCoverIDs()
-		}
 	case feedTab:
 		return v.feed.VisibleCoverIDs()
 	case creatorTab:
@@ -80,28 +73,4 @@ func (v *Client) NearbyCoverIDs() []string {
 		}
 	}
 	return nil
-}
-
-func (v *Client) localProgress() map[catalog.VideoID]video.Progress {
-	progress := make(map[catalog.VideoID]video.Progress)
-	if v.LocalHistory == nil {
-		return progress
-	}
-	for _, record := range v.LocalHistory() {
-		id := record.Ref.Video
-		if _, found := progress[id]; found {
-			continue
-		}
-		label := "看到 " + format.Clock(record.Position)
-		if record.Completed {
-			label = "已看完"
-		} else if record.Position < time.Second {
-			label = "刚开始看"
-		}
-		if record.PartTitle != "" && record.PartTitle != record.Title {
-			label += " · " + record.PartTitle
-		}
-		progress[id] = video.Progress{Label: label, Position: record.Position, Duration: record.Duration, Completed: record.Completed}
-	}
-	return progress
 }

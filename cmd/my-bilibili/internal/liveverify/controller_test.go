@@ -18,7 +18,6 @@ import (
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/danmaku"
-	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 	"my-bilibili/internal/previewbundle"
 )
@@ -26,8 +25,6 @@ import (
 type verifyMachine struct {
 	t                                                               *testing.T
 	r                                                               *Run
-	h                                                               *verificationHistory
-	store                                                           *verifyHistorySpy
 	v                                                               *Controller
 	s                                                               Snapshot
 	now                                                             time.Time
@@ -39,44 +36,23 @@ type verifyMachine struct {
 	generation                                                      uint64
 }
 
-func newVerifyMachine(t *testing.T, r *Run) *verifyMachine {
-	t.Helper()
-	h, spy := verifyTestOwnedHistory(t, r)
-	if h.Acquire() != nil {
-		t.Fatal("machine Store acquire failed")
-	}
-	records, err := h.Load()
-	if err != nil {
-		t.Fatal("machine Store load failed")
-	}
-	return verifyMachineForSnapshot(t, r, spy, records)
-}
-
-// Playback and navigation cases start after history has loaded. Only the
-// filesystem integration tests acquire a Store and establish this proof via I/O.
 func newVerifyActionMachine(t *testing.T, fields map[string]any) *verifyMachine {
 	t.Helper()
 	plan, err := parseVerificationPlan(verifyTestJSON(t, fields))
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := verifyTestBudget(t, verificationCounts{}, plan.Launch)
+	r := verifyTestBudget(t, verificationCounts{})
 	r.plan = plan
 	r.runDirectory = t.TempDir()
-	r.continuationPath = filepath.Join(r.runDirectory, "continuation.json")
-	spy := &verifyHistorySpy{}
-	if _, err := r.HistoryStore(spy); err != nil {
-		t.Fatal(err)
-	}
-	r.history.last.Loaded = true
-	return verifyMachineForSnapshot(t, r, spy, nil)
+	return newVerifyMachine(t, r)
 }
 
-func verifyMachineForSnapshot(t *testing.T, r *Run, spy *verifyHistorySpy, records []history.Record) *verifyMachine {
+func newVerifyMachine(t *testing.T, r *Run) *verifyMachine {
 	t.Helper()
-	m := &verifyMachine{t: t, r: r, h: r.history, store: spy, now: r.started.Add(time.Millisecond)}
+	m := &verifyMachine{t: t, r: r, now: r.started.Add(time.Millisecond)}
 	r.now = func() time.Time { return m.now }
-	m.s = Snapshot{Account: account.State{Phase: account.SignedIn, Stored: true, Restored: true, SessionEpoch: 1}, Search: catalog.SearchState{Phase: catalog.SearchInitial}, History: history.State{Phase: history.Ready, Records: records}, ScopeRevision: 1, PlayerMounted: true, WindowVisible: true}
+	m.s = Snapshot{Account: account.State{Phase: account.SignedIn, Stored: true, Restored: true, SessionEpoch: 1}, Search: catalog.SearchState{Phase: catalog.SearchInitial}, ScopeRevision: 1, PlayerMounted: true, WindowVisible: true}
 	actions := Actions{Snapshot: func() Snapshot { return m.s },
 		Search: func(query string) error {
 			m.searches++
@@ -88,13 +64,6 @@ func verifyMachineForSnapshot(t *testing.T, r *Run, spy *verifyHistorySpy, recor
 			m.entry, m.options = entry, options
 			m.s.Navigation++
 			m.s.Player = app.State{DetailPhase: app.DetailReady, Video: catalog.Video{ID: catalog.VideoID(entry.ID), Title: verifyTestPrivate, Creator: "Original creator", Parts: []catalog.Part{{ID: "101", Title: "Original first", Duration: time.Minute}, {ID: "102", Title: "Original second", Duration: time.Minute}}}, SelectedPart: "101", Volume: 1, Rate: 1}
-			if options.InitialPart != "" {
-				m.s.Player.SelectedPart = options.InitialPart
-			}
-			if options.Autoplay {
-				m.native(m.s.Player.SelectedPart, "80", 0)
-				m.s.Player.Resuming = true
-			}
 			return nil
 		},
 		SelectPart: func(part catalog.PartID) error { m.parts++; m.native(part, "80", 0); return nil },
@@ -167,49 +136,15 @@ func (m *verifyMachine) comments(visible int) {
 	m.s.DanmakuWindowAccepted = true
 	m.s.VisibleComments, m.s.TextLayouts = visible, visible
 }
-func (m *verifyMachine) save() {
-	record := verifyTestRecord()
-	record.Ref = catalog.PartRef{Video: m.s.Player.Video.ID, Part: m.s.Player.PlaybackPart}
-	record.Position = m.s.Player.Playback.Position
-	record.Duration = m.s.Player.Playback.Duration
-	record.UpdatedAt = m.now.UTC()
-	rows := append([]history.Record(nil), m.s.History.Records...)
-	replaced := false
-	for i := range rows {
-		if rows[i].Ref == record.Ref {
-			rows[i] = record
-			replaced = true
-			break
-		}
-	}
-	if !replaced {
-		rows = append(rows, record)
-	}
-	if m.h.Save(rows) != nil {
-		m.t.Fatal("machine checkpoint failed")
-	}
-	m.s.History.Records = m.h.proof().Records
-	m.s.History.Revision++
-	m.s.History.SavedRevision = m.s.History.Revision
-	m.s.History.Busy, m.s.History.Dirty = false, false
-}
-func (m *verifyMachine) closeActual() error {
+func (m *verifyMachine) closeActual() {
 	if len(m.engines) > 0 {
 		if m.engines[len(m.engines)-1].Close() != nil {
 			m.t.Fatal("synthetic current engine close failed")
 		}
 	}
-	err := m.h.Close()
 	m.s.Closing = true
-	m.s.Closed = err == nil
+	m.s.Closed = true
 	m.s.PendingOwners = 0
-	if err != nil {
-		m.s.PendingOwners = 1
-		m.s.History.Phase = history.Failed
-		m.s.History.Error = history.Storage
-	} else {
-		m.s.History.Phase = history.Done
-	}
 	m.s.Account.Phase = account.Done
 	m.s.Account.SessionEpoch = 0
 	m.s.Search.Phase = catalog.SearchClosed
@@ -223,7 +158,6 @@ func (m *verifyMachine) closeActual() error {
 	m.s.Danmaku = danmaku.LoadState{Phase: danmaku.LoadClosed}
 	m.s.DanmakuWindowAccepted = false
 	m.s.VisibleComments, m.s.TextLayouts = 0, 0
-	return err
 }
 func (m *verifyMachine) finish() ([]previewbundle.LiveReceipt, []byte, error) {
 	report := m.v.Report(m.s)
@@ -251,38 +185,15 @@ func (m *verifyMachine) completeFirst() {
 	}
 	m.comments(1)
 	m.tick()
-	if m.v.phase != "history" || m.pauses != 1 {
+	if m.v.phase != "pause" || m.pauses != 1 {
 		m.t.Fatal("danmaku acceptance did not pause for observed progress")
 	}
-	m.save()
 	m.tick()
 	if !m.v.stopped || !m.v.complete || m.closes != 1 {
-		m.t.Fatal("useful saved progress did not request exactly one close")
+		m.t.Fatal("confirmed pause did not request exactly one close")
 	}
 }
-func (m *verifyMachine) completeSecond() {
-	m.tick()
-	m.tick()
-	if m.v.phase != "resume" {
-		m.t.Fatal("second launch did not use private exact Continue")
-	}
-	m.s.Player.Resuming = false
-	m.s.Player.Playback.Position = m.options.StartAt
-	m.s.Player.Playback.State = playback.Paused
-	m.tick()
-	m.playing(m.options.StartAt + 100*time.Millisecond)
-	m.playing(m.options.StartAt + 200*time.Millisecond)
-	if m.v.phase != "history" || !m.v.resumed {
-		m.t.Fatal("same-part confirmed progression did not prove resume")
-	}
-	m.save()
-	m.tick()
-	if !m.v.complete || m.closes != 1 {
-		m.t.Fatal("second progress did not close")
-	}
-}
-
-func TestVerificationFixedTwoLaunchFlowUsesExactCheckpointAndSafeReceipts(t *testing.T) {
+func TestVerificationSingleLaunchUsesSafeReceipts(t *testing.T) {
 	f := verifyTestPaths(t)
 	p := verifyTestPlan(1)
 	p["query"] = verifyTestPrivate
@@ -293,9 +204,7 @@ func TestVerificationFixedTwoLaunchFlowUsesExactCheckpointAndSafeReceipts(t *tes
 	if first.opens != 1 || first.searches != 1 || first.plays != 1 || first.parts != 1 || first.qualities != 1 || first.r.budget.snapshot().MediaOpens != 3 {
 		t.Fatal("first launch actions or attempt bounds changed")
 	}
-	if first.closeActual() != nil {
-		t.Fatal("first actual cleanup failed")
-	}
+	first.closeActual()
 	rows, output, err := first.finish()
 	if err != nil || rows[len(rows)-1].Result != "pass" {
 		t.Fatal("first complete loop failed")
@@ -308,36 +217,8 @@ func TestVerificationFixedTwoLaunchFlowUsesExactCheckpointAndSafeReceipts(t *tes
 	if bytes.Contains(output, []byte(verifyTestPrivate)) || bytes.Contains(output, []byte(verifyTestVideo)) || bytes.Contains(output, []byte("https://")) {
 		t.Fatal("public receipts leaked identity/content/location")
 	}
-	data, err := os.ReadFile(first.r.continuationPath)
-	if err != nil || len(data) > 4096 {
-		t.Fatal("owned continuation missing or too large")
-	}
-	c, err := parseVerificationContinuation(data)
-	if err != nil || c.PartID != "102" || c.PositionMS != 1400 || c.MediaOpens != 3 || bytes.Contains(data, []byte(verifyTestPrivate)) {
-		t.Fatal("continuation did not use exact last successfully saved progress")
-	}
-	info, err := os.Stat(first.r.continuationPath)
-	if err != nil || info.Mode().Perm() != 0600 {
-		t.Fatal("continuation was not private")
-	}
-	p = verifyTestPlan(2)
-	p["video_id"] = "BV0000000002"
-	p["part_page"], p["quality_index"] = 1000, 16
-	f.writePlan(t, p)
-	second := newVerifyMachine(t, f.prepare(t))
-	second.completeSecond()
-	if second.searches != 0 || second.opens != 1 || second.plays != 0 || second.parts != 0 || second.qualities != 0 || second.entry.ID != verifyTestVideo || second.options.InitialPart != "102" || second.options.StartAt != 1400*time.Millisecond || !second.options.Autoplay || second.r.budget.snapshot().MediaOpens != 4 {
-		t.Fatal("launch2 substituted plan/latest row or reset whole-plan budget")
-	}
-	if second.closeActual() != nil {
-		t.Fatal("second cleanup failed")
-	}
-	rows, _, err = second.finish()
-	if err != nil || !rows[len(rows)-1].HistoryRestored || !rows[len(rows)-1].SamePart || !rows[len(rows)-1].Resumed || rows[len(rows)-1].Result != "pass" {
-		t.Fatal("second close lost actual resume evidence")
-	}
-	if _, err := os.Stat(second.r.continuationPath); !os.IsNotExist(err) || !verificationDirectory(second.r.runDirectory) {
-		t.Fatal("successful second launch removed wrong ownership marker")
+	if files, err := os.ReadDir(first.r.runDirectory); err != nil || len(files) != 0 {
+		t.Fatal("verification persisted a playback checkpoint", err)
 	}
 	if run, err := prepareVerification(f.planPath, f.directory, f.executable); err == nil || run != nil {
 		t.Fatal("completed run reused")
@@ -492,76 +373,17 @@ func TestVerificationDanmakuSeekRequiresObservedPositionPictureAndNewProgress(t 
 	}
 }
 
-func TestVerificationResumeRejectsNoPictureZeroOrWrongPart(t *testing.T) {
-	for _, kind := range []string{"no-picture", "zero-position", "wrong-part"} {
-		t.Run(kind, func(t *testing.T) {
-			r, f := verifyTestRun(t)
-			first := newVerifyMachine(t, r)
-			first.completeFirst()
-			if first.closeActual() != nil {
-				t.Fatal("first cleanup failed")
-			}
-			if _, _, err := first.finish(); err != nil {
-				t.Fatal("first fixture finalization failed")
-			}
-			f.writePlan(t, verifyTestPlan(2))
-			m := newVerifyMachine(t, f.prepare(t))
-			m.tick()
-			m.tick()
-			m.s.Player.Resuming = false
-			if kind != "zero-position" {
-				m.s.Player.Playback.Position = m.options.StartAt
-				m.s.Player.Playback.State = playback.Paused
-				m.tick()
-			}
-			for i := 1; i <= 3; i++ {
-				m.s.Player.Playback.State = playback.Playing
-				m.s.Player.Playback.Position = m.options.StartAt + time.Duration(i)*100*time.Millisecond
-				m.s.PicturePresented = true
-				switch kind {
-				case "no-picture":
-					m.s.PicturePresented = false
-				case "zero-position":
-					m.s.Player.Playback.Position = time.Duration(i) * 100 * time.Millisecond
-				case "wrong-part":
-					m.s.Player.PlaybackPart = "999"
-				}
-				m.tick()
-			}
-			if m.v.resumed || m.v.complete || m.pauses != 0 {
-				t.Fatal("resume passed without actual same-part position/picture")
-			}
-			if !m.v.stopped {
-				m.now = m.r.started.Add(verificationProcessLimit)
-				m.v.Tick(m.now)
-			}
-			if m.closes != 1 {
-				t.Fatal("failed resume did not stop exactly once")
-			}
-			if _, err := os.Stat(m.r.continuationPath); err != nil {
-				t.Fatal("failed second launch destroyed private continuation")
-			}
-		})
-	}
-}
-
 type verificationFailWriter struct{}
 
 func (verificationFailWriter) Write([]byte) (int, error) { return 0, errors.New(verifyTestPrivate) }
 
-func TestVerificationFinalizationPreservesCleanupDiskAndReceiptFailures(t *testing.T) {
-	for _, kind := range []string{"pending-owner", "native-resource", "old-picture", "old-window", "store-close", "continuation-write", "deadline", "writer"} {
+func TestVerificationFinalizationPreservesCleanupAndReceiptFailures(t *testing.T) {
+	for _, kind := range []string{"pending-owner", "native-resource", "old-picture", "old-window", "deadline", "writer"} {
 		t.Run(kind, func(t *testing.T) {
 			r, _ := verifyTestRun(t)
 			m := newVerifyMachine(t, r)
 			m.completeFirst()
-			if kind == "store-close" {
-				m.store.closeErr = errors.New(verifyTestPrivate)
-			}
-			closeErr := m.closeActual()
-			if kind != "store-close" && closeErr != nil {
-				t.Fatal("fixture close failed")
-			}
+			m.closeActual()
 			switch kind {
 			case "pending-owner":
 				m.s.PendingOwners = 1
@@ -571,8 +393,6 @@ func TestVerificationFinalizationPreservesCleanupDiskAndReceiptFailures(t *testi
 				m.s.PicturePresented = true
 			case "old-window":
 				m.s.DanmakuWindowAccepted = true
-			case "continuation-write":
-				r.writeContinuation = func(string, []byte) error { return errors.New(verifyTestPrivate) }
 			case "deadline":
 				m.now = r.started.Add(verificationProcessLimit)
 			}
@@ -583,7 +403,7 @@ func TestVerificationFinalizationPreservesCleanupDiskAndReceiptFailures(t *testi
 				writer = verificationFailWriter{}
 			}
 			if err := r.Finish(report, writer); err == nil {
-				t.Fatal("cleanup/disk/receipt uncertainty became successful verification")
+				t.Fatal("cleanup/receipt uncertainty became successful verification")
 			} else {
 				verifyTestSafe(t, err)
 			}
@@ -600,73 +420,12 @@ func TestVerificationFinalizationPreservesCleanupDiskAndReceiptFailures(t *testi
 	}
 }
 
-func TestVerificationSecondLaunchPreservesOwnedContinuationOnFinalFailure(t *testing.T) {
-	for _, kind := range []string{"remove-error", "writer-error", "replaced-file", "changed-bytes"} {
-		t.Run(kind, func(t *testing.T) {
-			r, f := verifyTestRun(t)
-			first := newVerifyMachine(t, r)
-			first.completeFirst()
-			if first.closeActual() != nil {
-				t.Fatal("first close failed")
-			}
-			if _, _, err := first.finish(); err != nil {
-				t.Fatal("first finalization failed")
-			}
-			original, err := os.ReadFile(r.continuationPath)
-			if err != nil {
-				t.Fatal("private fixture read failed")
-			}
-			f.writePlan(t, verifyTestPlan(2))
-			second := newVerifyMachine(t, f.prepare(t))
-			second.completeSecond()
-			if second.closeActual() != nil {
-				t.Fatal("second close failed")
-			}
-			var output bytes.Buffer
-			var writer io.Writer = &output
-			want := original
-			file := second.r.continuationFile
-			switch kind {
-			case "remove-error":
-				second.r.removeContinuation = func(path string) error {
-					if os.Remove(path) != nil {
-						t.Error("synthetic unlink failed")
-					}
-					return errors.New(verifyTestPrivate)
-				}
-			case "writer-error":
-				writer = verificationFailWriter{}
-			case "replaced-file":
-				if os.Remove(second.r.continuationPath) != nil || os.WriteFile(second.r.continuationPath, original, 0600) != nil {
-					t.Fatal("synthetic identity replacement failed")
-				}
-			case "changed-bytes":
-				want = bytes.Clone(original)
-				want[0] = ' '
-				if os.WriteFile(second.r.continuationPath, want, 0600) != nil {
-					t.Fatal("synthetic in-place edit failed")
-				}
-			}
-			if err := second.r.Finish(second.v.Report(second.s), writer); err == nil {
-				t.Fatal("failed final action became successful second launch")
-			}
-			if _, err := file.Stat(); !errors.Is(err, os.ErrClosed) {
-				t.Fatal("finalization retained the original continuation file")
-			}
-			data, err := os.ReadFile(second.r.continuationPath)
-			if err != nil || !bytes.Equal(data, want) {
-				t.Fatal("failed second launch lost or replaced private continuation")
-			}
-		})
-	}
-}
-
 func TestVerificationPrivateSnapshotsAndErrorsCannotBecomeDiagnostics(t *testing.T) {
 	m := newVerifyActionMachine(t, verifyTestPlan(1))
 	r := m.r
 	m.s.Search.Query = verifyTestPrivate
 	m.s.Player.Video.Title = verifyTestPrivate
-	for _, value := range []any{m.s, m.v, Report{ref: catalog.PartRef{Video: verifyTestVideo, Part: "101"}}, r} {
+	for _, value := range []any{m.s, m.v, Report{failure: verifyTestPrivate}, r} {
 		if strings.Contains(fmt.Sprintf("%#v", value), verifyTestPrivate) || strings.Contains(fmt.Sprintf("%+v", value), verifyTestVideo) {
 			t.Fatal("private controller state formatted")
 		}

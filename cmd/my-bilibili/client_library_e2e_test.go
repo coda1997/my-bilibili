@@ -55,7 +55,7 @@ func TestFakeBiliLibraryAppendErrorRequiresManualRetry(t *testing.T) {
 }
 
 func TestLibrarySignedInBrowseResumeAndBack(t *testing.T) {
-	c, backend, _ := syntheticCore(t, signedInRecommendations, "")
+	c, backend, _ := syntheticCore(t, signedInRecommendations)
 	a := &clientApplication{core: c, backend: backend}
 	a.wireShell()
 	a.syncViews()
@@ -186,7 +186,6 @@ func TestLibrarySignedInBrowseResumeAndBack(t *testing.T) {
 	ui.Advance(200 * time.Millisecond)
 	scroll("稍后再看列表", -3000)
 	click("历史")
-	click("B 站")
 	loaded(catalog.CloudHistory, "BV0000000001")
 	appendVideos(catalog.CloudHistory, "B 站历史列表")
 	scroll("B 站历史列表", -3000)
@@ -222,7 +221,7 @@ func TestLibrarySignedInBrowseResumeAndBack(t *testing.T) {
 }
 
 func TestSaveFromRecommendationsAndPlayer(t *testing.T) {
-	c, backend, _ := syntheticCore(t, signedInRecommendations, "")
+	c, backend, _ := syntheticCore(t, signedInRecommendations)
 	a := &clientApplication{core: c, backend: backend}
 	a.wireShell()
 	a.syncViews()
@@ -302,7 +301,7 @@ func TestSaveFromRecommendationsAndPlayer(t *testing.T) {
 }
 
 func TestGuestSaveDismissAndCancelLoginKeepPlayer(t *testing.T) {
-	c, backend, _ := syntheticCore(t, "recommendations", "")
+	c, backend, _ := syntheticCore(t, "recommendations")
 	c.config.pauseSettled = func(engine playback.Engine) bool { return engine.Snapshot().State == playback.Paused }
 	a := &clientApplication{core: c, backend: backend}
 	a.wireShell()
@@ -401,10 +400,10 @@ func TestSaveRecheckAfterLostReceiptAndRejectRepeatedAction(t *testing.T) {
 	}
 }
 
-func TestLibraryReopenUsesLatestLocalProgress(t *testing.T) {
-	for _, tab := range []string{"稍后再看", "B 站"} {
+func TestLibraryReopenUsesOnlyServerProgress(t *testing.T) {
+	for _, tab := range []string{"稍后再看", "历史"} {
 		t.Run(tab, func(t *testing.T) {
-			c, b, engines := syntheticCore(t, signedInRecommendations, "")
+			c, b, engines := syntheticCore(t, signedInRecommendations)
 			a := &clientApplication{core: c, backend: b}
 			a.wireShell()
 			a.syncViews()
@@ -416,9 +415,6 @@ func TestLibraryReopenUsesLatestLocalProgress(t *testing.T) {
 					t.Fatal(err)
 				}
 				ui.Frame()
-			}
-			if tab == "B 站" {
-				click("历史")
 			}
 			click(tab)
 			name := "原创测试视频 01 · 测试 UP 主 · 00:30"
@@ -439,15 +435,15 @@ func TestLibraryReopenUsesLatestLocalProgress(t *testing.T) {
 				t.Fatal("lost remote resume target")
 			}
 			engines.engines[0].state.Position = 19 * time.Second
-			wait(func() bool { r := c.history.State().Records; return len(r) > 0 && r[0].Position == 19*time.Second })
+			wait(func() bool { return a.mounted.session.State().Playback.Position == 19*time.Second })
 			click("返回")
 			wait(list)
-			if !ui.HasText("继续播放 · 00:19") {
-				t.Error("card did not show local progress")
+			if !ui.HasText("继续播放 · 00:03") || ui.HasText("继续播放 · 00:19") {
+				t.Error("card did not retain server progress")
 			}
 			click(name)
 			wait(playing)
-			if got := a.mounted.session.State().Playback.Position; got != 19*time.Second || c.history.State().Records[0].Position != got {
+			if got := a.mounted.session.State().Playback.Position; got != 3*time.Second {
 				t.Fatalf("resumed at %s", got)
 			}
 			if c.group.library.page.Videos[0].Position != 3*time.Second {

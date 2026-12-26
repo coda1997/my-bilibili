@@ -50,7 +50,7 @@ func TestClientPreferencesSwitchAndRestart(t *testing.T) {
 	if err := h.core.group.video.session.ToggleMute(); err != nil {
 		t.Fatal(err)
 	}
-	h.core.RequestClose(false)
+	h.core.RequestClose()
 	waitCore(t, h.core, func() bool { return h.core.closed })
 	h = start()
 	openCore(t, h, "BV0000000003")
@@ -140,7 +140,7 @@ func TestLatePreferencesRespectExplicitDefaultRate(t *testing.T) {
 	if !session.Settings().Muted || !session.Settings().Modes.Loop || h.core.group.video.overlay.Settings().Opacity != .5 {
 		t.Fatal("choosing a rate discarded other saved settings")
 	}
-	h.core.RequestClose(false)
+	h.core.RequestClose()
 	waitCore(t, h.core, func() bool { return h.core.closed })
 	if store.saved.Playback.Rate != 1 || !store.saved.Playback.Muted || !store.saved.Playback.Modes.Loop {
 		t.Fatal("explicit default was not persisted", store.saved)
@@ -156,7 +156,7 @@ func TestLatePreferencesDoNotBlockOrOverwriteUserInput(t *testing.T) {
 		}
 		h.core.Tick()
 	}
-	h.core.RequestClose(false)
+	h.core.RequestClose()
 	close(store.release)
 	waitCore(t, h.core, func() bool { return h.core.closed })
 	if store.saved.Playback.Rate != 1.5 || !store.saved.Playback.Muted || store.saved.Danmaku.Opacity != .5 {

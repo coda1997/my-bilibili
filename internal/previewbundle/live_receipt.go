@@ -32,10 +32,6 @@ type LiveReceipt struct {
 	DurationMS        int64  `json:"duration_ms"`
 	DanmakuLoaded     bool   `json:"danmaku_loaded"`
 	VisibleComments   int    `json:"visible_comments"`
-	HistorySaved      bool   `json:"history_saved"`
-	HistoryRestored   bool   `json:"history_restored"`
-	SamePart          bool   `json:"same_part"`
-	Resumed           bool   `json:"resumed"`
 	APIRequests       int    `json:"api_requests"`
 	BootstrapRequests int    `json:"bootstrap_requests"`
 	CoverRequests     int    `json:"cover_requests"`
@@ -58,9 +54,7 @@ func liveError(code string) bool {
 		"session-expired", "verification-required", "rate-limited",
 		"service-unavailable", "quality-unavailable", "closed",
 		"invalid", "service-rejected", "expired", "storage", "missing", "busy",
-		"invalid-history", "history-storage", "history-in-use",
-		"history-lock-unsupported", "history-corrupt", "history-version",
-		"history-durability-uncertain", "history-closed", "media-failure":
+		"media-failure":
 		return true
 	}
 	return false
@@ -80,7 +74,7 @@ func validLiveReceipt(r LiveReceipt) bool {
 		return false
 	}
 	switch r.Stage {
-	case "restore", "search", "detail", "play", "danmaku", "history", "resume", "close":
+	case "restore", "search", "detail", "play", "danmaku", "close":
 	default:
 		return false
 	}
@@ -99,7 +93,7 @@ func validLiveReceipt(r LiveReceipt) bool {
 	for _, bound := range []struct{ value, maximum int }{
 		{r.SearchCount, 1000}, {r.Parts, 1000}, {r.Qualities, 16},
 		{r.VisibleComments, danmaku.MaxLanes}, {r.APIRequests, 24},
-		{r.BootstrapRequests, 2}, {r.CoverRequests, 4}, {r.MediaOpens, 4},
+		{r.BootstrapRequests, 2}, {r.CoverRequests, 4}, {r.MediaOpens, 3},
 		{r.PendingOwners, 9}, {r.NativeCores, 1}, {r.NativeRenderers, 1}, {r.NativeWorkers, 2},
 	} {
 		if bound.value < 0 || bound.value > bound.maximum {
@@ -110,9 +104,6 @@ func validLiveReceipt(r LiveReceipt) bool {
 		return false
 	}
 	if (r.VideoTrack || r.AudioTrack || r.PicturePresented) && r.NativeGeneration == 0 {
-		return false
-	}
-	if r.Resumed && (!r.HistoryRestored || !r.SamePart) {
 		return false
 	}
 	if r.Event == "closed" && r.Result != "fail" && (r.PendingOwners != 0 || r.NativeCores != 0 || r.NativeRenderers != 0 || r.NativeWorkers != 0 || r.VideoTrack || r.AudioTrack || r.PicturePresented || r.VisibleComments != 0) {
@@ -127,15 +118,12 @@ func validLiveReceipt(r LiveReceipt) bool {
 	switch r.Stage {
 	case "detail":
 		return r.Parts > 0
-	case "play", "resume":
+	case "play":
 		if !r.VideoTrack || !r.PicturePresented || r.NativeGeneration == 0 || r.PositionMS <= 0 || r.DurationMS <= 0 || r.Qualities == 0 || r.NativeCores != 1 || r.NativeRenderers != 1 || r.NativeWorkers == 0 {
 			return false
 		}
-		return r.Stage != "resume" || r.HistoryRestored && r.SamePart && r.Resumed
 	case "danmaku":
 		return r.DanmakuLoaded && r.VisibleComments > 0
-	case "history", "close":
-		return r.HistorySaved
 	}
 	return true
 }

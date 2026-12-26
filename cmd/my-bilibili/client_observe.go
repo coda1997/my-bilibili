@@ -14,9 +14,9 @@ import (
 // mapping below exports fixed enums, booleans and numeric counters.
 func (a *clientApplication) verificationSnapshot() liveverify.Snapshot {
 	c := a.core
-	s := liveverify.Snapshot{Account: c.account.Snapshot(), History: c.history.State(),
+	s := liveverify.Snapshot{Account: c.account.Snapshot(),
 		Search: catalog.SearchState{Phase: catalog.SearchInitial}, Player: app.State{DetailPhase: app.DetailInitial, Playback: c.lastPlayback},
-		Danmaku: danmaku.LoadState{Phase: danmaku.LoadInitial}, Navigation: c.navigation, ScopeRevision: c.config.service.State().Revision,
+		Danmaku: danmaku.LoadState{Phase: danmaku.LoadInitial}, Navigation: c.navigation,
 		PendingOwners: a.pendingOwners(), Resources: mpv.Owned(), Closing: c.closing, Closed: a.closed, Error: c.navigationError}
 	if a.window != nil && !a.closed {
 		s.WindowVisible = a.window.IsVisible() && !a.window.IsMinimized()
@@ -27,6 +27,9 @@ func (a *clientApplication) verificationSnapshot() liveverify.Snapshot {
 	api, cover := c.config.metrics.api.snapshot(), c.config.metrics.cover.snapshot()
 	s.APIActive, s.CoverActive = api.active, cover.active
 	if g := c.group; g != nil {
+		if bound := g.scope.State(); !g.retiring && bound.Authenticated && feedAccountMatches(s.Account, bound) {
+			s.ScopeRevision = bound.Revision
+		}
 		if g.browser != nil {
 			s.Search = g.browser.State()
 		}
@@ -71,7 +74,6 @@ func (a *clientApplication) clientObservation() previewbundle.ClientObservation 
 		APIRequests: api.calls, APIActive: api.active, APIPeak: api.peak, CoverRequests: cover.calls, CoverActive: cover.active,
 		DanmakuPhase: s.Danmaku.Phase, DanmakuError: s.Danmaku.Error, DanmakuGeneration: s.Danmaku.Generation, DanmakuRevision: s.Danmaku.Revision,
 		Segment: s.Danmaku.Segment, CachedSegments: s.Danmaku.CachedSegments, CachedEntries: s.Danmaku.Entries, CachedTextBytes: s.Danmaku.TextBytes, DanmakuActiveRequests: s.Danmaku.ActiveRequests, VisibleComments: s.VisibleComments, TextLayouts: s.TextLayouts,
-		HistoryPhase: s.History.Phase, HistoryError: s.History.Error, HistoryCount: len(s.History.Records), HistoryRevision: s.History.Revision, HistorySavedRevision: s.History.SavedRevision, HistoryBusy: s.History.Busy, HistoryDirty: s.History.Dirty,
 		PendingOwners: s.PendingOwners, Resources: s.Resources, Minimized: a.minimized, Closing: s.Closing, Closed: a.closed,
 	}
 	if a.window != nil && !a.closed {

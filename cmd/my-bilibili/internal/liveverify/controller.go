@@ -14,7 +14,6 @@ import (
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/danmaku"
-	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 	"my-bilibili/internal/previewbundle"
 )
@@ -23,7 +22,6 @@ type Snapshot struct {
 	Account                                                 account.State
 	Search                                                  catalog.SearchState
 	Player                                                  app.State
-	History                                                 history.State
 	Danmaku                                                 danmaku.LoadState
 	Navigation, ScopeRevision                               uint64
 	VideoTrack, AudioTrack, ExpectedAudio, PicturePresented bool
@@ -58,24 +56,24 @@ type Actions struct {
 // Only UI Tick owns the controller. Report transfers a copied bounded result
 // to the existing off-UI finalizer; it never runs file work or joins an owner.
 type Controller struct {
-	run                                                                               *Run
-	actions                                                                           Actions
-	phase, stage                                                                      string
-	stopped, reported, complete                                                       bool
-	failure                                                                           string
-	receipts                                                                          []previewbundle.LiveReceipt
-	restored, stored, historyRestored, samePart, resumed, danmakuLoaded, historySaved bool
-	epoch, revision, beforeSearch, beforeNavigation, navigation                       uint64
-	video                                                                             catalog.VideoID
-	ref                                                                               catalog.PartRef
-	quality                                                                           app.QualityID
-	previousGeneration, progressGeneration                                            uint64
-	progressPosition                                                                  time.Duration
-	progressSeen, resumeConfirmed                                                     bool
-	resumeAt, replacementFloor                                                        time.Duration
-	seekUsed, seekPending, seekNeedsProgress                                          bool
-	seekAt                                                                            time.Duration
-	seekSubmitted                                                                     time.Time
+	run                                                         *Run
+	actions                                                     Actions
+	phase, stage                                                string
+	stopped, reported, complete                                 bool
+	failure                                                     string
+	receipts                                                    []previewbundle.LiveReceipt
+	restored, stored, danmakuLoaded                             bool
+	epoch, revision, beforeSearch, beforeNavigation, navigation uint64
+	video                                                       catalog.VideoID
+	ref                                                         catalog.PartRef
+	quality                                                     app.QualityID
+	previousGeneration, progressGeneration                      uint64
+	progressPosition                                            time.Duration
+	progressSeen                                                bool
+	replacementFloor                                            time.Duration
+	seekUsed, seekPending, seekNeedsProgress                    bool
+	seekAt                                                      time.Duration
+	seekSubmitted                                               time.Time
 }
 
 func (Controller) Format(s fmt.State, _ rune) {
@@ -84,7 +82,7 @@ func (Controller) Format(s fmt.State, _ rune) {
 func (Controller) MarshalJSON() ([]byte, error) { return []byte("null"), nil }
 
 func NewController(run *Run, actions Actions) (*Controller, error) {
-	if run == nil || run.budget == nil || run.history == nil || actions.Snapshot == nil || actions.Search == nil || actions.Open == nil || actions.SelectPart == nil || actions.SelectQuality == nil || actions.Play == nil || actions.Pause == nil || actions.Seek == nil || actions.RequestClose == nil {
+	if run == nil || run.budget == nil || actions.Snapshot == nil || actions.Search == nil || actions.Open == nil || actions.SelectPart == nil || actions.SelectQuality == nil || actions.Play == nil || actions.Pause == nil || actions.Seek == nil || actions.RequestClose == nil {
 		return nil, catalog.Invalid
 	}
 	return &Controller{run: run, actions: actions, phase: "restore", stage: "restore"}, nil
@@ -108,13 +106,6 @@ func verificationError(err error) string {
 			return string(login)
 		}
 	}
-	var stored history.Code
-	if errors.As(err, &stored) {
-		switch stored {
-		case history.None, history.Invalid, history.Storage, history.InUse, history.LockUnsupported, history.Corrupt, history.UnsupportedVersion, history.Uncertain, history.Closed:
-			return string(stored)
-		}
-	}
 	var native playback.ErrorCode
 	if errors.As(err, &native) {
 		switch native {
@@ -132,16 +123,13 @@ func verificationError(err error) string {
 }
 
 func verificationStateError(s Snapshot) string {
-	for _, err := range []error{s.Error, s.Account.Error, s.Search.Error, s.Player.DetailError, s.Player.SelectionError, s.Player.PlaybackRetryError, s.Player.ResumeError, s.Player.Playback.Error, s.History.Error, s.Danmaku.Error, s.Danmaku.PrefetchError} {
+	for _, err := range []error{s.Error, s.Account.Error, s.Search.Error, s.Player.DetailError, s.Player.SelectionError, s.Player.PlaybackRetryError, s.Player.ResumeError, s.Player.Playback.Error, s.Danmaku.Error, s.Danmaku.PrefetchError} {
 		if code := verificationError(err); code != "" {
 			return code
 		}
 	}
 	if s.Player.DetailPhase == app.DetailFailed || s.Player.Playback.State == playback.Failed || s.Search.Phase == catalog.SearchFailed || s.Danmaku.Phase == danmaku.LoadFailed {
 		return string(catalog.Unavailable)
-	}
-	if s.History.Phase == history.Failed {
-		return string(history.Storage)
 	}
 	switch s.Account.Phase {
 	case account.Generating, account.Waiting, account.Scanned, account.Saving, account.SaveFailed, account.SigningOut, account.DeleteFailed:
@@ -162,7 +150,7 @@ func (v *Controller) receipt(s Snapshot, stage, result, code string) previewbund
 		AccountRestored: v.restored, Stored: v.stored, SearchCount: len(s.Search.Results), Parts: len(s.Player.Video.Parts), Qualities: len(s.Player.Qualities),
 		VideoTrack: s.VideoTrack, AudioTrack: s.AudioTrack, PicturePresented: s.PicturePresented, NativeGeneration: s.Player.Playback.Generation,
 		PositionMS: int64(s.Player.Playback.Position / time.Millisecond), DurationMS: int64(s.Player.Playback.Duration / time.Millisecond),
-		DanmakuLoaded: v.danmakuLoaded, VisibleComments: s.VisibleComments, HistorySaved: v.historySaved, HistoryRestored: v.historyRestored, SamePart: v.samePart, Resumed: v.resumed,
+		DanmakuLoaded: v.danmakuLoaded, VisibleComments: s.VisibleComments,
 		APIRequests: counts.APIRequests, BootstrapRequests: counts.BootstrapRequests, CoverRequests: counts.CoverRequests, MediaOpens: counts.MediaOpens,
 		PendingOwners: s.PendingOwners, NativeCores: int(s.Resources.Cores), NativeRenderers: int(s.Resources.Renderers), NativeWorkers: int(s.Resources.Workers), ForcedCleanup: s.ForcedCleanup}
 }
@@ -212,10 +200,6 @@ func (v *Controller) Tick(now time.Time) {
 		v.fail(s, code)
 		return
 	}
-	if code := v.run.history.proof().Error; code != history.None {
-		v.fail(s, string(code))
-		return
-	}
 	if !verificationNativeBounds(s) || s.ForcedCleanup {
 		v.fail(s, string(catalog.InvalidResponse))
 		return
@@ -237,43 +221,27 @@ func (v *Controller) Tick(now time.Time) {
 		v.restore(s)
 	case "search":
 		v.search(s)
-	case "detail", "resume-detail":
+	case "detail":
 		v.detail(s)
-	case "play-initial", "play-part", "play-quality", "resume":
+	case "play-initial", "play-part", "play-quality":
 		v.play(s)
 	case "danmaku":
 		v.comments(s, now)
-	case "history":
-		v.saved(s)
+	case "pause":
+		v.paused(s)
 	}
 }
 
 func (v *Controller) restore(s Snapshot) {
-	if s.Account.Phase != account.SignedIn || !s.Account.Stored || !s.Account.Restored || s.Account.Unsaved || s.Account.Busy || s.Account.SessionEpoch == 0 || s.ScopeRevision == 0 || s.History.Phase != history.Ready || s.History.Busy || !v.run.history.proof().Loaded {
+	if s.Account.Phase != account.SignedIn || !s.Account.Stored || !s.Account.Restored || s.Account.Unsaved || s.Account.Busy || s.Account.SessionEpoch == 0 || s.ScopeRevision == 0 {
 		return
 	}
 	v.restored, v.stored = true, true
 	v.epoch, v.revision = s.Account.SessionEpoch, s.ScopeRevision
 	v.mark(s, "restore", "pass", "")
-	if v.run.plan.Launch == 1 {
-		v.beforeSearch = s.Search.Generation
-		v.phase, v.stage = "search", "search"
-		v.action(s, func() error { return v.actions.Search(v.run.plan.Query) })
-		return
-	}
-	c := v.run.continuation
-	record, found := verificationRecord(s.History.Records, c.ref())
-	if !found || record.Completed || record.Position != time.Duration(c.PositionMS)*time.Millisecond {
-		v.fail(s, string(history.Corrupt))
-		return
-	}
-	v.historyRestored = true
-	v.video, v.ref, v.resumeAt = c.ref().Video, c.ref(), record.Position
-	v.beforeNavigation = s.Navigation
-	v.phase, v.stage = "resume-detail", "detail"
-	v.action(s, func() error {
-		return v.actions.Open(catalog.Entry{Kind: catalog.BVEntry, ID: string(v.video)}, app.Options{InitialPart: v.ref.Part, StartAt: v.resumeAt, Autoplay: true})
-	})
+	v.beforeSearch = s.Search.Generation
+	v.phase, v.stage = "search", "search"
+	v.action(s, func() error { return v.actions.Search(v.run.plan.Query) })
 }
 
 func (v *Controller) search(s Snapshot) {
@@ -312,24 +280,8 @@ func (v *Controller) detail(s Snapshot) {
 		return
 	}
 	v.navigation = s.Navigation
-	if v.phase == "resume-detail" {
-		found := false
-		for _, part := range s.Player.Video.Parts {
-			if part.ID == v.ref.Part {
-				found = true
-				break
-			}
-		}
-		if !found || s.Player.SelectedPart != v.ref.Part {
-			v.fail(s, string(catalog.Invalid))
-			return
-		}
-		v.mark(s, "detail", "pass", "")
-		v.phase, v.stage = "resume", "resume"
-		return
-	}
 	v.ref = catalog.PartRef{Video: v.video, Part: s.Player.Video.Parts[0].ID}
-	if s.Player.SelectedPart != v.ref.Part || v.run.history.allow(v.ref) != nil {
+	if s.Player.SelectedPart != v.ref.Part || !verificationRef(v.ref) {
 		v.fail(s, string(catalog.InvalidResponse))
 		return
 	}
@@ -363,16 +315,6 @@ func (v *Controller) playing(s Snapshot) bool {
 
 func (v *Controller) play(s Snapshot) {
 	n := s.Player.Playback
-	if v.phase == "resume" && !v.resumeConfirmed && s.Player.PlaybackPart == v.ref.Part && n.Generation != 0 && !s.Player.Resuming && (n.State == playback.Ready || n.State == playback.Paused || n.State == playback.Playing) {
-		if n.Duration <= v.resumeAt || n.Position < v.resumeAt-250*time.Millisecond || n.Position > v.resumeAt+250*time.Millisecond {
-			v.fail(s, string(catalog.InvalidResponse))
-			return
-		}
-		v.resumeConfirmed = true
-	}
-	if v.phase == "resume" && !v.resumeConfirmed {
-		return
-	}
 	if v.phase == "play-quality" && n.Generation > v.previousGeneration && !s.Player.Resuming && n.State == playback.Playing && n.Position < v.replacementFloor-250*time.Millisecond {
 		v.fail(s, string(catalog.InvalidResponse))
 		return
@@ -381,9 +323,6 @@ func (v *Controller) play(s Snapshot) {
 		return
 	}
 	phase := v.phase
-	if phase == "resume" {
-		v.samePart, v.resumed = true, true
-	}
 	v.mark(s, v.stage, "pass", "")
 	switch phase {
 	case "play-initial":
@@ -392,8 +331,6 @@ func (v *Controller) play(s Snapshot) {
 		v.chooseQuality(s)
 	case "play-quality":
 		v.phase, v.stage = "danmaku", "danmaku"
-	case "resume":
-		v.pauseForHistory(s)
 	}
 }
 
@@ -409,8 +346,8 @@ func (v *Controller) part(s Snapshot) {
 		return
 	}
 	v.ref.Part = s.Player.Video.Parts[page-1].ID
-	if v.run.history.allow(v.ref) != nil {
-		v.fail(s, string(history.Invalid))
+	if !verificationRef(v.ref) {
+		v.fail(s, string(catalog.Invalid))
 		return
 	}
 	v.previousGeneration, v.progressSeen = s.Player.Playback.Generation, false
@@ -463,7 +400,8 @@ func (v *Controller) comments(s Snapshot, now time.Time) {
 	if s.VisibleComments > 0 && v.playing(s) {
 		v.danmakuLoaded = true
 		v.mark(s, "danmaku", "pass", "")
-		v.pauseForHistory(s)
+		v.phase, v.stage = "pause", "play"
+		v.action(s, v.actions.Pause)
 		return
 	}
 	if !v.seekUsed && s.HasFirstComment && s.VisibleComments == 0 {
@@ -475,21 +413,12 @@ func (v *Controller) comments(s Snapshot, now time.Time) {
 		v.action(s, func() error { return v.actions.Seek(v.seekAt) })
 	}
 }
-func (v *Controller) pauseForHistory(s Snapshot) {
-	v.phase, v.stage = "history", "history"
-	v.action(s, v.actions.Pause)
-}
-func (v *Controller) saved(s Snapshot) {
-	if s.Player.PlaybackPart != v.ref.Part || s.Player.Playback.State != playback.Paused || s.Player.DesiredPlaying || s.History.Phase != history.Ready || s.History.Busy || s.History.Dirty || s.History.Revision == 0 || s.History.SavedRevision != s.History.Revision {
+func (v *Controller) paused(s Snapshot) {
+	p := s.Player.Playback
+	if s.Player.PlaybackPart != v.ref.Part || p.State != playback.Paused || s.Player.DesiredPlaying ||
+		p.Generation != v.progressGeneration || p.Position <= 0 || p.Position >= p.Duration {
 		return
 	}
-	proof := v.run.history.proof()
-	record, found := verificationRecord(proof.Records, v.ref)
-	if !proof.Saved || !found || record.Completed || record.Position <= 0 || record.Position >= record.Duration || record.Position != s.Player.Playback.Position/time.Millisecond*time.Millisecond || record.Duration != s.Player.Playback.Duration/time.Millisecond*time.Millisecond {
-		return
-	}
-	v.historySaved = true
-	v.mark(s, "history", "pass", "")
 	v.complete, v.stopped = true, true
 	v.run.Stop()
 	v.actions.RequestClose()
@@ -501,7 +430,6 @@ func verificationClosed(s Snapshot) bool {
 
 type Report struct {
 	receipts         []previewbundle.LiveReceipt
-	ref              catalog.PartRef
 	complete, closed bool
 	failure          string
 }
@@ -518,7 +446,7 @@ func (v *Controller) Report(s Snapshot) Report {
 	v.run.Stop()
 	code := v.failure
 	if code == "" {
-		for _, err := range []error{s.Error, s.History.Error, s.Player.Playback.Error} {
+		for _, err := range []error{s.Error, s.Player.Playback.Error} {
 			if value := verificationError(err); value != "" {
 				code = value
 				break
@@ -536,5 +464,5 @@ func (v *Controller) Report(s Snapshot) Report {
 	closed.Event = "closed"
 	receipts := append([]previewbundle.LiveReceipt(nil), v.receipts...)
 	receipts = append(receipts, closed)
-	return Report{receipts: receipts, ref: v.ref, complete: v.complete, closed: verificationClosed(s), failure: code}
+	return Report{receipts: receipts, complete: v.complete, closed: verificationClosed(s), failure: code}
 }

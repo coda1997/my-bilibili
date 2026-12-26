@@ -17,11 +17,10 @@ Guest search can require service verification.
   related videos and paginated hot or latest comments with expandable replies.
   Signed-in viewers can like, comment and reply. Back retraces related
   videos before restoring the original list, scroll position and focus.
-- **History** saves progress, creator names and eligible artwork on this Mac.
-  The history page opens on **本机**. Signed-in users can switch to **B 站**
-  for cloud history. Signed-in playback also reports progress to Bilibili.
-  Resume uses the newer visit. Watch Later has
-  no watch timestamp, so a local visit takes precedence.
+- **History** opens Bilibili watch history directly. Signed-in playback reports
+  progress to Bilibili. History and Watch Later use the part and position
+  returned by the service. Guests see a sign-in prompt and do not record or
+  resume watch history.
 - **Library** includes followed videos, favorite folders and Watch Later.
   Signed-in users can add and remove videos from favorites and Watch Later.
   The client remembers the page and scroll position for each section within
@@ -36,10 +35,10 @@ untested. Release and distribution are outside the project scope.
 
 - The macOS bundle includes [light and dark app icons](https://github.com/coda1997/my-bilibili/pull/81).
   The [macOS UI update](https://github.com/coda1997/my-bilibili/pull/82) added
-  avatars and automatic recovery when another process holds the history lock.
+  avatars.
 - [PR #83](https://github.com/coda1997/my-bilibili/pull/83) added memory and
-  disk caching for public covers and avatars, protected resume positions
-  while history loads and moved playback cleanup off the UI thread.
+  disk caching for public covers and avatars and moved playback cleanup off
+  the UI thread.
   See [performance budgets and measurements](docs/performance.md).
 - [PR #107](https://github.com/coda1997/my-bilibili/pull/107) merged the
   [desktop design system](docs/architecture.md#desktop-design-system), shared

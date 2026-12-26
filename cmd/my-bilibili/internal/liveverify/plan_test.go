@@ -2,8 +2,6 @@ package liveverify
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -11,10 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"my-bilibili/internal/catalog"
-	"my-bilibili/internal/history"
 )
 
 const verifyTestVideo = "BV0000000001"
@@ -68,7 +64,7 @@ func (f verifyTestFiles) prepare(t *testing.T) *Run {
 	if err != nil {
 		t.Fatal("synthetic verification preparation failed")
 	}
-	t.Cleanup(r.Close)
+	t.Cleanup(r.Stop)
 	return r
 }
 func verifyTestRun(t *testing.T) (*Run, verifyTestFiles) {
@@ -76,10 +72,6 @@ func verifyTestRun(t *testing.T) (*Run, verifyTestFiles) {
 	f := verifyTestPaths(t)
 	return f.prepare(t), f
 }
-func verifyTestContinuation(executableHash string) verificationContinuation {
-	return verificationContinuation{Version: 1, ExecutableSHA256: executableHash, VideoID: verifyTestVideo, PartID: "101", PositionMS: 1200, HistorySHA256: strings.Repeat("b", 64), APIRequests: 8, BootstrapRequests: 1, CoverRequests: 2, MediaOpens: 1}
-}
-
 func TestVerificationPlanExactFieldsSelectorsAndBounds(t *testing.T) {
 	p := verifyTestPlan(1)
 	data := verifyTestJSON(t, p)
@@ -87,7 +79,7 @@ func TestVerificationPlanExactFieldsSelectorsAndBounds(t *testing.T) {
 	if err != nil || got.VideoID != verifyTestVideo || got.Launch != 1 {
 		t.Fatal("valid explicit plan rejected")
 	}
-	selected := verifyTestPlan(2)
+	selected := verifyTestPlan(1)
 	selected["video_id"], selected["selected_result"] = "", 1
 	if _, err := parseVerificationPlan(verifyTestJSON(t, selected)); err != nil {
 		t.Fatal("valid returned-result plan rejected")
@@ -163,7 +155,7 @@ func TestVerificationSetupRefusesNonPrivateDirectoryBeforeAdmission(t *testing.T
 	if err := os.Chmod(f.directory, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if run, err := prepareVerification(f.planPath, f.directory, f.executable); run != nil || err != history.Storage {
+	if run, err := prepareVerification(f.planPath, f.directory, f.executable); run != nil || err != catalog.Unavailable {
 		t.Fatalf("unprotected directory: run admitted=%v, error=%v", run != nil, err)
 	}
 	if _, err := os.Lstat(filepath.Join(f.directory, "verification")); !os.IsNotExist(err) {
@@ -174,19 +166,11 @@ func TestVerificationSetupRefusesNonPrivateDirectoryBeforeAdmission(t *testing.T
 func TestVerificationSetupOwnsFreshRunWithoutReadingHistory(t *testing.T) {
 	r, f := verifyTestRun(t)
 	canonical, err := filepath.EvalSymlinks(f.directory)
-	if err != nil || r.plan.Launch != 1 || r.HistoryDirectory() != canonical || !verificationDirectory(r.runDirectory) || r.budget.snapshot().verificationCounts != (verificationCounts{}) {
+	if err != nil || r.plan.Launch != 1 || r.directory != canonical || !verificationDirectory(r.runDirectory) || r.budget.snapshot().verificationCounts != (verificationCounts{}) {
 		t.Fatal("fresh plan setup lost identity or budgets")
 	}
 	if _, err := os.Stat(filepath.Join(f.directory, "history.json")); !os.IsNotExist(err) {
-		t.Fatal("setup accessed or created history before Acquire")
-	}
-	data, err := os.ReadFile(f.planPath)
-	if err != nil {
-		t.Fatal("test plan read failed")
-	}
-	sum := sha256.Sum256(data)
-	if r.planHash != hex.EncodeToString(sum[:]) {
-		t.Fatal("exact plan hash not retained")
+		t.Fatal("setup created local history")
 	}
 	if duplicate, err := prepareVerification(f.planPath, f.directory, f.executable); err == nil || duplicate != nil {
 		t.Fatal("run ID reused after first admission")
@@ -200,116 +184,26 @@ func TestVerificationSetupOwnsFreshRunWithoutReadingHistory(t *testing.T) {
 	}
 }
 
-func TestVerificationContinuationExactSchema(t *testing.T) {
-	c := verifyTestContinuation(strings.Repeat("a", 64))
-	raw := verifyTestJSON(t, c)
-	if parsed, err := parseVerificationContinuation(raw); err != nil || parsed.ref() != c.ref() {
-		t.Fatal("valid private continuation rejected")
-	}
-	var fields map[string]any
-	if json.Unmarshal(raw, &fields) != nil {
-		t.Fatal("synthetic continuation map failed")
-	}
-	for key := range fields {
-		var bad map[string]any
-		_ = json.Unmarshal(raw, &bad)
-		delete(bad, key)
-		if _, err := parseVerificationContinuation(verifyTestJSON(t, bad)); err == nil {
-			t.Fatal("missing continuation field accepted")
-		}
-		_ = json.Unmarshal(raw, &bad)
-		bad[key] = nil
-		if _, err := parseVerificationContinuation(verifyTestJSON(t, bad)); err == nil {
-			t.Fatal("null continuation field accepted")
-		}
-	}
-	for _, mutate := range []func(*verificationContinuation){func(c *verificationContinuation) { c.Version = 2 }, func(c *verificationContinuation) { c.ExecutableSHA256 = "bad" }, func(c *verificationContinuation) { c.HistorySHA256 = strings.Repeat("B", 64) }, func(c *verificationContinuation) { c.VideoID = "av1" }, func(c *verificationContinuation) { c.PartID = "0101" }, func(c *verificationContinuation) { c.PositionMS = 0 }, func(c *verificationContinuation) { c.PositionMS = int64((7*24*time.Hour)/time.Millisecond) + 1 }, func(c *verificationContinuation) { c.APIRequests = 25 }, func(c *verificationContinuation) { c.BootstrapRequests = 3 }, func(c *verificationContinuation) { c.CoverRequests = 5 }, func(c *verificationContinuation) { c.MediaOpens = 4 }} {
-		bad := c
-		mutate(&bad)
-		if _, err := parseVerificationContinuation(verifyTestJSON(t, bad)); err == nil {
-			t.Fatal("invalid private continuation admitted")
-		}
-	}
-}
-
-func TestVerificationSecondLaunchAdmission(t *testing.T) {
-	r, f := verifyTestRun(t)
-	c := verifyTestContinuation(r.executableHash)
-	raw := verifyTestJSON(t, c)
-	if verificationCreate(r.continuationPath, raw) != nil {
-		t.Fatal("synthetic continuation write failed")
-	}
-	// Preparation must not read history; the wrapper performs that only after
-	// the real Store owns its lock, even if current bytes are unreadable/invalid.
-	if os.WriteFile(filepath.Join(f.directory, "history.json"), []byte(verifyTestPrivate), 0600) != nil {
-		t.Fatal("synthetic sentinel history write failed")
-	}
-	p := verifyTestPlan(2)
-	p["video_id"] = "BV0000000002"
-	f.writePlan(t, p)
-	second := f.prepare(t)
-	if second.continuation.ref() != c.ref() || second.budget.snapshot().MediaOpens != 1 || second.plan.VideoID == string(second.continuation.ref().Video) {
-		t.Fatal("second plan target replaced private continuation or reset counts")
-	}
-	if duplicate, err := prepareVerification(f.planPath, f.directory, f.executable); err == nil || duplicate != nil {
-		t.Fatal("concurrent/repeated second launch admitted")
-	}
-	stored, err := os.ReadFile(r.continuationPath)
-	if err != nil || !bytes.Equal(stored, raw) {
-		t.Fatal("second admission changed continuation")
-	}
-}
-
 func TestVerificationSetupRejectsUnownedChangedAndOversizedFiles(t *testing.T) {
-	for _, kind := range []string{"plan-symlink", "plan-large", "executable-symlink", "private-run-mode", "changed-executable", "continuation-symlink", "continuation-mode", "continuation-large", "missing-continuation"} {
+	for _, kind := range []string{"plan-symlink", "plan-large", "executable-symlink", "second-launch"} {
 		t.Run(kind, func(t *testing.T) {
 			f := verifyTestPaths(t)
-			if kind == "plan-symlink" || kind == "plan-large" || kind == "executable-symlink" {
-				switch kind {
-				case "plan-symlink":
-					target := f.planPath + "-target"
-					if os.Rename(f.planPath, target) != nil || os.Symlink(target, f.planPath) != nil {
-						t.Fatal("test symlink failed")
-					}
-				case "plan-large":
-					if os.WriteFile(f.planPath, bytes.Repeat([]byte{' '}, 4097), 0600) != nil {
-						t.Fatal("test bound file failed")
-					}
-				case "executable-symlink":
-					target := f.executable + "-target"
-					if os.Rename(f.executable, target) != nil || os.Symlink(target, f.executable) != nil {
-						t.Fatal("test executable alias failed")
-					}
-				}
-			} else {
-				r := f.prepare(t)
-				raw := verifyTestJSON(t, verifyTestContinuation(r.executableHash))
-				if kind != "missing-continuation" && verificationCreate(r.continuationPath, raw) != nil {
-					t.Fatal("test continuation failed")
-				}
+			switch kind {
+			case "second-launch":
 				f.writePlan(t, verifyTestPlan(2))
-				switch kind {
-				case "private-run-mode":
-					if os.Chmod(r.runDirectory, 0755) != nil {
-						t.Fatal("test chmod failed")
-					}
-				case "changed-executable":
-					if os.WriteFile(f.executable, []byte("different synthetic executable"), 0700) != nil {
-						t.Fatal("test executable replacement failed")
-					}
-				case "continuation-symlink":
-					target := r.continuationPath + "-target"
-					if os.Rename(r.continuationPath, target) != nil || os.Symlink(target, r.continuationPath) != nil {
-						t.Fatal("test continuation alias failed")
-					}
-				case "continuation-mode":
-					if os.Chmod(r.continuationPath, 0644) != nil {
-						t.Fatal("test chmod failed")
-					}
-				case "continuation-large":
-					if os.WriteFile(r.continuationPath, bytes.Repeat([]byte{' '}, 4097), 0600) != nil {
-						t.Fatal("test oversized continuation failed")
-					}
+			case "plan-symlink":
+				target := f.planPath + "-target"
+				if os.Rename(f.planPath, target) != nil || os.Symlink(target, f.planPath) != nil {
+					t.Fatal("test symlink failed")
+				}
+			case "plan-large":
+				if os.WriteFile(f.planPath, bytes.Repeat([]byte{' '}, 4097), 0600) != nil {
+					t.Fatal("test bound file failed")
+				}
+			case "executable-symlink":
+				target := f.executable + "-target"
+				if os.Rename(f.executable, target) != nil || os.Symlink(target, f.executable) != nil {
+					t.Fatal("test executable alias failed")
 				}
 			}
 			if run, err := prepareVerification(f.planPath, f.directory, f.executable); err != catalog.Invalid || run != nil {

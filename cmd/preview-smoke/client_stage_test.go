@@ -9,13 +9,11 @@ import (
 	"time"
 
 	"my-bilibili/internal/account"
-	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 )
 
 func TestClientSearchWaitsForCompactLayoutBeforeTyping(t *testing.T) {
 	o := signedInRecommendationsSample(1)
-	o.HistoryPhase, o.HistoryBusy, o.HistoryCount = history.Ready, false, 0
 	tree := recommendationsTestTree(t, 1, 0, "grid", o)
 	tree.Nodes = append(tree.Nodes, node{Key: "client-search-text", Bounds: rectangle{Width: 220, Height: 30}})
 	resizing := false
@@ -108,28 +106,6 @@ func TestClientProgressCannotUseAnotherGenerationNavigationOrMissingPaint(t *tes
 	}
 }
 
-func TestClientHistoryEvidenceNeedsTheCurrentSuccessfulSave(t *testing.T) {
-	o := completeClientObservation()
-	o.HistoryCount, o.HistoryRevision, o.HistorySavedRevision = 1, 3, 3
-	if !clientHistorySaved(o, 1) {
-		t.Fatal("complete saved state rejected")
-	}
-	for _, change := range []func(*clientObserved){
-		func(o *clientObserved) { o.HistoryCount = 0 },
-		func(o *clientObserved) { o.HistorySavedRevision-- },
-		func(o *clientObserved) { o.HistoryBusy = true },
-		func(o *clientObserved) { o.HistoryDirty = true },
-		func(o *clientObserved) { o.HistoryError = history.Uncertain },
-		func(o *clientObserved) { o.HistoryPhase = history.Failed },
-	} {
-		bad := o
-		change(&bad)
-		if clientHistorySaved(bad, 1) {
-			t.Fatal("unconfirmed history became restart evidence")
-		}
-	}
-}
-
 func TestClientRevocationRetainsPositiveOwnershipAsFailure(t *testing.T) {
 	o := closedClientSample()
 	o.Closing, o.Closed = false, false
@@ -195,9 +171,9 @@ func TestClientWindowIdentityRemainsSeparateFromFixture(t *testing.T) {
 	}
 }
 
-func historyNoticeNode() map[string]any {
-	n := popupNode("history-error")
-	n["label"] = "另一个应用正在使用本地历史记录。"
+func searchNoticeNode() map[string]any {
+	n := popupNode("client-search-error")
+	n["label"] = "搜索暂时不可用。"
 	return n
 }
 
@@ -213,10 +189,10 @@ func TestClientTextStateWaitsForRenderedNotice(t *testing.T) {
 		if frames == 1 {
 			return popupTree(popupNode("client-history"))
 		}
-		return popupTree(historyNoticeNode())
+		return popupTree(searchNoticeNode())
 	})
-	if err := c.clientTextState(context.Background(), "history-error"); err != nil {
-		t.Fatalf("read the pre-action frame instead of awaiting the history notice: %v", err)
+	if err := c.clientTextState(context.Background(), "client-search-error"); err != nil {
+		t.Fatalf("read the pre-action frame instead of awaiting the search notice: %v", err)
 	}
 	if trace.count("tree", "") < 2 || trace.count("act", "") != 0 {
 		t.Fatal("notice did not wait for a fresh rendered tree without replaying an action")
@@ -229,14 +205,14 @@ func TestClientTextStateRejectsInvalidNotice(t *testing.T) {
 			frames := 0
 			c, trace := popupClient(t, func(request popupRequest) map[string]any {
 				frames++
-				n := historyNoticeNode()
+				n := searchNoticeNode()
 				switch name {
 				case "empty":
 					n["label"] = ""
 				case "whitespace":
 					n["label"] = " \t\n"
 				case "duplicate":
-					return popupTree(n, historyNoticeNode())
+					return popupTree(n, searchNoticeNode())
 				case "missing-geometry":
 					delete(n["bounds"].(map[string]any), "width")
 				case "malformed-label":
@@ -248,7 +224,7 @@ func TestClientTextStateRejectsInvalidNotice(t *testing.T) {
 				}
 				return popupTree(n)
 			})
-			err := c.clientTextState(context.Background(), "history-error")
+			err := c.clientTextState(context.Background(), "client-search-error")
 			if err == nil || strings.Contains(err.Error(), "private sentinel") {
 				t.Fatalf("invalid notice was accepted or its content leaked: %v", err)
 			}
@@ -283,7 +259,7 @@ func TestClientTextStateHonorsCancellationAndParentDeadline(t *testing.T) {
 				want = context.Canceled
 			}
 			start := time.Now()
-			if err := c.clientTextState(ctx, "history-error"); !errors.Is(err, want) {
+			if err := c.clientTextState(ctx, "client-search-error"); !errors.Is(err, want) {
 				t.Fatalf("lost parent context failure: %v", err)
 			}
 			if time.Since(start) > 500*time.Millisecond || trace.count("act", "") != 0 {
@@ -310,12 +286,12 @@ func TestClientTextStateSharesTwoSecondBudgetWithLabelRead(t *testing.T) {
 		if frames == 1 {
 			return popupTree(popupNode("client-history"))
 		}
-		return popupTree(historyNoticeNode())
+		return popupTree(searchNoticeNode())
 	})
 	conn := &noticeDeadlineConn{Conn: c.conn}
 	c.conn = conn
 	start := time.Now()
-	if err := c.clientTextState(context.Background(), "history-error"); err != nil {
+	if err := c.clientTextState(context.Background(), "client-search-error"); err != nil {
 		t.Fatal(err)
 	}
 	if len(conn.deadlines) != 3 {

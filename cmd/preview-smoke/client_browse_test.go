@@ -114,7 +114,7 @@ func TestBrowseRequiresBothCorrectMarkerAndChangingFittedPixels(t *testing.T) {
 	}
 }
 
-func TestBrowseContinueRejectsStaleCheckpointAndWrongPart(t *testing.T) {
+func TestBrowseFreshOpenRejectsSavedPositionAndWrongPart(t *testing.T) {
 	before := clientObserved{Navigation: 5, PlaybackPart: 2, PlaybackQuality: 1, DesiredPlaying: true,
 		VideoTrack: true, AudioTrack: true, PicturePresented: true,
 		Resources: mpv.Resources{Cores: 1, Renderers: 1, Workers: 1},
@@ -122,17 +122,18 @@ func TestBrowseContinueRejectsStaleCheckpointAndWrongPart(t *testing.T) {
 	resumed := before
 	resumed.Navigation = 8
 	resumed.Playback.Generation = 1
-	resumed.Playback.Position += 200 * time.Millisecond
-	if !browseResumedNearBack(before, resumed) {
-		t.Fatal("same part near the Back checkpoint was rejected")
+	resumed.PlaybackPart = 1
+	resumed.Playback.Position = 200 * time.Millisecond
+	if !browseStartedFresh(before, resumed) {
+		t.Fatal("fresh first part was rejected")
 	}
 	resumed.Playback.Position = 4 * time.Second
-	if browseResumedNearBack(before, resumed) {
-		t.Fatal("earlier temporary History position passed as the Back checkpoint")
+	if browseStartedFresh(before, resumed) {
+		t.Fatal("saved position passed as a fresh start")
 	}
-	resumed.Playback.Position = before.Playback.Position
-	resumed.PlaybackPart = 1
-	if browseResumedNearBack(before, resumed) {
+	resumed.Playback.Position = 0
+	resumed.PlaybackPart = 2
+	if browseStartedFresh(before, resumed) {
 		t.Fatal("wrong part passed with the correct position")
 	}
 }

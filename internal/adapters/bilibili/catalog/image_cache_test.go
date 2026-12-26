@@ -73,25 +73,6 @@ func TestImageCacheEvictsLeastRecentlyUsedOnly(t *testing.T) {
 	}
 }
 
-func TestArtworkKeysRestoreOnlyPublicCDNObjects(t *testing.T) {
-	first, id := withCover(t, nil)
-	if first.ArtworkKey(id) != "" {
-		t.Fatal("non-CDN image retained")
-	}
-	const location = "https://i1.hdslb.com/bfs/archive/cover-1.jpg"
-	key := first.ArtworkKey(first.rememberCover(location))
-	first.Close()
-	next, _ := withCover(t, nil)
-	if got := next.urls[next.RestoreArtwork(key)]; got != location {
-		t.Fatal("artwork lost after restart")
-	}
-	for _, bad := range []string{"i3.photo.jpg", "i0.x/y.jpg", "i0.x.jpg?test", "https://i1.hdslb.com/bfs/archive/photo.jpg"} {
-		if next.RestoreArtwork(bad) != "" {
-			t.Fatal("invalid artwork key accepted")
-		}
-	}
-}
-
 func TestInteractiveImageRetryBudget(t *testing.T) {
 	body := syntheticImage(t, "jpeg", 32, 18)
 	for _, tc := range []struct {

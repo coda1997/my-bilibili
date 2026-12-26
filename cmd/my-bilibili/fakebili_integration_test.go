@@ -15,7 +15,7 @@ import (
 	"my-bilibili/internal/adapters/bilibili/transport"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/desktop"
-	"my-bilibili/internal/history"
+	"my-bilibili/internal/desktop/pages/browse"
 	"my-bilibili/internal/playback"
 )
 
@@ -30,28 +30,22 @@ func offlineServer(t *testing.T) *fakebili.Server {
 
 // Keep the real login, scope, catalog, playback and danmaku adapters. Only
 // persistence, the native engine and the remote service are test doubles.
-func offlineClient(t *testing.T, rt http.RoundTripper, records ...history.Record) *clientApplication {
-	t.Helper()
-	return offlineClientWithHistory(t, rt, &coreHistoryStore{records: records}, history.Ready)
-}
-
-func offlineClientWithHistory(t *testing.T, rt http.RoundTripper, store history.Store, phase history.Phase) *clientApplication {
+func offlineClient(t *testing.T, rt http.RoundTripper) *clientApplication {
 	t.Helper()
 	gateway := accountapi.New(rt)
 	h := &coreHarness{accountStore: &coreAccountStore{}, opener: &coreOpener{}}
 	c, err := newClientCore(clientConfig{
-		gateway: gateway, closeGateway: gateway.Close, store: h.accountStore, historyStore: store,
-		service: transport.New(rt), coverTransport: rt, opener: h.opener, policy: playback.HTTPSPolicy{}, reportHistory: true,
+		gateway: gateway, closeGateway: gateway.Close, store: h.accountStore, service: transport.New(rt), coverTransport: rt, opener: h.opener, policy: playback.HTTPSPolicy{}, reportHistory: true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	h.core = c
 	t.Cleanup(func() {
-		c.RequestClose(false)
+		c.RequestClose()
 		waitCore(t, c, func() bool { return c.closed })
 	})
-	startCoreWithHistoryPhase(t, h, phase)
+	startCore(t, h)
 	signInOffline(t, c)
 	return shellForCore(h)
 }
@@ -144,45 +138,27 @@ func TestFakeBiliSwitchRetiresPendingAndLateReads(t *testing.T) {
 }
 
 func TestFakeBiliCloudResume(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		offset   int64
-		part     catalog.PartID
-		position time.Duration
-	}{
-		{"cloud newer", -1, "102", 11 * time.Second},
-		{"device newer", 1, "101", 17 * time.Second},
-		{"equal favors device", 0, "101", 17 * time.Second},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			local := history.Record{
-				Ref: catalog.PartRef{Video: offlineVideo, Part: "101"}, Title: "Offline 1", PartTitle: "Pink signal",
-				Duration: 30 * time.Second, Position: 17 * time.Second, UpdatedAt: time.Unix(fakebili.CloudViewedAt+tc.offset, 0).UTC(),
-			}
-			c := offlineClient(t, offlineServer(t), local).core
-			page, err := c.group.catalog.Library(t.Context(), catalog.LibraryRequest{Section: catalog.CloudHistory})
-			if err != nil || len(page.Videos) == 0 {
-				t.Fatalf("cloud history: %v", err)
-			}
-			item := page.Videos[0]
-			if item.ID != offlineVideo || item.Part != "102" || item.PartTitle != "Blue signal" || item.WatchedAt != fakebili.CloudViewedAt {
-				t.Fatalf("unexpected cloud record: %+v", item)
-			}
-			if err := c.openWithProgress(catalog.Entry{Kind: catalog.BVEntry, ID: string(item.ID)}, item); err != nil {
-				t.Fatal(err)
-			}
-			waitCore(t, c, func() bool {
-				return c.group.video != nil && c.group.video.session.State().Playback.State == playback.Playing
-			})
-			state := c.group.video.session.State()
-			if state.PlaybackPart != tc.part || state.Playback.Position != tc.position || state.Resuming {
-				t.Fatalf("resumed %s at %v, want %s at %v", state.PlaybackPart, state.Playback.Position, tc.part, tc.position)
-			}
-			records := c.history.State().Records
-			if len(records) == 0 || records[0].Ref.Part != tc.part || records[0].Position != tc.position {
-				t.Fatalf("device history lost the winning visit: %+v", records)
-			}
-		})
+	a := offlineClient(t, offlineServer(t))
+	c := a.core
+	a.shell.ShowHistory()
+	waitCore(t, c, func() bool {
+		a.syncLibrary(c.group)
+		return c.group.library.page != nil
+	})
+	page := c.group.library.page
+	item := page.Videos[0]
+	if item.ID != offlineVideo || item.Part != "102" || item.PartTitle != "Blue signal" || item.WatchedAt != fakebili.CloudViewedAt {
+		t.Fatalf("unexpected cloud record: %+v", item)
+	}
+	if err := a.libraryAction(browse.State{Section: catalog.CloudHistory, Page: page}, browse.Action{Video: item.ID}); err != nil {
+		t.Fatal(err)
+	}
+	waitCore(t, c, func() bool {
+		return c.group.video != nil && c.group.video.session.State().Playback.State == playback.Playing
+	})
+	state := c.group.video.session.State()
+	if state.PlaybackPart != "102" || state.Playback.Position != 11*time.Second || state.Resuming {
+		t.Fatalf("resumed %s at %v, want 102 at 11s", state.PlaybackPart, state.Playback.Position)
 	}
 }
 

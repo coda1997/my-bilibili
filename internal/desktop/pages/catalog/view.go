@@ -32,7 +32,6 @@ type View struct {
 	Wake           func()
 	Recent         func(bool)
 	OpenCreator    func(int64) error
-	Progress       map[catalog.VideoID]video.Progress
 	controller     Controller
 	open           func(catalog.Entry) error
 	covers         video.Covers
@@ -367,10 +366,10 @@ func (v *View) renderRow(value catalog.Summary, content float32) {
 	textWidth := max(content-thumb-28, 1)
 	button := basic.Action(basic.Card).Label("播放视频").Key(fmt.Sprintf("client-result-%s", value.ID)).
 		Style(style.Width(content), style.MinHeight(86), style.Padding(7), style.Gap(14), style.Align(style.Center))
-	button.Description(value.Title + " · " + value.Creator + " · " + format.Clock(value.Duration) + " · " + v.Progress[value.ID].Label)
+	button.Description(value.Title + " · " + value.Creator + " · " + format.Clock(value.Duration))
 	var thumbnail gui.Element
 	button.Children(func() {
-		thumbnail = video.Thumbnail(v.covers, value, thumb, thumb*9/16, v.Progress[value.ID])
+		thumbnail = video.Thumbnail(v.covers, value, thumb, thumb*9/16, video.Progress{})
 		gui.Column().Style(style.Width(textWidth), style.Gap(6)).Children(func() {
 			video.Title(value.Title, textWidth)
 			images, _ := v.covers.(creator.Avatars)
@@ -382,9 +381,6 @@ func (v *View) renderRow(value catalog.Summary, content float32) {
 				}
 				if value.Views > 0 {
 					basic.Text(format.ViewCount(value.Views)).Style(basic.Caption)
-				}
-				if progress := v.Progress[value.ID].Label; progress != "" {
-					basic.Text(progress).Style(style.Width(0), style.Grow(1), style.SingleLine(true), basic.Caption).TooltipTruncated()
 				}
 			})
 		})
@@ -428,7 +424,7 @@ func (v *View) Close() {
 	v.closed, v.hidden = true, true
 	v.controller, v.open, v.covers = nil, nil, nil
 	v.listQuery, v.restore = "", ""
-	v.Progress, v.SetQuery, v.Recent, v.OpenCreator = nil, nil, nil, nil
+	v.SetQuery, v.Recent, v.OpenCreator = nil, nil, nil
 	v.Typing, v.EditQuery = nil, nil
 	v.rows, v.list, v.status, v.scroll, v.actionError = nil, nil, nil, nil, ""
 }

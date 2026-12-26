@@ -253,7 +253,7 @@ func TestFakeBiliCreatorRequestRetirement(t *testing.T) {
 					pending = old.creator.videos
 				}
 				if transition == "close" {
-					c.RequestClose(false)
+					c.RequestClose()
 				} else {
 					controller := clientAccountController{c}
 					if err := controller.Logout(); err != nil {

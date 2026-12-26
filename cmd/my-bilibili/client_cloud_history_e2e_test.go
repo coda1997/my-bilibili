@@ -11,7 +11,8 @@ import (
 	"my-bilibili/internal/adapters/bilibili/fakebili"
 	"my-bilibili/internal/adapters/bilibili/transport"
 	"my-bilibili/internal/catalog"
-	"my-bilibili/internal/history"
+	"my-bilibili/internal/desktop"
+	"my-bilibili/internal/desktop/pages/browse"
 	"my-bilibili/internal/playback"
 )
 
@@ -108,7 +109,7 @@ func TestFakeBiliCloudHistoryPlayback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.RequestClose(false)
+	c.RequestClose()
 	waitCore(t, c, func() bool { return c.closed })
 	if c.PendingOwners() != 0 || !channelDone(g.cloud.done) {
 		t.Fatal("worker still running after shutdown")
@@ -127,6 +128,116 @@ func TestFakeBiliCloudHistoryPlayback(t *testing.T) {
 	assertCloudVisit(t, api, "BV0000000004", "401", 13, false)
 }
 
+func TestFakeBiliCloudResumeWaitsForPendingReport(t *testing.T) {
+	checkCloudResumeAfterReport(t, false)
+}
+
+func TestFakeBiliHistoryPauseSettlesBeforeControllerPoll(t *testing.T) {
+	checkCloudResumeAfterReport(t, true)
+}
+
+func checkCloudResumeAfterReport(t *testing.T, suspend bool) {
+	t.Helper()
+	server := offlineServer(t)
+	a := offlineClient(t, server)
+	c, g := a.core, a.core.group
+	a.shell.ShowHistory()
+	waitCore(t, c, func() bool {
+		a.syncLibrary(g)
+		return g.library.page != nil
+	})
+	stale := browse.State{Section: catalog.CloudHistory, Page: g.library.page}
+	started, release := make(chan struct{}, 1), make(chan struct{})
+	server.SetFault(fakebili.HistoryReport, fakebili.Fault{Started: started, Block: release})
+	e := playOffline(t, c, offlineVideo)
+	a.syncViews()
+	v := g.video
+	e.state.Position = 19 * time.Second
+	if suspend {
+		// The engine answers Pause immediately; no controller tick has run yet.
+		c.config.pauseSettled = func(engine playback.Engine) bool {
+			return engine == e && e.Snapshot().State == playback.Paused
+		}
+		a.suspend(v.navigation, desktop.HistoryPane, time.Now())
+		if !c.config.pauseSettled(e) || v.session.State().Playback.State != playback.Playing {
+			t.Fatal("expected native pause confirmation ahead of the controller poll")
+		}
+		if err := a.libraryAction(stale, browse.Action{Video: offlineVideo}); err != catalog.Canceled {
+			t.Fatalf("opened cached history before sampling the pause: %v", err)
+		}
+		waitCore(t, c, func() bool {
+			a.syncViews()
+			a.advanceSuspension(time.Now())
+			return a.shell.LibrarySection() == catalog.CloudHistory
+		})
+		if v.session.State().Playback.State != playback.Paused || !g.cloud.writing.Load() {
+			t.Fatal("history opened before the paused position was queued")
+		}
+	} else {
+		waitCore(t, c, func() bool { return v.session.State().Playback.Position == 19*time.Second })
+		a.leave(v.navigation)
+	}
+	waitCore(t, c, func() bool { return channelDone(started) })
+	if err := a.libraryAction(stale, browse.Action{Video: offlineVideo}); err != catalog.Canceled {
+		t.Fatalf("opened stale row while a report was pending: %v", err)
+	}
+	close(release)
+	waitCore(t, c, func() bool {
+		a.syncLibrary(g)
+		return g.library.page != nil && g.library.page != stale.Page
+	})
+	fresh := browse.State{Section: catalog.CloudHistory, Page: g.library.page}
+	if err := a.libraryAction(fresh, browse.Action{Video: offlineVideo}); err != nil {
+		t.Fatal(err)
+	}
+	waitCore(t, c, func() bool {
+		return g.video != nil && !g.video.retiring && g.video.session.State().Playback.State == playback.Playing
+	})
+	if s := g.video.session.State(); s.PlaybackPart != "101" || s.Playback.Position != 19*time.Second {
+		t.Fatalf("resumed %s at %s instead of the newly reported progress", s.PlaybackPart, s.Playback.Position)
+	}
+}
+
+func TestFakeBiliGuestDoesNotReportOrResume(t *testing.T) {
+	a := offlineClient(t, offlineServer(t))
+	c := a.core
+	if err := (clientAccountController{c}).Logout(); err != nil {
+		t.Fatal(err)
+	}
+	waitCore(t, c, func() bool {
+		return c.account.Snapshot().Phase == account.SignedOut && c.group != nil && !c.group.retiring && !c.group.scope.State().Authenticated
+	})
+	entry := catalog.Entry{Kind: catalog.BVEntry, ID: offlineVideo}
+	for i := range 2 {
+		if err := c.OpenEntry(entry); err != nil {
+			t.Fatal(err)
+		}
+		v := c.pending
+		waitCore(t, c, func() bool { return v.session.State().Playback.State == playback.Playing })
+		e := v.session.Engine().(*coreEngine)
+		if len(e.seeks) != 0 || v.session.State().Playback.Position != 0 || v.session.State().PlaybackPart != "101" {
+			t.Fatalf("guest open %d resumed a previous visit", i)
+		}
+		if i == 0 {
+			if err := v.session.SelectPart("102"); err != nil {
+				t.Fatal(err)
+			}
+			waitCore(t, c, func() bool {
+				s := v.session.State()
+				return s.PlaybackPart == "102" && s.Playback.State == playback.Playing
+			})
+			e = v.session.Engine().(*coreEngine)
+		}
+		e.state.Position, e.state.State = 8*time.Second, playback.Paused
+		waitCore(t, c, func() bool { return v.session.State().Playback.State == playback.Paused })
+		if !c.leave(v.navigation) || c.group.cloud != nil {
+			t.Fatal("guest playback started history reporting")
+		}
+	}
+	signInOffline(t, c)
+	assertCloudVisit(t, c.group.catalog, offlineVideo, "102", 11, false)
+}
+
 func TestFakeBiliCloudHistoryCancellation(t *testing.T) {
 	for _, action := range []string{"logout", "close"} {
 		t.Run(action, func(t *testing.T) {
@@ -142,7 +253,7 @@ func TestFakeBiliCloudHistoryCancellation(t *testing.T) {
 			waitCore(t, c, func() bool { return g.video.session.State().Playback.Position == 10*time.Second })
 			if action == "close" {
 				start := time.Now()
-				c.RequestClose(false)
+				c.RequestClose()
 				if time.Since(start) >= historyDrainLimit {
 					t.Fatal("shutdown blocked the UI")
 				}
@@ -213,79 +324,4 @@ func TestFakeBiliCloudHistoryFailureRetriesOnlyOnNewEvent(t *testing.T) {
 	if g.library.page != nil || g.library.firstRequest().Max != 0 {
 		t.Fatal("retained a stale cursor after reordering the cloud page")
 	}
-}
-
-type failingHistoryLoad struct{ coreHistoryStore }
-
-func (*failingHistoryLoad) Load() ([]history.Record, error) { return nil, history.Storage }
-
-func TestFakeBiliCloudHistoryPartSwitchAfterInitialReadFailure(t *testing.T) {
-	c := offlineClientWithHistory(t, offlineServer(t), &failingHistoryLoad{}, history.Failed).core
-	if err := c.OpenEntry(catalog.Entry{Kind: catalog.BVEntry, ID: offlineVideo}); err != nil {
-		t.Fatal(err)
-	}
-	g := c.group
-	waitCore(t, c, func() bool {
-		return g.video != nil && g.video.session.State().Playback.State == playback.Playing
-	})
-	session := g.video.session
-	e := session.Engine().(*coreEngine)
-	e.state.State, e.state.Position = playback.Paused, 5*time.Second
-	waitCore(t, c, func() bool { return session.State().Playback.State == playback.Paused })
-	if g.cloud != nil {
-		t.Fatal("initial visit did not wait for device progress")
-	}
-	if err := session.SelectPart("102"); err != nil {
-		t.Fatal(err)
-	}
-	waitCore(t, c, func() bool {
-		state := session.State()
-		return state.PlaybackPart == "102" && state.Playback.State == playback.Playing
-	})
-	e = session.Engine().(*coreEngine)
-	e.state.State, e.state.Position = playback.Paused, 7*time.Second
-	waitCore(t, c, func() bool { return g.cloud != nil && g.cloud.changed.Load() })
-	assertCloudVisit(t, g.catalog, offlineVideo, "102", 7, false)
-	if c.history.Loaded() || c.history.Status().Phase != history.Failed {
-		t.Fatal("report required local history recovery")
-	}
-}
-
-type failingHistorySave struct{ coreHistoryStore }
-
-func (*failingHistorySave) Save([]history.Record) error { return history.Storage }
-
-func TestFakeBiliCloudHistorySurvivesLocalSaveFailure(t *testing.T) {
-	c := offlineClientWithHistory(t, offlineServer(t), &failingHistorySave{}, history.Ready).core
-	e := playOffline(t, c, offlineVideo)
-	waitCore(t, c, func() bool { return c.history.Status().Phase == history.Failed })
-	defer c.RequestClose(true)
-	e.state.Position, e.state.State = 8*time.Second, playback.Paused
-	waitCore(t, c, func() bool { return c.group.cloud != nil && c.group.cloud.changed.Load() })
-	assertCloudVisit(t, c.group.catalog, offlineVideo, "101", 8, false)
-}
-
-func TestFakeBiliCloudHistoryProtectsLateDeviceVisit(t *testing.T) {
-	s := offlineServer(t)
-	local := history.Record{Ref: catalog.PartRef{Video: offlineVideo, Part: "101"}, Title: "Offline 1", PartTitle: "Pink signal",
-		Position: 19 * time.Second, Duration: 30 * time.Second, UpdatedAt: time.Now().UTC()}
-	c := offlineClient(t, s, local).core
-	if err := c.OpenEntry(catalog.Entry{Kind: catalog.BVEntry, ID: offlineVideo, Page: 1}); err != nil {
-		t.Fatal(err)
-	}
-	c.pending.lateHistory = true
-	c.pending.cloudWatchedAt = fakebili.CloudViewedAt
-	waitCore(t, c, func() bool {
-		return c.group.video != nil && c.group.video.session.State().Playback.State == playback.Playing
-	})
-	v := c.group.video
-	e := v.session.Engine().(*coreEngine)
-	e.state.State, e.state.Position = playback.Paused, 3*time.Second
-	waitCore(t, c, func() bool { return v.session.State().Playback.State == playback.Paused })
-	if c.group.cloud != nil || c.history.State().Records[0].Position != local.Position {
-		t.Fatal("early playback replaced protected progress")
-	}
-	e.state.Position = 20 * time.Second
-	waitCore(t, c, func() bool { return c.group.cloud != nil && c.group.cloud.changed.Load() })
-	assertCloudVisit(t, c.group.catalog, offlineVideo, "101", 20, false)
 }

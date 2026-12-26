@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -14,7 +12,6 @@ import (
 	"my-bilibili/internal/adapters/mpv"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/danmaku"
-	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 	"my-bilibili/internal/previewbundle"
 )
@@ -24,11 +21,8 @@ func clientRestoredAccount(o clientObserved) bool {
 		o.Stored && o.Restored && o.AccountEpoch > 0 && o.ScopeRevision > 0
 }
 
-func (c *client) clientStart(ctx context.Context, historyReady bool) (clientObserved, error) {
-	return c.clientUntil(ctx, 10*time.Second, func(o clientObserved) bool {
-		return clientRestoredAccount(o) &&
-			(!historyReady || o.HistoryPhase == history.Ready && !o.HistoryBusy && o.HistoryError == history.None)
-	})
+func (c *client) clientStart(ctx context.Context) (clientObserved, error) {
+	return c.clientUntil(ctx, 10*time.Second, clientRestoredAccount)
 }
 
 func (c *client) clientOpen(ctx context.Context, entry string, part int) (clientObserved, error) {
@@ -178,7 +172,7 @@ func (c *client) clientTextState(ctx context.Context, key string) error {
 }
 
 func (c *client) clientSearchScene(ctx context.Context, _ *ownedProcess, dir string, r *report) error {
-	before, err := c.clientStart(ctx, true)
+	before, err := c.clientStart(ctx)
 	if err != nil {
 		return err
 	}
@@ -273,7 +267,7 @@ func (c *client) clientSearchScene(ctx context.Context, _ *ownedProcess, dir str
 }
 
 func (c *client) clientPlaybackScene(ctx context.Context, _ *ownedProcess, dir string, r *report) error {
-	if _, err := c.clientStart(ctx, true); err != nil {
+	if _, err := c.clientStart(ctx); err != nil {
 		return err
 	}
 	if _, err := c.clientOpen(ctx, "BV0000000001", 1); err != nil {
@@ -332,7 +326,7 @@ func (c *client) clientPlaybackScene(ctx context.Context, _ *ownedProcess, dir s
 }
 
 func (c *client) clientSegmentScene(ctx context.Context, _ *ownedProcess, _ string, r *report) error {
-	if _, err := c.clientStart(ctx, true); err != nil {
+	if _, err := c.clientStart(ctx); err != nil {
 		return err
 	}
 	if _, err := c.clientOpen(ctx, "BV0000000001", 1); err != nil {
@@ -393,11 +387,6 @@ func (c *client) clientSegmentScene(ctx context.Context, _ *ownedProcess, _ stri
 	return nil
 }
 
-func clientHistorySaved(o clientObserved, count int) bool {
-	return o.HistoryPhase == history.Ready && o.HistoryError == history.None && o.HistoryCount == count &&
-		!o.HistoryBusy && !o.HistoryDirty && o.HistoryRevision == o.HistorySavedRevision
-}
-
 func clientRetired(o clientObserved) bool {
 	return !o.Authenticated && o.AccountEpoch == 0 && o.PlaybackPart == 0 &&
 		(o.Playback.State == playback.Idle || o.Playback.State == playback.Closed) &&
@@ -409,13 +398,10 @@ func clientRetired(o clientObserved) bool {
 }
 
 func (c *client) clientAccountScene(ctx context.Context, _ *ownedProcess, expiry bool, r *report) error {
-	if _, err := c.clientStart(ctx, true); err != nil {
+	if _, err := c.clientStart(ctx); err != nil {
 		return err
 	}
-	if _, err := c.clientOpen(ctx, "BV0000000001", 1); err != nil {
-		return err
-	}
-	before, err := c.clientUntil(ctx, 3*time.Second, func(o clientObserved) bool { return o.HistoryCount > 0 })
+	before, err := c.clientOpen(ctx, "BV0000000001", 1)
 	if err != nil {
 		return err
 	}
@@ -436,7 +422,7 @@ func (c *client) clientAccountScene(ctx context.Context, _ *ownedProcess, expiry
 		return err
 	}
 	o, err := c.clientUntil(ctx, 10*time.Second, func(o clientObserved) bool {
-		return o.AccountPhase == want && o.ScopeRevision > before.ScopeRevision && clientRetired(o) && o.HistoryCount >= before.HistoryCount
+		return o.AccountPhase == want && o.ScopeRevision > before.ScopeRevision && clientRetired(o)
 	})
 	if err != nil {
 		return err
@@ -451,79 +437,12 @@ func (c *client) clientAccountScene(ctx context.Context, _ *ownedProcess, expiry
 	if !clientRetired(still) || still.SourceCalls != o.SourceCalls || still.SearchCalls != o.SearchCalls {
 		return errors.New("retired account implicitly reopened content")
 	}
-	r.passClient("client-account-retires-current-content", "synthetic account transition changes scope and retires native/cache/overlay ownership without anonymous reopen; local history retained", still)
-	return nil
-}
-
-func (c *client) clientHistoryRecoveryScene(ctx context.Context, _ *ownedProcess, inUse bool, r *report) error {
-	if _, err := c.clientStart(ctx, false); err != nil {
-		return err
-	}
-	if inUse {
-		if err := c.clientAction(ctx, "toast-history-action"); err != nil {
-			return fmt.Errorf("history toast retry: %w", err)
-		}
-		// The holder is still active. A failed manual attempt must give feedback.
-		if _, err := c.clientTreeUntil(ctx, 4*time.Second, func(tree treeResult) bool {
-			_, err := uniqueNode(tree.Nodes, "toast-history-action")
-			return err != nil
-		}); err != nil {
-			return fmt.Errorf("history toast did not dismiss: %w", err)
-		}
-		if err := c.clientTextState(ctx, "toast-history-action"); err != nil {
-			return fmt.Errorf("history still occupied after retry: %w", err)
-		}
-	}
-	if err := c.clientAction(ctx, "client-history"); err != nil {
-		return err
-	}
-	want := history.Corrupt
-	if inUse {
-		want = history.InUse
-	}
-	o, err := c.clientUntil(ctx, 3*time.Second, func(o clientObserved) bool {
-		return o.HistoryPhase == history.Failed && o.HistoryError == want && !o.HistoryBusy
-	})
-	if err != nil {
-		return err
-	}
-	if err = c.clientTextState(ctx, "history-error"); err != nil {
-		return err
-	}
-	r.passClient("client-history-recovery-visible", "isolated synthetic history failure is visible and not reported as an empty successful load", o)
-	if inUse {
-		if err = c.clientAction(ctx, "history-retry"); err != nil {
-			return err
-		}
-		if _, err = c.clientUntil(ctx, 3*time.Second, func(o clientObserved) bool {
-			return o.HistoryPhase == history.Failed && o.HistoryError == history.InUse && !o.HistoryBusy
-		}); err != nil {
-			return err
-		}
-		if err = c.act(ctx, "e2e-release-history"); err != nil {
-			return err
-		}
-		if _, err = c.clientTreeUntil(ctx, 2*time.Second, func(tree treeResult) bool {
-			released, err := uniqueNode(tree.Nodes, "e2e-history-holder-released")
-			return err == nil && released.Label == "released"
-		}); err != nil {
-			return fmt.Errorf("history holder release: %w", err)
-		}
-	} else {
-		if err = c.clientConfirm(ctx, "history-reset", "history-reset-confirmation", true); err != nil {
-			return err
-		}
-	}
-	o, err = c.clientUntil(ctx, 10*time.Second, func(o clientObserved) bool { return clientHistorySaved(o, 0) })
-	if err != nil {
-		return err
-	}
-	r.passClient("client-history-recovery", "automatic acquisition after release or confirmed reset restores usable isolated history", o)
+	r.passClient("client-account-retires-current-content", "synthetic account transition changes scope and retires native/cache/overlay ownership without anonymous reopen", still)
 	return nil
 }
 
 func (c *client) clientHeldCloseScene(ctx context.Context, p *ownedProcess, r *report) error {
-	if _, err := c.clientStart(ctx, false); err != nil {
+	if _, err := c.clientStart(ctx); err != nil {
 		return err
 	}
 	if _, err := c.browseTreeUntil(ctx, func(tree treeResult) bool {
@@ -538,11 +457,11 @@ func (c *client) clientHeldCloseScene(ctx context.Context, p *ownedProcess, r *r
 	if err := c.clientAction(ctx, "client-search-submit"); err != nil {
 		return err
 	}
-	before, err := c.clientUntil(ctx, 10*time.Second, func(o clientObserved) bool { return o.HistoryBusy && o.SearchActive == 1 && o.APIActive >= 1 })
+	before, err := c.clientUntil(ctx, 10*time.Second, func(o clientObserved) bool { return o.SearchActive == 1 && o.APIActive >= 1 })
 	if err != nil {
 		return err
 	}
-	r.passClient("client-held-http-store-before-close", "HTTP and isolated Store.Load are both physically pending before native minimize", before)
+	r.passClient("client-held-http-before-close", "HTTP search is physically pending before native minimize", before)
 	p.closeRequested = true
 	if err = c.act(ctx, "e2e-minimized-close"); err != nil {
 		return err
@@ -555,7 +474,7 @@ func (c *client) clientHeldCloseScene(ctx context.Context, p *ownedProcess, r *r
 	if err != nil {
 		return err
 	}
-	if !minimized.Minimized || !minimized.Closing || minimized.PendingOwners == 0 || !minimized.HistoryBusy {
+	if !minimized.Minimized || !minimized.Closing || minimized.PendingOwners == 0 || minimized.SearchActive == 0 {
 		return errors.New("native minimize did not retain actual held ownership")
 	}
 	if _, err := clientClosed(p); err != nil {
@@ -566,7 +485,7 @@ func (c *client) clientHeldCloseScene(ctx context.Context, p *ownedProcess, r *r
 }
 
 func runBrowse(ctx context.Context, executable, dir string, r *report) error {
-	return scenarioInvocation(ctx, executable, "browse", "", "browse", "", dir, r, func(ctx context.Context, c *client, _ *ownedProcess) error {
+	return scenarioInvocation(ctx, executable, "browse", "", "browse", dir, r, func(ctx context.Context, c *client, _ *ownedProcess) error {
 		return c.clientBrowseScene(ctx, dir, r)
 	})
 }
@@ -575,11 +494,6 @@ func runClient(ctx context.Context, executable, dir string, r *report) error {
 	if err := runBrowse(ctx, executable, dir, r); err != nil {
 		return err
 	}
-	scratch, err := os.MkdirTemp("", "p0-client-history-")
-	if err != nil {
-		return errors.New("private client history scratch unavailable")
-	}
-	defer os.RemoveAll(scratch)
 	scenes := []struct {
 		name     string
 		exercise func(context.Context, *client, *ownedProcess) error
@@ -599,29 +513,15 @@ func runClient(ctx context.Context, executable, dir string, r *report) error {
 		{"account-signout", func(ctx context.Context, c *client, p *ownedProcess) error {
 			return c.clientAccountScene(ctx, p, false, r)
 		}},
-		{"history-corrupt", func(ctx context.Context, c *client, p *ownedProcess) error {
-			return c.clientHistoryRecoveryScene(ctx, p, false, r)
-		}},
-		{"history-in-use", func(ctx context.Context, c *client, p *ownedProcess) error {
-			return c.clientHistoryRecoveryScene(ctx, p, true, r)
-		}},
 		{"close-held", func(ctx context.Context, c *client, p *ownedProcess) error { return c.clientHeldCloseScene(ctx, p, r) }},
 	}
 	for _, scene := range scenes {
-		historyDir := filepath.Join(scratch, scene.name)
-		if err := os.Mkdir(historyDir, 0700); err != nil {
-			return errors.New("isolated client history directory unavailable")
-		}
-		if err := scenarioInvocation(ctx, executable, scene.name, "", scene.name, historyDir, dir, r, scene.exercise); err != nil {
+		if err := scenarioInvocation(ctx, executable, scene.name, "", scene.name, dir, r, scene.exercise); err != nil {
 			return err
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 	}
-	historyDir := filepath.Join(scratch, "restart")
-	if err := os.Mkdir(historyDir, 0700); err != nil {
-		return errors.New("isolated restart directory unavailable")
-	}
-	return runClientHistory(ctx, executable, historyDir, dir, r)
+	return nil
 }

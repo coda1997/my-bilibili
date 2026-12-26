@@ -12,7 +12,6 @@ import (
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/danmaku"
-	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 )
 
@@ -29,7 +28,6 @@ func clientObservationForTest() ClientObservation {
 		DanmakuPhase: danmaku.LoadReady, DanmakuGeneration: 9, DanmakuRevision: 1,
 		Segment: 1, CachedSegments: 1, CachedEntries: 1, CachedTextBytes: 7,
 		VisibleComments: 1, TextLayouts: 1,
-		HistoryPhase: history.Ready, HistoryCount: 1, HistoryRevision: 2, HistorySavedRevision: 2,
 		Resources: mpv.Resources{Cores: 1, Renderers: 1, Workers: 2},
 	}
 }
@@ -37,7 +35,7 @@ func clientObservationForTest() ClientObservation {
 func closedClientObservationForTest() ClientObservation {
 	o := clientObservationForTest()
 	o.AccountPhase, o.SearchPhase = account.Done, catalog.SearchClosed
-	o.DanmakuPhase, o.HistoryPhase = danmaku.LoadClosed, history.Done
+	o.DanmakuPhase = danmaku.LoadClosed
 	o.Closing, o.Closed = true, true
 	o.Playback.State = playback.Closed
 	o.VideoTrack, o.AudioTrack, o.PicturePresented = false, false, false
@@ -62,13 +60,13 @@ func requireClientParse(t *testing.T, o ClientObservation, valid bool) {
 func TestClientObservationsKeepPendingAcceptedAndClosedTruth(t *testing.T) {
 	initial := ClientObservation{AccountPhase: account.Initial, SearchPhase: catalog.SearchInitial,
 		DetailPhase: app.DetailInitial, Playback: playback.Snapshot{State: playback.Idle, Rate: 1, Volume: 1},
-		DanmakuPhase: danmaku.LoadInitial, HistoryPhase: history.Initial}
+		DanmakuPhase: danmaku.LoadInitial}
 	ready := clientObservationForTest()
 	quality := ready
 	quality.SelectedQuality, quality.Resolving = 1, true
 	quality.Playback.State, quality.DesiredPlaying = playback.Playing, true
 	closing := ready
-	closing.Closing, closing.PendingOwners, closing.HistoryBusy = true, 9, true
+	closing.Closing, closing.PendingOwners = true, 9
 	closing.SourceActive, closing.SearchActive, closing.APIActive, closing.APIPeak, closing.CoverActive, closing.DanmakuActiveRequests = 1, 1, 4, 4, 1, 1
 	noPicture := ready
 	noPicture.PicturePresented = false
@@ -90,8 +88,7 @@ func TestClientObservationAcceptsExactBoundsWithoutTruncation(t *testing.T) {
 	o.FeedCalls, o.FeedActive, o.FeedPeak, o.FeedCount, o.FeedPhase = math.MaxInt32, 1, 1, catalog.RecommendationLimit, "ready"
 	o.SourceActive, o.SourcePeak, o.SearchActive, o.SearchPeak, o.APIActive, o.APIPeak, o.CoverActive, o.CoverRetained = 1, 1, 1, 1, 4, 4, catalog.ImageWorkers, catalog.CoverCacheLimit
 	o.Segment, o.CachedSegments, o.CachedEntries, o.CachedTextBytes = 1680, 2, 40000, 8<<20
-	o.DanmakuActiveRequests, o.VisibleComments, o.TextLayouts, o.HistoryCount = 1, 16, 16, 500
-	o.HistoryRevision, o.HistorySavedRevision = ^uint64(0), ^uint64(0)
+	o.DanmakuActiveRequests, o.VisibleComments, o.TextLayouts = 1, 16, 16
 	o.Closing, o.PendingOwners = true, 10
 	requireClientParse(t, o, true)
 }
@@ -210,8 +207,6 @@ func TestClientObservationRejectsBoundsAndUnacceptedIndexes(t *testing.T) {
 		"visible-cap":               func(o *ClientObservation) { o.VisibleComments = 17 },
 		"layout-cap":                func(o *ClientObservation) { o.TextLayouts = 17 },
 		"stale-comment-generation":  func(o *ClientObservation) { o.DanmakuGeneration-- },
-		"history-cap":               func(o *ClientObservation) { o.HistoryCount = 501 },
-		"history-revision":          func(o *ClientObservation) { o.HistorySavedRevision++ },
 		"owner-cap":                 func(o *ClientObservation) { o.Closing, o.PendingOwners = true, 11 },
 		"owners-before-close":       func(o *ClientObservation) { o.PendingOwners = 1 },
 		"native-core-cap":           func(o *ClientObservation) { o.Resources.Cores = 2 },
@@ -246,8 +241,6 @@ func TestClientObservationRejectsWrongEnumDomainsAndNonfiniteSettings(t *testing
 		"native-error":    func(o *ClientObservation) { o.Playback.Error = playback.ErrorCode(catalog.Unavailable) },
 		"danmaku-phase":   func(o *ClientObservation) { o.DanmakuPhase = "private" },
 		"danmaku-error":   func(o *ClientObservation) { o.DanmakuError = "private" },
-		"history-phase":   func(o *ClientObservation) { o.HistoryPhase = "private" },
-		"history-error":   func(o *ClientObservation) { o.HistoryError = history.Code(account.Storage) },
 	} {
 		t.Run(name, func(t *testing.T) { o := clientObservationForTest(); change(&o); requireClientParse(t, o, false) })
 	}
@@ -290,8 +283,6 @@ func TestClosedClientRequiresEveryActualOwnerAndReferenceToEnd(t *testing.T) {
 		"resolve":       func(o *ClientObservation) { o.Resolving = true },
 		"resume":        func(o *ClientObservation) { o.Resuming = true },
 		"play-intent":   func(o *ClientObservation) { o.DesiredPlaying = true },
-		"history-work":  func(o *ClientObservation) { o.HistoryBusy = true },
-		"history-owner": func(o *ClientObservation) { o.HistoryPhase = history.Closing },
 		"account-owner": func(o *ClientObservation) { o.AccountPhase = account.Closing },
 		"search-owner":  func(o *ClientObservation) { o.SearchPhase = catalog.SearchReady },
 		"danmaku-owner": func(o *ClientObservation) { o.DanmakuPhase = danmaku.LoadReady },

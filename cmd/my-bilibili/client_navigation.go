@@ -7,7 +7,6 @@ import (
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/desktop"
-	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 )
 
@@ -82,7 +81,6 @@ func (a *clientApplication) wireShell() {
 	}
 	a.shell.Wake = a.wake
 	a.shell.KeepAccountAndClose = a.core.KeepAccountAndClose
-	a.shell.LocalHistory = func() []history.Record { return a.core.history.State().Records }
 	a.shell.Leave = a.leave
 	a.shell.PreviousVideo = func(id desktop.NavigationID) bool {
 		c := a.core
@@ -219,12 +217,19 @@ func (a *clientApplication) advanceSuspension(now time.Time) {
 		a.shell.SuspendFailed(attempt.id)
 		return
 	}
+	// Native pause confirmation can precede the controller's next position poll.
+	if attempt.pane == desktop.HistoryPane && (s.Playback.State == playback.Playing || s.Seeking) {
+		return
+	}
 	settled := a.core.config.pauseSettled
 	if settled == nil {
 		settled = mpv.PauseSettled
 	}
 	if settled(attempt.engine) && a.suspension == attempt && a.core.accepts(attempt.id) {
 		a.suspension = nil
+		if attempt.pane == desktop.HistoryPane {
+			a.core.observeHistory(v)
+		}
 		a.shell.CommitSuspend(attempt.id, attempt.pane)
 	}
 }

@@ -11,7 +11,6 @@ import (
 	"my-bilibili/internal/desktop/components/video"
 	"my-bilibili/internal/desktop/design/basic"
 	"my-bilibili/internal/desktop/format"
-	"my-bilibili/internal/history"
 )
 
 type State struct {
@@ -85,13 +84,12 @@ func (l *Library) Update(state State) bool {
 
 type LibraryOptions struct {
 	CardOptions
-	Section      catalog.LibrarySection
-	Title        string
-	SignedIn     bool
-	SignIn       func()
-	TrackPopup   func(*gui.Signal[bool])
-	LocalHistory func() []history.Record
-	Do           func(State, Action) error
+	Section    catalog.LibrarySection
+	Title      string
+	SignedIn   bool
+	SignIn     func()
+	TrackPopup func(*gui.Signal[bool])
+	Do         func(State, Action) error
 }
 
 func (l *Library) State() State { return l.state }
@@ -170,19 +168,14 @@ func (l *Library) Render(width, height float32, closing bool, opts LibraryOption
 			opts.Actions = nil
 		}
 		if list {
-			var records []history.Record
-			if opts.LocalHistory != nil {
-				records = opts.LocalHistory()
-			}
-			opts.progressAt = func(i int) video.Progress { return libraryProgress(videos[i], records) }
+			opts.progressAt = func(i int) video.Progress { return libraryProgress(videos[i]) }
 		} else if state.Section == catalog.Following {
 			opts.progressAt = func(i int) video.Progress {
 				item := videos[i]
-				progress := opts.Progress[item.ID]
-				if age := time.Since(time.Unix(item.Published, 0)); progress.Label == "" && item.Published > 0 && age >= 0 && age <= 24*time.Hour {
-					progress.Label = "24 小时内发布"
+				if age := time.Since(time.Unix(item.Published, 0)); item.Published > 0 && age >= 0 && age <= 24*time.Hour {
+					return video.Progress{Label: "24 小时内发布"}
 				}
-				return progress
+				return video.Progress{}
 			}
 		}
 		g.covers = state.Covers
@@ -207,8 +200,7 @@ func (l *Library) Render(width, height float32, closing bool, opts LibraryOption
 	})
 }
 
-func libraryProgress(item catalog.LibraryVideo, records []history.Record) video.Progress {
-	item, local := history.ResumeTarget(item, records)
+func libraryProgress(item catalog.LibraryVideo) video.Progress {
 	details := ""
 	if item.Completed {
 		details = "已看完 · 重新播放"
@@ -218,9 +210,6 @@ func libraryProgress(item catalog.LibraryVideo, records []history.Record) video.
 
 	if item.PartTitle != "" && item.PartTitle != item.Title {
 		details += " · " + item.PartTitle
-	}
-	if local {
-		details = "本机" + details
 	}
 	if item.WatchedAt > 0 {
 		details = time.Unix(item.WatchedAt, 0).Format("2006-01-02 15:04") + "  " + details

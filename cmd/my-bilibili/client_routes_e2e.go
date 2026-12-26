@@ -159,7 +159,8 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		s.mu.Unlock()
 		return syntheticEnvelope(map[string]any{"like": false, "coin": 0, "favorite": favorite})
 	case "/x/polymer/web-dynamic/v1/feed/all", "/x/web-interface/history/cursor", "/x/v2/history/toview", "/x/v3/fav/folder/created/list-all", "/x/v3/fav/resource/list":
-		if s.scene != signedInRecommendations || req.Header.Get("Cookie") != syntheticClientCookie {
+		browseHistory := s.scene == "browse" && req.URL.Path == "/x/web-interface/history/cursor"
+		if (s.scene != signedInRecommendations && !browseHistory) || req.Header.Get("Cookie") != syntheticClientCookie {
 			return nil, catalog.Invalid
 		}
 		return s.syntheticLibrary(req)
@@ -282,9 +283,6 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 			pages = append(pages, map[string]any{"cid": n*100 + 2, "page": 2, "part": "第二部分", "duration": duration})
 		}
 		picture := "https://cover.example.test/" + strconv.Itoa(n) + ".png"
-		if s.scene == "history" {
-			picture = fmt.Sprintf("https://i0.hdslb.com/bfs/archive/synthetic_%d.png", n)
-		}
 		return syntheticEnvelope(map[string]any{"bvid": syntheticBV(n), "aid": n, "cid": n*100 + 1, "title": "原创测试视频" + strconv.Itoa(n), "owner": map[string]any{"name": "测试作者", "face": syntheticAvatar(n)}, "desc": "中文弹幕与续播验证", "pic": picture,
 			"rights": map[string]any{"movie": 0, "pay": 0, "ugc_pay": 0, "is_stein_gate": 0, "ugc_pay_preview": 0, "arc_pay": 0}, "is_chargeable_season": false, "is_upower_exclusive": false, "is_upower_preview": false,
 			"pages": pages})

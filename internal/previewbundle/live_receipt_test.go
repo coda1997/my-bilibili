@@ -9,10 +9,7 @@ import (
 )
 
 func liveTestReceipt(stage string) LiveReceipt {
-	r := LiveReceipt{Version: 1, Event: "stage", Stage: stage, Result: "pass", AccountRestored: true, Stored: true, SearchCount: 1, Parts: 2, Qualities: 2, VideoTrack: true, AudioTrack: true, PicturePresented: true, NativeGeneration: 1, PositionMS: 1200, DurationMS: 30000, DanmakuLoaded: true, VisibleComments: 1, HistorySaved: true, APIRequests: 8, BootstrapRequests: 1, CoverRequests: 2, MediaOpens: 1, NativeCores: 1, NativeRenderers: 1, NativeWorkers: 2}
-	if stage == "resume" {
-		r.HistoryRestored, r.SamePart, r.Resumed = true, true, true
-	}
+	r := LiveReceipt{Version: 1, Event: "stage", Stage: stage, Result: "pass", AccountRestored: true, Stored: true, SearchCount: 1, Parts: 2, Qualities: 2, VideoTrack: true, AudioTrack: true, PicturePresented: true, NativeGeneration: 1, PositionMS: 1200, DurationMS: 30000, DanmakuLoaded: true, VisibleComments: 1, APIRequests: 8, BootstrapRequests: 1, CoverRequests: 2, MediaOpens: 1, NativeCores: 1, NativeRenderers: 1, NativeWorkers: 2}
 	if stage == "close" {
 		r.Event = "closed"
 		r.VideoTrack, r.AudioTrack, r.PicturePresented = false, false, false
@@ -97,25 +94,20 @@ func TestLiveReceiptSemanticBoundsAndPictureGate(t *testing.T) {
 	for _, bound := range []struct {
 		name    string
 		maximum int64
-	}{{"SearchCount", 1000}, {"Parts", 1000}, {"Qualities", 16}, {"VisibleComments", 16}, {"APIRequests", 24}, {"BootstrapRequests", 2}, {"CoverRequests", 4}, {"MediaOpens", 4}, {"PendingOwners", 9}, {"NativeCores", 1}, {"NativeRenderers", 1}, {"NativeWorkers", 2}, {"PositionMS", livePositionLimit}, {"DurationMS", livePositionLimit}} {
+	}{{"SearchCount", 1000}, {"Parts", 1000}, {"Qualities", 16}, {"VisibleComments", 16}, {"APIRequests", 24}, {"BootstrapRequests", 2}, {"CoverRequests", 4}, {"MediaOpens", 3}, {"PendingOwners", 9}, {"NativeCores", 1}, {"NativeRenderers", 1}, {"NativeWorkers", 2}, {"PositionMS", livePositionLimit}, {"DurationMS", livePositionLimit}} {
 		for _, number := range []int64{-1, bound.maximum + 1} {
 			r := liveTestReceipt("play")
 			reflect.ValueOf(&r).Elem().FieldByName(bound.name).SetInt(number)
 			liveTestReject(t, liveTestJSON(t, r))
 		}
 	}
-	for _, stage := range []string{"restore", "search", "detail", "play", "danmaku", "history", "resume", "close"} {
+	for _, stage := range []string{"restore", "search", "detail", "play", "danmaku", "close"} {
 		r := liveTestReceipt(stage)
 		if _, err := ParseLiveReceipt(liveTestJSON(t, r)); err != nil {
 			t.Fatal("valid fixed stage rejected")
 		}
 	}
-	for _, mutate := range []func(*LiveReceipt){func(r *LiveReceipt) { r.HistoryRestored = false }, func(r *LiveReceipt) { r.SamePart = false }, func(r *LiveReceipt) { r.Resumed = false }, func(r *LiveReceipt) { r.PicturePresented = false }} {
-		r := liveTestReceipt("resume")
-		mutate(&r)
-		liveTestReject(t, liveTestJSON(t, r))
-	}
-	for _, mutate := range []func(*LiveReceipt){func(r *LiveReceipt) { r.PendingOwners = 1 }, func(r *LiveReceipt) { r.NativeCores = 1 }, func(r *LiveReceipt) { r.NativeRenderers = 1 }, func(r *LiveReceipt) { r.NativeWorkers = 1 }, func(r *LiveReceipt) { r.VideoTrack = true }, func(r *LiveReceipt) { r.AudioTrack = true }, func(r *LiveReceipt) { r.PicturePresented = true }, func(r *LiveReceipt) { r.VisibleComments = 1 }, func(r *LiveReceipt) { r.HistorySaved = false }} {
+	for _, mutate := range []func(*LiveReceipt){func(r *LiveReceipt) { r.PendingOwners = 1 }, func(r *LiveReceipt) { r.NativeCores = 1 }, func(r *LiveReceipt) { r.NativeRenderers = 1 }, func(r *LiveReceipt) { r.NativeWorkers = 1 }, func(r *LiveReceipt) { r.VideoTrack = true }, func(r *LiveReceipt) { r.AudioTrack = true }, func(r *LiveReceipt) { r.PicturePresented = true }, func(r *LiveReceipt) { r.VisibleComments = 1 }} {
 		r := liveTestReceipt("close")
 		mutate(&r)
 		liveTestReject(t, liveTestJSON(t, r))
@@ -125,7 +117,7 @@ func TestLiveReceiptSemanticBoundsAndPictureGate(t *testing.T) {
 	if _, err := ParseLiveReceipt(liveTestJSON(t, r)); err != nil {
 		t.Fatal("truthful silent video rejected")
 	}
-	for _, code := range []string{"restricted", "storage", "history-storage", "history-in-use", "history-lock-unsupported", "history-durability-uncertain", "media-failure", "canceled", "timeout"} {
+	for _, code := range []string{"restricted", "storage", "media-failure", "canceled", "timeout"} {
 		r := liveTestReceipt("close")
 		r.Result, r.Error, r.ForcedCleanup, r.PendingOwners = "fail", code, true, 1
 		if _, err := ParseLiveReceipt(liveTestJSON(t, r)); err != nil {

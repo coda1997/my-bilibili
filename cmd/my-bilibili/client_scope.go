@@ -13,7 +13,6 @@ import (
 )
 
 type clientScope struct {
-	historyRestored         bool
 	retiredReads            []<-chan struct{}
 	profile                 desktop.AccountProfile
 	profileFace             string
