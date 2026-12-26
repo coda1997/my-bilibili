@@ -235,6 +235,7 @@ func (v *View) videoInfo(width float32) {
 		return current.Get().Video.Title
 	}).Key("video-title").Style(style.Width(width),
 		basic.PageTitle, style.MaxLines(2)).TooltipTruncated()
+	inline := width >= 740
 	gui.Row().Style(style.Width(width), style.Gap(10), style.Align(style.Center)).Children(func() {
 		authorWidth := width
 		if v.actions != nil {
@@ -243,22 +244,37 @@ func (v *View) videoInfo(width float32) {
 		type author struct {
 			id           int64
 			name, avatar string
+			engagement   bool
 		}
 		gui.DynamicOn(func() author {
-			video := current.Get().Video
-			return author{video.CreatorID, video.Creator, video.AvatarID}
+			frame := current.Get()
+			video := frame.Video
+			return author{video.CreatorID, video.Creator, video.AvatarID, inline && frame.canEngage}
 		}, func(up author) {
 			var images creator.Avatars
 			if v.Panel != nil {
 				images = v.Panel.Covers
 			}
-			byline(images, up.name, up.avatar, up.id, v.OpenCreator, authorWidth)
+			available := authorWidth
+			if up.engagement {
+				available -= 440
+			}
+			byline(images, up.name, up.avatar, up.id, v.OpenCreator, available)
 		})
-		if v.actions != nil {
+		if v.actions != nil || inline {
 			basic.Spacer()
+		}
+		if inline {
+			gui.Show(func() bool { return current.Get().canEngage }, func() { v.engagementControls(420) })
+		}
+		if v.actions != nil {
 			gui.DynamicOn(func() catalog.VideoID { return current.Get().Video.ID }, func(id catalog.VideoID) { v.actions.SaveButtons(id, current.Peek().Video.Title, false) })
 		}
 	})
+	if !inline {
+		gui.Show(func() bool { return current.Get().canEngage }, func() { v.engagementControls(width) })
+	}
+	v.engagementFeedback(width)
 	gui.Show(func() bool { return current.Get().Video.Description != "" }, func() {
 		basic.Text("视频详情").Style(basic.Headline)
 		basic.Text(func() string { return current.Get().Video.Description }).Key("video-description").Style(style.Width(width), basic.Secondary).Selectable()

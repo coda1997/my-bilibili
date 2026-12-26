@@ -223,6 +223,9 @@ func (c *clientCore) ownerChannels() []<-chan struct{} {
 		if g.saving != nil {
 			owners = append(owners, g.saving.done)
 		}
+		if g.engaging != nil {
+			owners = append(owners, g.engaging.done)
+		}
 		if r := g.library.pending; r != nil {
 			owners = append(owners, r.done)
 		}

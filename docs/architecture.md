@@ -42,7 +42,7 @@ for Darwin arm64 and Windows amd64.
 | Owner | Responsibility |
 | --- | --- |
 | `internal/account`; `internal/adapters/credentials` | Login, restore and revocation; the platform adapter stores and verifies session material in Keychain. |
-| `internal/adapters/bilibili` | Private session encoding, scoped web reads and signed-in history, favorite and watch later changes. Catalog, playback and danmaku adapters turn service responses into plain feature types. |
+| `internal/adapters/bilibili` | Private session encoding, scoped web reads and signed-in history, likes, coins, triples, favorites and Watch Later changes. Catalog, playback and danmaku adapters turn service responses into plain feature types. |
 | `internal/catalog` | Parse direct entries, search and paginate, and replace recommendation batches. Own video and part identities, results and the cover boundary. |
 | `internal/app` | Own one video's details, selected versus playing part/quality, source requests and confirmed resume seek. |
 | `internal/adapters/localprefs` | Load and atomically replace device playback and danmaku preferences in the user config directory. |

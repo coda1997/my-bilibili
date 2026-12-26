@@ -194,7 +194,7 @@ func single(values url.Values) bool {
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	method := http.MethodGet
-	if path == FavoriteDeal || path == WatchAdd || path == WatchDelete || path == HistoryReport {
+	if path == FavoriteDeal || path == WatchAdd || path == WatchDelete || path == HistoryReport || path == Like || path == Coin || path == Triple {
 		method = http.MethodPost
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
@@ -240,6 +240,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	switch path {
 	case Browser, Fingerprint, Generate, Poll, Nav:
 		s.prepare(w, path, q, u)
+	case Relation, Like, Coin, Triple:
+		u.engage(w, path, q, r.PostForm)
 	case Following, CloudHistory, HistoryReport, WatchLater, FavoriteFolders, FavoriteVideos, WatchAdd, WatchDelete, FavoriteDeal:
 		if u == nil {
 			reply(w, -101, nil)

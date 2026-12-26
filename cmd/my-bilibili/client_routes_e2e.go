@@ -149,6 +149,15 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 	}
 	q := req.URL.Query()
 	switch req.URL.Path {
+	case "/x/web-interface/archive/relation":
+		aid, err := strconv.Atoi(q.Get("aid"))
+		if s.scene != signedInRecommendations || !s.matchesRecommendationAccount(req) || err != nil || aid < 1 || aid > s.limit() {
+			return nil, catalog.Invalid
+		}
+		s.mu.Lock()
+		favorite := s.containsVideo(11, aid) || s.containsVideo(12, aid)
+		s.mu.Unlock()
+		return syntheticEnvelope(map[string]any{"like": false, "coin": 0, "favorite": favorite})
 	case "/x/polymer/web-dynamic/v1/feed/all", "/x/web-interface/history/cursor", "/x/v2/history/toview", "/x/v3/fav/folder/created/list-all", "/x/v3/fav/resource/list":
 		if s.scene != signedInRecommendations || req.Header.Get("Cookie") != syntheticClientCookie {
 			return nil, catalog.Invalid

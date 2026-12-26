@@ -2,6 +2,7 @@
   "aid": 1,
   "bvid": "BV0000000001",
   "title": "Offline 1",
+  "stat": {"like": 12700, "coin": 302, "favorite": 89},
   "desc": "Two synthetic clips",
   "owner": {"mid": 9000000000000001, "name": "Fixture Studio"},
   "duration": 60,

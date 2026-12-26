@@ -46,9 +46,10 @@ const (
 	WatchLater
 	FavoriteFolders
 	FavoriteVideos
+	Relation
 )
 
-func (r Route) library() bool { return r >= LibraryAccount && r <= FavoriteVideos }
+func (r Route) library() bool { return r >= LibraryAccount && r <= Relation }
 
 type Client struct {
 	mu                     sync.Mutex

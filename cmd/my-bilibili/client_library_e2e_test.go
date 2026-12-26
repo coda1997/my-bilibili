@@ -149,7 +149,13 @@ func TestSaveFromRecommendationsAndPlayer(t *testing.T) {
 	visible("默认收藏夹")
 	click("切换收藏夹")
 	click("周末片单")
-	visible("原创测试视频 01")
+	// Video 01 is also visible in the previous folder while the switch loads.
+	waitCore(t, c, func() bool {
+		a.syncViews()
+		ui.Frame()
+		l := &c.group.library
+		return l.pending == nil && l.page != nil && l.page.Folder == 12 && ui.HasText("原创测试视频 01")
+	})
 	click("原创测试视频 01 · 测试 UP 主 · 00:30")
 	visible("原创测试视频1")
 	id := c.lastRequest.id

@@ -42,6 +42,11 @@ func visualFixture(t *testing.T, page string, size image.Point) *gui.Tester {
 		return ui
 	}
 	c := newClientHarness(t, size.X, size.Y)
+	if page == "player" {
+		c.ui.Close()
+		c.client.SaveAction = func(*SaveTarget, *SaveStatus, int64) error { t.Fatal("paint submitted a save"); return nil }
+		c.ui = gui.NewTester(func() { c.client.Render(func() ClientStatus { return c.status }) }, float32(size.X), float32(size.Y))
+	}
 	t.Cleanup(c.ui.Close)
 	c.client.LibraryAction = func(browse.State, browse.Action) error { return nil }
 	c.search.state.Query = "旅行"
@@ -76,6 +81,11 @@ func visualFixture(t *testing.T, page string, size image.Point) *gui.Tester {
 		click(t, c.harness, "账号")
 	case "player":
 		c.view.Panel = &playerview.WatchPanel{Result: &playerview.WatchResult{}}
+		c.player.Current.Video.Stats = catalog.EngagementStats{
+			Likes: catalog.Count{Value: 12700, Known: true}, Coins: catalog.Count{Value: 302, Known: true}, Favorites: catalog.Count{Value: 89, Known: true},
+		}
+		c.view.Engage = func(catalog.EngagementChange) error { t.Fatal("paint submitted a change"); return nil }
+		c.view.Engagement = playerview.EngagementState{Verified: true, Relation: catalog.Relation{Liked: true, Coins: 1}}
 		c.openPlayer(c.view)
 	default:
 		t.Fatalf("unknown visual fixture %q", page)
@@ -234,6 +244,8 @@ func checkVisualLandmarks(t *testing.T, ui *gui.Tester, page string, size image.
 		require("Test UP 01", "登录已保存", "完成", "退出登录…")
 	case "player":
 		require("返回", "视频画面", "测试视频", "00:01 / 00:10", "分集", "相关推荐", "评论")
+		require("已点赞 · 1.3万", "已投 1 枚 · 302", "一键三连", "收藏 · 89")
+		require("收藏 · 测试视频", "稍后再看 · 测试视频")
 		picture, _ := ui.Find("视频画面")
 		for _, label := range []string{"播放进度", "播放", "下一集", "播放速度", "播放模式", "切换弹幕", "弹幕设置", "画质", "静音", "音量", "剧场模式", "全屏"} {
 			control, ok := ui.AccessNamed(label)

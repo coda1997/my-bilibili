@@ -311,6 +311,8 @@ func decodeDetail(body []byte, requested domain.Entry) (domain.Video, cardImages
 	}
 	mid, _ := number(owner["mid"])
 	video := domain.Video{CreatorID: mid, ArchiveID: aid, ID: domain.VideoID(id), Title: title, Creator: creator, Description: description, Parts: make([]domain.Part, 0, len(pages))}
+	stat, _ := object(data["stat"])
+	video.Stats = domain.EngagementStats{Likes: publicCount(stat["like"]), Coins: publicCount(stat["coin"]), Favorites: publicCount(stat["favorite"])}
 	for i, raw := range pages {
 		page, ok := object(raw)
 		if !ok {
