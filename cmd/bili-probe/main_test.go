@@ -291,6 +291,7 @@ func TestSearchRefusalStillProbesPublicRecommendation(t *testing.T) {
 }
 
 func TestCommentProbeUsesBothSortsAndFollowsContinuations(t *testing.T) {
+	// Both sorts and the thread still advertise a third page after page two.
 	var calls []string
 	api := fixtureAPI(t, func(req *http.Request) (*http.Response, error) {
 		q := req.URL.Query()
@@ -302,19 +303,19 @@ func TestCommentProbeUsesBothSortsAndFollowsContinuations(t *testing.T) {
 				return jsonResponse([]byte(`{"code":0,"data":{"replies":null}}`)), nil
 			}
 			if q.Get("pn") == "1" {
-				return jsonResponse([]byte(`{"code":0,"data":{"page":{"num":1,"count":21},"replies":null}}`)), nil
+				return jsonResponse([]byte(`{"code":0,"data":{"page":{"num":1,"count":41},"replies":null}}`)), nil
 			}
 			if q.Get("sort") == "2" {
-				return jsonResponse([]byte(`{"code":0,"data":{"page":{"num":2,"count":21},"replies":null}}`)), nil
+				return jsonResponse([]byte(`{"code":0,"data":{"page":{"num":2,"count":41},"replies":null}}`)), nil
 			}
-			return jsonResponse([]byte(`{"code":0,"data":{"page":{"num":2,"count":21},"replies":[
-				{"oid":1,"rpid":7,"mid":1,"ctime":1,"rcount":11,"member":{"uname":"A"},"content":{"message":"B"}}]}}`)), nil
+			return jsonResponse([]byte(`{"code":0,"data":{"page":{"num":2,"count":41},"replies":[
+				{"oid":1,"rpid":7,"mid":1,"ctime":1,"rcount":21,"member":{"uname":"A"},"content":{"message":"B"}}]}}`)), nil
 		case "/x/v2/reply/reply":
 			calls = append(calls, "root="+q.Get("root")+" page="+q.Get("pn"))
 			if q.Get("pn") == "1" {
-				return jsonResponse([]byte(`{"code":0,"data":{"page":{"num":1,"count":11},"replies":null}}`)), nil
+				return jsonResponse([]byte(`{"code":0,"data":{"page":{"num":1,"count":21},"replies":null}}`)), nil
 			}
-			return jsonResponse([]byte(`{"code":0,"data":{"page":{"num":2,"count":11},"replies":null}}`)), nil
+			return jsonResponse([]byte(`{"code":0,"data":{"page":{"num":2,"count":21},"replies":null}}`)), nil
 		}
 		return nil, nil
 	})
