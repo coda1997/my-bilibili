@@ -9,9 +9,10 @@ import (
 	"time"
 
 	gui "github.com/egoist/mygo/ui"
+	"my-bilibili/internal/account"
 	"my-bilibili/internal/catalog"
+	"my-bilibili/internal/desktop/pages/browse"
 	playerview "my-bilibili/internal/desktop/pages/player"
-	"my-bilibili/internal/history"
 )
 
 func checkLayoutBindings(t *testing.T, ui *gui.Tester) {
@@ -177,44 +178,40 @@ func TestHistoryReflowAfterReturningToScrolledRecord(t *testing.T) {
 	h := newClientHarness(t, 1120, 760)
 	defer h.ui.Close()
 	defer checkLayoutBindings(t, h.ui)
-	for i := range 24 {
-		r := h.recent.state.Records[0]
-		r.Ref.Part = catalog.PartID(fmt.Sprint(200 + i))
-		r.PartTitle = fmt.Sprintf("第%d集", i+2)
-		h.recent.state.Records = append(h.recent.state.Records, r)
+	h.status.AccountPhase = account.SignedIn
+	page := &catalog.LibraryPage{}
+	for _, card := range append(liveGridCards(1), liveGridCards(13)...) {
+		page.Videos = append(page.Videos, catalog.LibraryVideo{Summary: card, Position: 17 * time.Second})
 	}
-	h.onContinue = func(history.Record) error {
+	var opened []catalog.VideoID
+	h.client.LibraryAction = func(_ browse.State, action browse.Action) error {
+		opened = append(opened, action.Video)
 		h.client.AcceptOpen(NavigationID{1, h.client.sequence + 1})
 		return nil
 	}
 	click(t, h.harness, "历史")
-	list := rect(t, h.harness, "本地历史列表")
+	h.client.SetLibrary(browse.State{Section: catalog.CloudHistory, Page: page, Covers: shellCovers{}})
+	h.ui.Frame()
+	list := rect(t, h.harness, "B 站历史列表")
 	h.ui.Scroll(list.Center(), 0, 940)
 	h.ui.Frame()
 	for _, a := range h.ui.AccessAll() {
-		if a.Name == "继续播放" && a.Bounds.H >= 28 && list.Contains(a.Bounds.Center()) {
+		if strings.HasPrefix(a.Name, "推荐 ") && a.Bounds.H >= 80 && list.Contains(a.Bounds.Center()) {
 			h.ui.ClickAt(a.Bounds.Center())
 			break
 		}
 	}
-	if len(h.continued) != 1 || h.continued[0].Ref == h.recent.state.Records[0].Ref {
-		t.Fatal("did not open a scrolled record")
+	if len(opened) != 1 || opened[0] == page.Videos[0].ID {
+		t.Fatal("did not open a scrolled cloud record", opened)
 	}
 	h.ui.Resize(800, 600)
 	click(t, h.harness, "返回")
 	h.ui.Frame()
-	if !h.ui.Focused("继续播放") {
-		t.Fatalf("return lost the continue action for %v", h.continued[0].Ref)
-	}
-	for _, width := range []float32{1120, 800} {
-		h.ui.Resize(width, 600)
-		if !h.ui.Focused("继续播放") {
-			t.Fatalf("width %v lost the continue action for %v", width, h.continued[0].Ref)
-		}
-	}
+	h.ui.Resize(1120, 760)
+	h.ui.Resize(800, 600)
 	h.ui.Key(0, gui.KeyEnter)
-	if len(h.continued) != 2 || h.continued[1].Ref != h.continued[0].Ref {
-		t.Fatalf("reflow moved focus to another part: %+v", h.continued)
+	if len(opened) != 2 || opened[1] != opened[0] {
+		t.Fatalf("reflow moved focus to another video: %v", opened)
 	}
 }
 

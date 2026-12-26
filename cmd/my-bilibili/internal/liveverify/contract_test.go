@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"my-bilibili/internal/catalog"
-	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 )
 
@@ -31,30 +30,24 @@ func TestVerificationControllerNeedsEveryFixedActionWithoutInvokingThem(t *testi
 			t.Fatal("missing fixed action admitted")
 		}
 	}
-	if _, err := r.HistoryStore(m.store); err != history.Invalid {
-		t.Fatal("one run transferred the Store twice")
-	}
-	if _, err := (&Run{}).HistoryStore(nil); err != history.Invalid {
-		t.Fatal("nil Store transferred")
-	}
 }
 
 func TestVerificationGuardsRejectMissingAndCanceledDependenciesBeforeDelegation(t *testing.T) {
-	r := verifyTestBudget(t, verificationCounts{}, 1)
+	r := verifyTestBudget(t, verificationCounts{})
 	if response, err := r.APITransport(nil).RoundTrip(verifyTestRequest(t, "https://api.bilibili.com/x/web-interface/nav")); err != catalog.Invalid || response != nil {
 		t.Fatal("nil transport admitted")
 	}
-	r = verifyTestBudget(t, verificationCounts{}, 1)
+	r = verifyTestBudget(t, verificationCounts{})
 	calls := 0
 	rt := r.APITransport(verificationRTFunc(func(*http.Request) (*http.Response, error) { calls++; return verifyTestResponse(), nil }))
 	if response, err := rt.RoundTrip(nil); err != catalog.Invalid || response != nil || calls != 0 {
 		t.Fatal("nil request reached delegate")
 	}
-	r = verifyTestBudget(t, verificationCounts{}, 1)
+	r = verifyTestBudget(t, verificationCounts{})
 	if engine, err := r.Opener(nil).Open(context.Background(), playback.Input{}); err != playback.Invalid || engine != nil {
 		t.Fatal("nil Opener admitted")
 	}
-	r = verifyTestBudget(t, verificationCounts{}, 1)
+	r = verifyTestBudget(t, verificationCounts{})
 	opener := r.Opener(verificationOpenFunc(func(context.Context, playback.Input) (playback.Engine, error) {
 		calls++
 		return &verificationFakeEngine{}, nil
@@ -62,7 +55,7 @@ func TestVerificationGuardsRejectMissingAndCanceledDependenciesBeforeDelegation(
 	if engine, err := opener.Open(nil, playback.Input{}); err != playback.Invalid || engine != nil {
 		t.Fatal("nil native context admitted")
 	}
-	r = verifyTestBudget(t, verificationCounts{}, 1)
+	r = verifyTestBudget(t, verificationCounts{})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	rt = r.APITransport(verificationRTFunc(func(*http.Request) (*http.Response, error) { calls++; return verifyTestResponse(), nil }))

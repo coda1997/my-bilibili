@@ -10,7 +10,7 @@ import (
 
 func validClientScenario(scene string) bool {
 	switch scene {
-	case "browse", "search", "playback", "segments", "history", "account-expiry", "account-signout", "history-corrupt", "history-in-use", "close-held":
+	case "browse", "search", "playback", "segments", "account-expiry", "account-signout", "close-held":
 		return true
 	}
 	return isRecommendationScene(scene)
@@ -123,116 +123,4 @@ func (c *client) clientPopup(ctx context.Context, menu, item string) error {
 		return err
 	}
 	return c.selectPopup(ctx, menu, item)
-}
-
-func scopedClientAction(nodes []node, popover, action string) (string, bool, error) {
-	var parent node
-	parents := 0
-	byID := make(map[string]node, len(nodes))
-	for _, n := range nodes {
-		if n.Key == popover {
-			parent, parents = n, parents+1
-		}
-		if n.ID != "" {
-			if _, ok := byID[n.ID]; ok {
-				return "", false, errors.New("duplicate client node identity")
-			}
-			byID[n.ID] = n
-		}
-	}
-	if parents == 0 {
-		return "", false, nil
-	}
-	if parents != 1 || parent.ID == "" {
-		return "", false, errors.New("invalid client confirmation scope")
-	}
-	if parent.Bounds.Width <= 0 || parent.Bounds.Height <= 0 {
-		return "", false, nil
-	}
-	var target node
-	matches := 0
-	for _, n := range nodes {
-		if n.Key != action {
-			continue
-		}
-		current, seen := n.Parent, map[string]bool{}
-		for current != "" {
-			if seen[current] {
-				return "", false, errors.New("cyclic client confirmation ancestry")
-			}
-			seen[current] = true
-			if current == parent.ID {
-				target, matches = n, matches+1
-				break
-			}
-			ancestor, ok := byID[current]
-			if !ok {
-				return "", false, errors.New("incomplete client confirmation ancestry")
-			}
-			current = ancestor.Parent
-		}
-	}
-	if matches == 0 {
-		return "", false, nil
-	}
-	if matches != 1 || target.ID == "" {
-		return "", false, errors.New("ambiguous client confirmation")
-	}
-	if !target.Bounds.complete || target.Bounds.Width <= 0 || target.Bounds.Height <= 0 {
-		return "", false, nil
-	}
-	for _, state := range target.States {
-		if state == "disabled" || state == "offscreen" {
-			return "", false, nil
-		}
-	}
-	return target.ID, true, nil
-}
-
-func (c *client) clientConfirm(ctx context.Context, opener, popover string, confirm bool) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	if err := c.clientAction(ctx, opener); err != nil {
-		return err
-	}
-	action := "cancel"
-	if confirm {
-		action = "confirm"
-	}
-	for {
-		nodes, err := c.tree(ctx)
-		if err != nil {
-			return err
-		}
-		id, ready, err := scopedClientAction(nodes, popover, action)
-		if err != nil {
-			return err
-		}
-		if ready {
-			if err := c.call(ctx, "act", map[string]any{"window": c.window, "id": id, "action": "press"}, nil); err != nil {
-				return err
-			}
-			for {
-				nodes, err := c.tree(ctx)
-				if err != nil {
-					return err
-				}
-				shown := false
-				for _, n := range nodes {
-					if n.Key == popover && n.Bounds.Width > 0 && n.Bounds.Height > 0 {
-						shown = true
-					}
-				}
-				if !shown {
-					return nil
-				}
-				if err := wait(ctx, 25*time.Millisecond); err != nil {
-					return err
-				}
-			}
-		}
-		if err := wait(ctx, 25*time.Millisecond); err != nil {
-			return err
-		}
-	}
 }

@@ -66,7 +66,7 @@ func (v *Client) toolbar() gui.Element {
 				switch state.Get().pane.tab {
 				case feedTab:
 					return "为你推荐"
-				case historyTab, cloudTab:
+				case cloudTab:
 					return "历史记录"
 				case accountTab:
 					return "我的账号"
@@ -78,10 +78,6 @@ func (v *Client) toolbar() gui.Element {
 					return "搜索视频"
 				}
 			}).Style(basic.PageTitle)
-			gui.Show(func() bool {
-				tab := state.Get().pane.tab
-				return v.LibraryAction != nil && (tab == historyTab || tab == cloudTab)
-			}, v.historySources)
 			basic.Spacer()
 			gui.Show(func() bool { return state.Get().pane.tab == feedTab }, func() {
 				gui.DynamicOn(func() bool {
@@ -111,19 +107,6 @@ func (v *Client) toolbar() gui.Element {
 		})
 	})
 	return bar
-}
-
-func (v *Client) historySources() {
-	basic.ToolbarGroup().Label("历史记录来源").Children(func() {
-		for _, source := range []struct {
-			key, label string
-			tab        clientRoute
-		}{{"history-device", "本机", historyTab}, {"client-cloud", "B 站", cloudTab}} {
-			selected := func() bool { return v.presentation.Get().pane.tab == source.tab }
-			button := navigation.Tab(source.label, 54, selected).Key(source.key).Disabled(func() bool { return v.presentation.Get().Closing })
-			button.OnClick(func() { v.show(source.tab) })
-		}
-	})
 }
 
 func (v *Client) leavePlayer(id NavigationID) {
@@ -201,8 +184,8 @@ func (v *Client) sidebar(pane clientPane, height float32) {
 	sidebar := gui.Column().Key("client-sidebar").Style(style.Width(width), style.Height(height), style.Padding(5, 10, 8, 10), style.Gap(2))
 	sidebar.Children(func() {
 		item := func(key, label string, icon *gui.SVG, tab clientRoute, action func()) {
-			selected := tab == pane.tab || tab == historyTab && pane.tab == cloudTab
-			button := navigation.Destination(key, label, icon, width-20, selected).Disabled(pane.closing && tab != historyTab)
+			selected := tab == pane.tab
+			button := navigation.Destination(key, label, icon, width-20, selected).Disabled(pane.closing)
 			if selected && v.focusRoute {
 				v.focusRoute = false
 				button.AutoFocus()
@@ -223,11 +206,7 @@ func (v *Client) sidebar(pane clientPane, height float32) {
 			item("client-following", libraryTitle(followingTab), basic.FollowingIcon, followingTab, func() { v.browse(followingTab) })
 		}
 		basic.Text("我的").Style(basic.Caption, style.Padding(16, 12, 4, 12), basic.SecondaryInk)
-		item("client-history", "历史", basic.HistoryIcon, historyTab, func() {
-			if v.tab != cloudTab || pane.closing {
-				v.temporary(HistoryPane)
-			}
-		})
+		item("client-history", "历史", basic.HistoryIcon, cloudTab, func() { v.temporary(HistoryPane) })
 		if v.LibraryAction != nil {
 			item("client-later", libraryTitle(laterTab), basic.LaterIcon, laterTab, func() { v.browse(laterTab) })
 			item("client-favorites", libraryTitle(favoritesTab), basic.FavoriteIcon, favoritesTab, func() { v.browse(favoritesTab) })
@@ -237,21 +216,11 @@ func (v *Client) sidebar(pane clientPane, height float32) {
 	})
 }
 
-func (v *Client) renderHistory(context *gui.Context, pane clientPane, width, height float32) {
+func (v *Client) renderHistory(pane clientPane, width, height float32) {
 	const header = 48
-	render := func(h float32) {
-		if pane.tab == cloudTab {
-			v.renderLibrary(width, h, pane.closing)
-		} else if pane.history != nil {
-			pane.history.Wake = v.Wake
-			pane.history.Render(context, width, h, pane.closing)
-		} else {
-			clientPlaceholder(width, h, "历史记录面板暂不可用。")
-		}
-	}
 	id := pane.navigation
 	if !v.matches(id) || pane.player == nil {
-		render(height)
+		v.renderLibrary(width, height, pane.closing)
 		return
 	}
 	gui.Column().Key("client-history-visit").Style(style.Width(width), style.Height(height)).Children(func() {
@@ -262,6 +231,6 @@ func (v *Client) renderHistory(context *gui.Context, pane clientPane, width, hei
 				}
 			})
 		})
-		render(max(height-header, 1))
+		v.renderLibrary(width, max(height-header, 1), pane.closing)
 	})
 }

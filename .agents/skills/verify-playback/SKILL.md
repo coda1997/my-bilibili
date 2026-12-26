@@ -8,9 +8,9 @@ description: Verify playback state, mpv adapter and fake renderer, player contro
 Run `go run ./cmd/dev verify --domain playback` with offline fixtures. Use
 `--race` for changes to worker lifetimes, callbacks or teardown.
 
-- For state and continuation failures, isolate `go test -count=1 ./internal/app ./internal/playback ./internal/history`.
+- For state and continuation failures, isolate `go test -count=1 ./internal/app ./internal/playback`.
   Check part/quality switches, stale source results and confirmed resume
-  position after restart. Reproduce cloud resume offline with
+  position when opening a Bilibili history item. Reproduce cloud resume offline with
   `go test -count=1 -tags e2e -run '^TestFakeBiliCloudResume$' ./cmd/my-bilibili`.
 - For rendering and controls, use `go test -count=1 ./internal/adapters/mpv/... ./internal/desktop/pages/player`.
   Check fake renderer wakeups, frame ownership and cleanup on Back or close.

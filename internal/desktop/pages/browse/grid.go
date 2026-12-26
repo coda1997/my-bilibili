@@ -42,7 +42,6 @@ type CardOptions struct {
 	Wake        func()
 	Actions     *video.Actions
 	OpenCreator func(int64) error
-	Progress    map[catalog.VideoID]video.Progress
 	progressAt  func(int) video.Progress
 }
 
@@ -239,7 +238,7 @@ func (g *grid) renderGrid(label string, width, height float32, closing bool, opt
 					thumb = 192
 				}
 				options.Actions.Wrap(card, cardWidth, cardHeight, thumb, func() {
-					progress := options.Progress[card.ID]
+					var progress video.Progress
 					if options.progressAt != nil {
 						progress = options.progressAt(index)
 					}

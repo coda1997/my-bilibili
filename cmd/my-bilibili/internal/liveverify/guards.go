@@ -74,7 +74,7 @@ func (*verificationAccount) DiscardUnsaved() error { return account.ServiceRejec
 
 // FilterCovers keeps the first two distinct covers seen in this launch. The
 // UI thread owns the IDs and supplies a scratch slice. The transport separately
-// limits actual requests across both launches.
+// limits actual requests for the run.
 func (r *Run) FilterCovers(ids []string) []string {
 	accepted := ids[:0]
 	for _, id := range ids {
@@ -99,20 +99,15 @@ type verificationBudgetState struct {
 	Stopped                bool
 }
 type verificationBudget struct {
-	mu                       sync.Mutex
-	state                    verificationBudgetState
-	ctx                      context.Context
-	cancel                   context.CancelFunc
-	launchOpens, launchLimit int
+	mu     sync.Mutex
+	state  verificationBudgetState
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
-func newVerificationBudget(counts verificationCounts, launch int, deadline time.Time) *verificationBudget {
+func newVerificationBudget(counts verificationCounts, deadline time.Time) *verificationBudget {
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
-	limit := 3
-	if launch == 2 {
-		limit = 1
-	}
-	return &verificationBudget{state: verificationBudgetState{verificationCounts: counts}, ctx: ctx, cancel: cancel, launchLimit: limit}
+	return &verificationBudget{state: verificationBudgetState{verificationCounts: counts}, ctx: ctx, cancel: cancel}
 }
 func (b *verificationBudget) snapshot() verificationBudgetState {
 	b.mu.Lock()
@@ -163,7 +158,7 @@ func (b *verificationBudget) admit(kind string) error {
 	case "cover":
 		allowed = b.state.CoverRequests < 4
 	case "media":
-		allowed = b.state.MediaOpens < 4 && b.launchOpens < b.launchLimit
+		allowed = b.state.MediaOpens < 3
 	}
 	if !allowed {
 		b.state.Error = catalog.Unavailable
@@ -181,7 +176,6 @@ func (b *verificationBudget) admit(kind string) error {
 		b.state.CoverActive++
 	case "media":
 		b.state.MediaOpens++
-		b.launchOpens++
 	}
 	return nil
 }

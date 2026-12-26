@@ -119,7 +119,6 @@ func TestBusinessDependencyBoundary(t *testing.T) {
 		"my-bilibili/internal/app",
 		"my-bilibili/internal/playback",
 		"my-bilibili/internal/danmaku",
-		"my-bilibili/internal/history",
 	}
 	allowed := make(map[string]bool, len(roots))
 	for _, root := range roots {
@@ -129,7 +128,7 @@ func TestBusinessDependencyBoundary(t *testing.T) {
 		t.Run(target.goos+"/"+target.goarch+"/cgo="+target.cgo, func(t *testing.T) {
 			pkgs := listPackagesJSON(t, target,
 				"list", "-test", "-deps", "-json",
-				"./internal/catalog", "./internal/app", "./internal/playback", "./internal/danmaku", "./internal/history",
+				"./internal/catalog", "./internal/app", "./internal/playback", "./internal/danmaku",
 			)
 			seen := make(map[string]bool, len(pkgs))
 			for _, pkg := range pkgs {

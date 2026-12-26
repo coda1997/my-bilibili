@@ -14,7 +14,6 @@ import (
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/danmaku"
 	"my-bilibili/internal/desktop"
-	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 )
 
@@ -29,7 +28,6 @@ type clientConfig struct {
 	service         *transport.Client
 	coverTransport  http.RoundTripper
 	imageCache      *catalogapi.ImageCache
-	historyStore    history.Store
 	preferenceStore app.PreferenceStore
 	opener          playback.Opener
 	policy          playback.InputPolicy
@@ -48,7 +46,6 @@ type clientConfig struct {
 type clientCore struct {
 	config   clientConfig
 	account  *account.Manager
-	history  *history.Manager
 	group    *clientScope
 	retiring mpv.Retirements
 
@@ -80,12 +77,8 @@ type clientCore struct {
 }
 
 func newClientCore(config clientConfig) (*clientCore, error) {
-	if config.gateway == nil || config.store == nil || config.service == nil || config.historyStore == nil || config.opener == nil {
+	if config.gateway == nil || config.store == nil || config.service == nil || config.opener == nil {
 		return nil, catalog.Invalid
-	}
-	h, err := history.New(config.historyStore)
-	if err != nil {
-		return nil, err
 	}
 	if config.metrics == nil {
 		config.metrics = &clientMetrics{}
@@ -107,7 +100,6 @@ func newClientCore(config clientConfig) (*clientCore, error) {
 	core := &clientCore{
 		config:       config,
 		account:      newAccount(config.gateway, config.store, config.service),
-		history:      h,
 		preferences:  clientPreferences{current: app.DefaultPreferences()},
 		done:         make(chan struct{}),
 		lastPlayback: playback.Snapshot{State: playback.Idle, Rate: 1, Volume: 1},
@@ -132,12 +124,8 @@ func (c *clientCore) Start(parent context.Context) error {
 	c.started = true
 	c.ctx, c.cancel = context.WithCancel(parent)
 	c.preferences.start(c.config.preferenceStore)
-	if err := c.history.Start(); err != nil {
-		c.RequestClose(false)
-		return err
-	}
 	if err := c.account.Restore(); err != nil {
-		c.RequestClose(false)
+		c.RequestClose()
 		return err
 	}
 	c.bindScope()
@@ -158,7 +146,6 @@ func (c *clientCore) Tick() {
 		return
 	}
 	c.retiring.Tick()
-	c.history.Tick()
 	if c.closing {
 		if c.joined != nil && channelDone(c.joined) && !c.retiring.Busy() {
 			c.collectFeedMetrics()
@@ -172,7 +159,7 @@ func (c *clientCore) Tick() {
 		return
 	}
 	if c.ctx.Err() != nil {
-		c.RequestClose(false)
+		c.RequestClose()
 		return
 	}
 	c.syncPreferences()
@@ -213,7 +200,7 @@ func (c *clientCore) Tick() {
 }
 
 func (c *clientCore) ownerChannels() []<-chan struct{} {
-	owners := []<-chan struct{}{c.account.Done(), c.history.Done(), c.config.service.Done()}
+	owners := []<-chan struct{}{c.account.Done(), c.config.service.Done()}
 	if c.preferences.done != nil {
 		owners = append(owners, c.preferences.done)
 	}
@@ -271,14 +258,8 @@ func (c *clientCore) PendingOwners() int {
 
 func (c *clientCore) Done() <-chan struct{} { return c.done }
 
-func (c *clientCore) RequestClose(discardHistory bool) {
-	if c.closed {
-		return
-	}
-	if c.closing {
-		if discardHistory {
-			c.history.RequestClose(true)
-		}
+func (c *clientCore) RequestClose() {
+	if c.closed || c.closing {
 		return
 	}
 	c.closing = true
@@ -288,7 +269,6 @@ func (c *clientCore) RequestClose(discardHistory bool) {
 	if c.preferences.updates != nil {
 		close(c.preferences.updates)
 	}
-	c.history.RequestClose(discardHistory)
 	g := c.group
 	drain := g != nil && g.cloud != nil
 	if !drain {

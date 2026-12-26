@@ -5,9 +5,8 @@ as P2 / nice-to-have, and an experiment in
 spec-driven, independently reviewed agent development.
 
 Browse recommendations, search for user-uploaded videos and watch with Chinese
-danmaku. Choose a part and quality, then resume from local history after restarting
-the app. Sign in to browse followed creators' videos, manage favorites and
-Watch Later, and view your Bilibili watch history.
+danmaku. Choose a part and quality. Sign in to browse followed creators' videos,
+manage favorites and Watch Later, and resume from Bilibili watch history.
 
 ## Start here
 
@@ -40,12 +39,10 @@ restores a saved session from Keychain. To sign in by QR code, open **账号**.
   **一键三连** to like, coin and favorite together. Coins cannot be refunded.
   The player checks your account after each change. **重新核对** only reads
   the current state; it never resubmits a payment.
-- Open **历史** and choose **本机** for progress saved on this Mac or **B 站**
-  for cloud history. While signed in, the app also reports playback progress
-  to Bilibili. Guests save progress only on this Mac. When resuming from
-  Bilibili history, the app uses the more recent visit.
-  Changing quality during resume keeps the saved position. If another instance
-  holds local history, the app retries automatically or you can use **立即重试**.
+- Open **历史** to view Bilibili watch history. Choose a video to resume at
+  the part and position Bilibili returns. The app reports progress only while
+  signed in. It does not store watch history on this device. Guests start
+  videos from the beginning.
 - Open **连播** in the player to automatically advance parts or play a related
   video after the last part. Press Space to cancel a pending recommendation.
   Editing a comment or waiting for a post or like cancels automatic video changes.

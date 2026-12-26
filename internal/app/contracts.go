@@ -53,7 +53,6 @@ type Options struct {
 	Settings    PlaybackSettings
 	InputPolicy playback.InputPolicy
 	InitialPart catalog.PartID
-	AutoResume  bool // Fall back to the first part if saved progress refers to a removed part.
 	InitialPage int
 	StartAt     time.Duration
 	Autoplay    bool

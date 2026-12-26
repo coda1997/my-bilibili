@@ -15,7 +15,7 @@ and dependencies already cached, run these commands in sequence.
 export GOTOOLCHAIN=local GOWORK=off GOPROXY=off
 go test -tags=e2e -run='^$' -bench='^BenchmarkPerf(Browse|Library)' -benchtime=20x ./cmd/my-bilibili
 go test -run='^$' -bench='^BenchmarkPerf' -benchmem -benchtime=1000x -count=5 -p=1 ./cmd/my-bilibili ./internal/desktop/pages/catalog
-go test -race -tags=e2e -count=1 ./cmd/my-bilibili ./internal/account ./internal/history ./internal/adapters/localhistory ./internal/adapters/bilibili/catalog ./internal/adapters/mpv
+go test -race -tags=e2e -count=1 ./cmd/my-bilibili ./internal/account ./internal/adapters/bilibili/catalog ./internal/adapters/mpv
 ```
 
 For a quick diagnostic, use `-benchtime=1x` on the first command. Use 20 fresh
@@ -40,8 +40,8 @@ presentation, real service latencies and libmpv teardown need separate checks.
 
 | Issue | Action and measurement boundary | Pass condition |
 | --- | --- | --- |
-| P0-01 Resume | Open video 01 at 3 s from both Watch Later and Bilibili history, play to 19 s, return and reopen. Check the badge, selected part, accepted player position and local record. | Zero stale resumes or overwritten records. The original remote record stays at 3 s. Check newer remote timestamps, explicit part selection and replay separately. |
-| P0-02 Delayed history | Hold local history with a previous 19 s record until playback reaches 2 s. Release the read, close and inspect the store. Repeat through lock recovery. | Zero regressions to 2 s and zero forced jumps during playback. |
+| P0-01 Resume | Open video 01 at 3 s from Watch Later and Bilibili history, play to 19 s, return and reopen with the same server response. | The badge, selected part and accepted position match the returned row, not the previous playback session. |
+| P0-02 Guest playback | Play a second part as a guest, leave the player and reopen the video without selecting a part. | Start the first part at zero with no history reports. |
 | P0-03 Warm Back | `Back` starts at the click on 返回 after the first video is playing and its author avatar is present. Stop on the first complete home frame at 1120 × 760. Count image requests through the next idle update. | `back-p95-ms` ≤ 100, `back-requests-max` = 0. Reopen a fresh store on the same temporary cache directory and require zero downloads for fresh public thumbnails. |
 | P0-04 Cold images | `Images100ms` adds 100 ms per image request. From the first frame showing the first title to 9 covers, 9 creator avatars and 1 account avatar at 1120 × 760. `LargeWindow` checks 12 + 12 + 1 at 1440 × 1024 after the queue drains. | `images-p95-ms` ≤ 800, `duplicates-max` = 0 and `missing-max` = 0. Total downloads include nearby prefetch. The account shares a portrait with creator 02. |
 | P0-05 Open | `Back` also times the first card click up to the first loading indicator or video title. Separately hold the outgoing image or related read until the next detail request starts. | `feedback-p95-ms` ≤ 100. The new detail request starts before releasing the old read. Late results cannot replace it. |
@@ -55,11 +55,9 @@ presentation, real service latencies and libmpv teardown need separate checks.
 | --- | --- | --- |
 | P1-01 Idle | Native synthetic home, no playback or input, all images loaded. Use the process protocol below. | Median CPU ≤ 1% of one core. Recheck input after idle against P0-05. |
 | P1-02 Search | [SortedSearch](../internal/desktop/pages/catalog/view_perf_test.go) opens 1,000 results, sorts by view count, then measures one `AcceptsInput` and `Refresh` pair without changed rows. | Median 0 B/op and 0 allocs/op. Pagination, sorting and filters must still update. |
-| P1-03 History | [HistoryStatus](../cmd/my-bilibili/client_history_perf_test.go) loads 500 records and reads the production window status once per operation. | Median 0 B/op and 0 allocs/op. Edits and new progress must remain visible. |
 | P1-04 Favorites | `Library` counts API requests from the first 收藏 menu click through the populated folder choices and dismissal. | `favorite-menu-reads-max` ≤ 2. A confirmed change updates the affected folder. |
 | P1-05 Watch later | Open the 稍后再看 menu for that same item, then immediately reopen it. | `later-menu-reads-max` ≤ 1, `later-reopen-reads-max` = 0. An incomplete list cannot establish absence. Check fresh membership after writes. |
 | P1-06 Details | `Back` opens the same video twice within one account and the metadata lifetime. | `detail-reads-max` = 1 and exactly two media resolutions. Expiry and account changes require fresh metadata. |
-| P1-07 History artwork | Play a video with public artwork, close, restore local history into a new scope and inspect the row. Include older records with missing optional metadata. | Restore title, creator and eligible artwork without a detail request. Old records retain part and time. |
 | P1-08 Player exit | Hold the first native loader, retire it, cancel eight queued replacements, then release the first and close. Repeat native Back during playback. | One native owner during the hold. Zero remaining cores, renderers and workers after shutdown. Back must respond while retirement is pending. |
 
 ## Native checks

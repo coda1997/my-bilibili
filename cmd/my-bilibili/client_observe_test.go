@@ -12,6 +12,19 @@ import (
 	"my-bilibili/internal/previewbundle"
 )
 
+func TestVerificationWaitsForBoundAccountScope(t *testing.T) {
+	h := newCoreHarness(t, true)
+	startCore(t, h)
+	a := shellForCore(h)
+	if a.verificationSnapshot().ScopeRevision == 0 {
+		t.Fatal("restored account did not expose its bound scope")
+	}
+	h.core.retireScope()
+	if a.verificationSnapshot().ScopeRevision != 0 {
+		t.Fatal("verification would start a search on a retiring scope")
+	}
+}
+
 func TestClientVerificationActionsUseTheCurrentVideo(t *testing.T) {
 	h := newCoreHarness(t, false)
 	startCore(t, h)
@@ -50,7 +63,7 @@ func TestClientVerificationActionsUseTheCurrentVideo(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitCore(t, h.core, func() bool { return actions.Snapshot().Player.PlaybackPart == "102" })
-	h.core.RequestClose(false)
+	h.core.RequestClose()
 	if err := actions.Pause(); err != catalog.Closed {
 		t.Fatal("closing client accepted a playback command", err)
 	}
@@ -72,7 +85,7 @@ func TestClientObservationHasOnlySafeValuesAndActualClosedOwnership(t *testing.T
 	if err != nil || o.SourceCalls < 2 || o.PlaybackPart != 1 || o.PicturePresented || o.PendingOwners != 0 {
 		t.Fatal("active observation invalid or fake engine claimed picture", err)
 	}
-	h.core.RequestClose(false)
+	h.core.RequestClose()
 	if a.clientObservation().Closed {
 		t.Fatal("close request became completed window")
 	}
@@ -92,7 +105,7 @@ func TestClientCloseWithoutVideoStillHasTerminalObservation(t *testing.T) {
 	h := newCoreHarness(t, true)
 	a := &clientApplication{core: h.core}
 	startCore(t, h)
-	h.core.RequestClose(false)
+	h.core.RequestClose()
 	waitCore(t, h.core, func() bool { return h.core.closed })
 	a.closed = true
 	data, _ := json.Marshal(a.clientObservation())

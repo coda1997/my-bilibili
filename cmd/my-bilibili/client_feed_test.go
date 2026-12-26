@@ -175,7 +175,7 @@ func TestClientFeedHiddenCancellationScopeSwapAndCloseJoin(t *testing.T) {
 				}
 				h.core.Tick()
 			case "close":
-				h.core.RequestClose(false)
+				h.core.RequestClose()
 				h.core.Tick()
 			case "account-busy":
 				if err := h.core.account.Begin(); err != nil {

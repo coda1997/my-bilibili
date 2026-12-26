@@ -48,14 +48,9 @@ func (v *Client) cardOptions() browse.CardOptions {
 }
 
 func (v *Client) renderLibrary(width, height float32, closing bool) {
-	section := v.LibrarySection()
-	options := v.cardOptions()
-	if section != catalog.WatchLater && section != catalog.CloudHistory {
-		options.Progress = v.localProgress()
-	}
 	v.library.Render(width, height, closing, browse.LibraryOptions{
-		CardOptions: options, Section: section, Title: libraryTitle(v.tab), SignedIn: v.presentation.Peek().AccountPhase == account.SignedIn,
-		SignIn: func() { v.temporary(AccountPane) }, TrackPopup: v.trackPopup, LocalHistory: v.LocalHistory, Do: v.doLibrary,
+		CardOptions: v.cardOptions(), Section: v.LibrarySection(), Title: libraryTitle(v.tab), SignedIn: v.presentation.Peek().AccountPhase == account.SignedIn,
+		SignIn: func() { v.temporary(AccountPane) }, TrackPopup: v.trackPopup, Do: v.doLibrary,
 	})
 }
 

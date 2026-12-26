@@ -7,7 +7,6 @@ import (
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/desktop"
-	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 )
 
@@ -82,7 +81,6 @@ func (a *clientApplication) wireShell() {
 	}
 	a.shell.Wake = a.wake
 	a.shell.KeepAccountAndClose = a.core.KeepAccountAndClose
-	a.shell.LocalHistory = func() []history.Record { return a.core.history.State().Records }
 	a.shell.Leave = a.leave
 	a.shell.PreviousVideo = func(id desktop.NavigationID) bool {
 		c := a.core

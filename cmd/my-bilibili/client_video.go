@@ -11,7 +11,6 @@ import (
 	"my-bilibili/internal/desktop"
 	danmakuview "my-bilibili/internal/desktop/danmaku"
 	playerview "my-bilibili/internal/desktop/pages/player"
-	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 )
 
@@ -25,21 +24,17 @@ type navigationRequest struct {
 }
 
 type clientVideo struct {
-	lateHistory    bool
-	cloudWatchedAt int64
-	historyMedia   bool
-	artwork        string
-	related        watchRead
-	comments       commentWork
-	nextVideoAt    time.Time
-	session        *app.Session
-	player         *playerview.View
-	expectedAudio  bool
-	navigation     desktop.NavigationID
-	deadline       time.Time
-	ctx            context.Context
-	cancel         context.CancelFunc
-	retiring       bool
+	related       watchRead
+	comments      commentWork
+	nextVideoAt   time.Time
+	session       *app.Session
+	player        *playerview.View
+	expectedAudio bool
+	navigation    desktop.NavigationID
+	deadline      time.Time
+	ctx           context.Context
+	cancel        context.CancelFunc
+	retiring      bool
 
 	overlay                *danmakuview.View
 	loader                 *danmaku.Loader
@@ -53,40 +48,7 @@ type clientVideo struct {
 }
 
 func (c *clientCore) OpenEntry(entry catalog.Entry) error {
-	if entry.Page != 0 {
-		return c.Open(entry, app.Options{InitialPage: entry.Page, Autoplay: true})
-	}
-	return c.openWithProgress(entry, catalog.LibraryVideo{})
-}
-
-func (c *clientCore) openWithProgress(entry catalog.Entry, item catalog.LibraryVideo) error {
-	if entry.Kind == catalog.BVEntry {
-		item.ID = catalog.VideoID(entry.ID)
-	}
-	state := c.history.Status()
-	target, local := c.history.ResumeTarget(item)
-	options := app.Options{InitialPart: target.Part, StartAt: target.Position, AutoResume: local, Autoplay: true}
-	if local && target.Completed && item.Part == "" {
-		options.InitialPart = ""
-	}
-	if err := c.Open(entry, options); err != nil {
-		return err
-	}
-	if state.Phase != history.Ready || entry.Kind == catalog.AVEntry {
-		v := c.pending
-		v.session.SetResumeLookup(func(id catalog.VideoID) (catalog.PartID, time.Duration) {
-			item.ID = id
-			state := c.history.Status()
-			v.lateHistory = state.Phase != history.Ready
-			v.cloudWatchedAt = item.WatchedAt
-			target, local := c.history.ResumeTarget(item)
-			if local && target.Completed && item.Part == "" {
-				return "", 0
-			}
-			return target.Part, target.Position
-		})
-	}
-	return nil
+	return c.Open(entry, app.Options{InitialPage: entry.Page, Autoplay: true})
 }
 
 func (c *clientCore) Open(entry catalog.Entry, options app.Options) error {

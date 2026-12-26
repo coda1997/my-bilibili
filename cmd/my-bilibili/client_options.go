@@ -13,7 +13,7 @@ type clientOptions struct {
 	verifyPath, scenario string
 }
 
-// Only an ordinary launch owns the user's desktop window and history.
+// Only an ordinary launch owns the user's desktop window.
 func (o clientOptions) singleInstance() bool {
 	return !o.fixture && o.verifyPath == "" && o.scenario == ""
 }

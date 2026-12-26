@@ -94,7 +94,7 @@ func (v *verifier) verify(domain string, race bool, snapshotEnv []string) error 
 		}
 		return test("fakebili e2e", nil, "-tags", "e2e", "-run", "^TestFakeBili", "./cmd/my-bilibili")
 	case "playback":
-		if err := test("playback", nil, "./internal/playback", "./internal/app", "./internal/history", "./internal/danmaku",
+		if err := test("playback", nil, "./internal/playback", "./internal/app", "./internal/danmaku",
 			"./internal/adapters/mpv/...", "./internal/desktop/pages/player", "./internal/desktop/danmaku", "./internal/desktop"); err != nil {
 			return err
 		}

@@ -13,7 +13,6 @@ import (
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/desktop"
 	playerview "my-bilibili/internal/desktop/pages/player"
-	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 )
 
@@ -197,7 +196,7 @@ func TestTemporaryPaneCancelsContinueBeforeResolveOrResumeSettles(t *testing.T) 
 			h.sources[string(source.id)] = source
 			startCore(t, h)
 			a := shellForCore(h)
-			if err := h.core.Continue(history.Record{Ref: catalog.PartRef{Video: source.id, Part: "101"}, Position: 5 * time.Second}); err != nil {
+			if err := h.core.Open(catalog.Entry{Kind: catalog.BVEntry, ID: string(source.id)}, app.Options{InitialPart: "101", StartAt: 5 * time.Second, Autoplay: true}); err != nil {
 				t.Fatal(err)
 			}
 			waitCore(t, h.core, func() bool {
@@ -308,42 +307,10 @@ func TestClientCloseBeforeFirstPaintDisposesAcceptedEngine(t *testing.T) {
 	if a.shell.PlayerVisible() {
 		t.Fatal("expected an accepted engine with no paint")
 	}
-	a.requestClose(false)
+	a.requestClose()
 	waitCore(t, h.core, func() bool { return h.core.closed })
 	if len(h.opener.engines) != 1 || !h.opener.engines[0].closed || h.core.PendingOwners() != 0 || a.shell.PlayerVisible() {
 		t.Fatal("pre-paint close leaked a native owner or mount")
-	}
-}
-
-func TestBrowseResumesMostRecentPartUnlessExplicit(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		page      int
-		saved     catalog.PartID
-		completed bool
-		want      time.Duration
-	}{
-		{"continue", 0, "102", false, 19 * time.Second}, {"explicit page", 1, "102", false, 0}, {"finished", 0, "102", true, 0}, {"removed", 0, "103", false, 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := newCoreHarness(t, false)
-			const id = "BV0000000001"
-			h.historyStore.records = []history.Record{{Ref: catalog.PartRef{Video: id, Part: tc.saved}, Title: "Video", PartTitle: "Second", Position: 19 * time.Second, Duration: 30 * time.Second, UpdatedAt: time.Now().UTC(), Completed: tc.completed}}
-			startCore(t, h)
-			if err := h.core.OpenEntry(catalog.Entry{Kind: catalog.BVEntry, ID: id, Page: tc.page}); err != nil {
-				t.Fatal(err)
-			}
-			v := h.core.pending
-			waitCore(t, h.core, func() bool { return v.session.State().Playback.State == playback.Playing })
-			s := v.session.State()
-			if s.Playback.Position != tc.want || (s.PlaybackPart == "102") != (tc.want > 0) {
-				t.Fatalf("opened part %s at %v", s.PlaybackPart, s.Playback.Position)
-			}
-			h.core.leave(v.navigation)
-			if tc.want > 0 && h.core.history.State().Records[0].Position != tc.want {
-				t.Fatal("quick exit lost progress")
-			}
-		})
 	}
 }
 

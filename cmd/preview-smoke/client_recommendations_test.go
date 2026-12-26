@@ -73,7 +73,6 @@ func TestRecommendationsSceneWaitsForWideContentBoundsBeforeLayout(t *testing.T)
 			if tc.stage == "recommendations-signed-in" {
 				o = signedInRecommendationsSample(1)
 			}
-			o.HistoryPhase, o.HistoryBusy, o.HistoryCount = "ready", false, 0
 			o.CoverRequests, o.CoverRetained = 1, 1
 			tree := recommendationsTestTree(t, 1, 0, "grid", o)
 			tree.Nodes = append(tree.Nodes,
@@ -348,18 +347,16 @@ func TestRecommendationsStageIsStandaloneAndKeepsPinnedIdentity(t *testing.T) {
 	}
 }
 
-func TestRecommendationsSceneRequiresIsolatedMemoryHistory(t *testing.T) {
+func TestRecommendationsSceneRequiresIsolatedEnvironment(t *testing.T) {
 	const sentinel = "foreign-history-sentinel"
 	for _, scene := range []string{"recommendations", "recommendations-signed-in"} {
-		env, err := scenarioEnvironment([]string{"MY_BILIBILI_E2E_HISTORY_DIR=/" + sentinel, "MY_BILIBILI_E2E_CLIENT_SCENARIO=" + sentinel}, "/tmp/socket", "", scene, "", false)
+		env, err := scenarioEnvironment([]string{"MY_BILIBILI_E2E_HISTORY_DIR=/" + sentinel, "MY_BILIBILI_E2E_CLIENT_SCENARIO=" + sentinel}, "/tmp/socket", "", scene, false)
 		if err != nil || !slices.Contains(env, "MY_BILIBILI_E2E_CLIENT_SCENARIO="+scene) ||
 			strings.Contains(strings.Join(env, "\n"), "MY_BILIBILI_E2E_HISTORY_DIR") || strings.Contains(strings.Join(env, "\n"), sentinel) {
 			t.Fatal("recording scene did not launch in isolation", scene, env, err)
 		}
-		for _, args := range [][2]string{{"", "/tmp/history"}, {"delayed", ""}} {
-			if _, err := scenarioEnvironment(nil, "/tmp/socket", args[0], scene, args[1], false); err == nil {
-				t.Fatal("recording scene accepted disk history or mixed fixture selection", scene)
-			}
+		if _, err := scenarioEnvironment(nil, "/tmp/socket", "delayed", scene, false); err == nil {
+			t.Fatal("recording scene accepted mixed fixture selection", scene)
 		}
 	}
 }

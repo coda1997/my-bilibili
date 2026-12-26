@@ -35,7 +35,31 @@ type cloudHistory struct {
 	wake    chan struct{}
 	done    chan struct{}
 	cancel  context.CancelFunc
+	writing atomic.Bool
 	changed atomic.Bool
+}
+
+func (c *clientCore) observeHistory(v *clientVideo) {
+	if v == nil || v.retiring {
+		return
+	}
+	s := v.session.State()
+	if s.WatchSequence == 0 || s.Resuming || s.ResumeError != catalog.None || s.PlaybackPart == "" {
+		return
+	}
+	if c.watchedNavigation != v.navigation.Sequence || c.watchedSequence != s.WatchSequence {
+		if c.group.cloud != nil {
+			c.group.cloud.finishVisit()
+		}
+		c.visit++
+		c.watchedNavigation, c.watchedSequence = v.navigation.Sequence, s.WatchSequence
+	}
+	for _, part := range s.Video.Parts {
+		if part.ID == s.PlaybackPart {
+			c.observeCloudHistory(s, part.Duration)
+			return
+		}
+	}
 }
 
 func (c *clientCore) observeCloudHistory(s app.State, partDuration time.Duration) {
@@ -121,6 +145,7 @@ func (h *cloudHistory) flush() {
 		h.pending = h.pending[1:]
 	}
 	h.pending = append(h.pending, p)
+	h.writing.Store(true)
 	h.mu.Unlock()
 	select {
 	case h.wake <- struct{}{}:
@@ -150,6 +175,7 @@ func (h *cloudHistory) run(ctx context.Context, report func(context.Context, int
 		for ctx.Err() == nil {
 			h.mu.Lock()
 			if len(h.pending) == 0 {
+				h.writing.Store(false)
 				h.mu.Unlock()
 				break
 			}

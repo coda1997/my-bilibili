@@ -65,8 +65,8 @@ func New(scope *transport.Scope, coverTransport http.RoundTripper) *Client {
 // Fixed verification plans use New and retain their exact request budget.
 func NewInteractive(scope *transport.Scope, coverTransport http.RoundTripper, cache *ImageCache) *Client {
 	c := New(scope, coverTransport)
-	// The desktop keeps a search (1000), Watch Later (1000), local history
-	// (500) and additional library, feed and watch pages alive together.
+	// The desktop keeps a search (1000), Watch Later (1000) and additional
+	// library, feed and watch pages alive together.
 	c.registryLimit = 4096
 	c.imageCache, c.retryReads = cache, true
 	c.coverSlot = make(chan struct{}, domain.ImageWorkers)

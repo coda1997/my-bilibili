@@ -26,8 +26,7 @@ import (
 )
 
 func TestNormalClientModeCannotReadSyntheticEnvironment(t *testing.T) {
-	t.Setenv("MY_BILIBILI_E2E_CLIENT_SCENARIO", "history-corrupt")
-	t.Setenv("MY_BILIBILI_E2E_HISTORY_DIR", t.TempDir())
+	t.Setenv("MY_BILIBILI_E2E_CLIENT_SCENARIO", "playback")
 	t.Setenv("MY_BILIBILI_E2E_SCENARIO", "delayed")
 	e2e, scene, err := clientBuildMode()
 	if err != nil || e2e || scene != "" {
@@ -123,14 +122,13 @@ func startNormalRecommendations(t *testing.T, rt *normalRecommendationRT) *clien
 	backend.config.coverTransport = rt
 	backend.config.imageCache = nil
 	backend.config.closeGateway = nil
-	backend.config.historyStore = &coreHistoryStore{}
 	backend.config.preferenceStore = nil
 	backend.config.opener = &coreOpener{}
 	c, err := newClientCore(backend.config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { c.RequestClose(false); waitCore(t, c, func() bool { return c.closed }) })
+	t.Cleanup(func() { c.RequestClose(); waitCore(t, c, func() bool { return c.closed }) })
 	if err := c.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -327,13 +325,12 @@ func TestNormalReadonlyVerifierDoesNotConstructRecommendations(t *testing.T) {
 	}
 	b.config.gateway = &coreGateway{}
 	b.config.store = &coreAccountStore{}
-	b.config.historyStore = &coreHistoryStore{}
 	b.config.opener = &coreOpener{}
 	c, err := newClientCore(b.config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { c.RequestClose(false); waitCore(t, c, func() bool { return c.closed }) })
+	t.Cleanup(func() { c.RequestClose(); waitCore(t, c, func() bool { return c.closed }) })
 	if err := c.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}

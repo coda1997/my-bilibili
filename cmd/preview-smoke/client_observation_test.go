@@ -11,7 +11,6 @@ import (
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/danmaku"
-	"my-bilibili/internal/history"
 	"my-bilibili/internal/playback"
 )
 
@@ -21,13 +20,13 @@ func completeClientObservation() clientObserved {
 		Parts: 2, SelectedPart: 1, PlaybackPart: 1, Qualities: 2, SelectedQuality: 2, PlaybackQuality: 2,
 		Playback:   playback.Snapshot{Generation: 1, State: playback.Paused, Position: 5 * time.Second, Duration: 30 * time.Second, Rate: 1, Volume: 1},
 		VideoTrack: true, AudioTrack: true, PicturePresented: true,
-		DanmakuPhase: danmaku.LoadInitial, HistoryPhase: history.Ready,
-		Resources: mpv.Resources{Cores: 1, Renderers: 1, Workers: 2}}
+		DanmakuPhase: danmaku.LoadInitial,
+		Resources:    mpv.Resources{Cores: 1, Renderers: 1, Workers: 2}}
 }
 
 func closedClientSample() clientObserved {
 	o := completeClientObservation()
-	o.AccountPhase, o.SearchPhase, o.DanmakuPhase, o.HistoryPhase = account.Done, catalog.SearchClosed, danmaku.LoadClosed, history.Done
+	o.AccountPhase, o.SearchPhase, o.DanmakuPhase = account.Done, catalog.SearchClosed, danmaku.LoadClosed
 	o.Playback.State = playback.Closed
 	o.VideoTrack, o.AudioTrack, o.PicturePresented = false, false, false
 	o.Resources = mpv.Resources{}

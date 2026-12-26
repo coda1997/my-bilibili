@@ -98,8 +98,7 @@ func newPerfClient(b *testing.B, width, height float32, delay time.Duration) *pe
 	gateway := accountapi.New(requests)
 	core, err := newClientCore(clientConfig{
 		gateway: gateway, closeGateway: gateway.Close, store: &syntheticAccountStore{material: material},
-		service: transport.New(requests), coverTransport: requests, historyStore: &browseHistory{},
-		opener: &coreOpener{}, fixtureAudio: true,
+		service: transport.New(requests), coverTransport: requests, opener: &coreOpener{}, fixtureAudio: true,
 		newFeed: func(_ *transport.Scope, c *catalogapi.Client) catalog.RecommendationSource { return c },
 		newSource: func(s *transport.Scope, c *catalogapi.Client, e catalog.Entry) (app.Source, error) {
 			source, err := mediaapi.NewSource(s, c, e)
@@ -128,7 +127,7 @@ func (p *perfClient) close() {
 	p.pump.Stop()
 	<-p.pump.Done()
 	p.ui.Close()
-	p.core.RequestClose(false)
+	p.core.RequestClose()
 	deadline := time.Now().Add(5 * time.Second)
 	for !p.core.closed {
 		p.core.Tick()

@@ -7,7 +7,6 @@ import (
 	"my-bilibili/internal/account"
 	"my-bilibili/internal/desktop/components/feedback"
 	"my-bilibili/internal/desktop/design/basic"
-	"my-bilibili/internal/history"
 )
 
 // Each explicit submission should get feedback, even for the same input.
@@ -29,13 +28,11 @@ func (v *Client) setupToasts(c *gui.Context) {
 			return 140
 		}
 		return 22
-	}, func(id string) bool {
-		return id == "toast-history" && v.presentation.Get().HistoryBusy
-	})
+	}, nil)
 	type notice struct {
-		text, description string
-		inline, retry     bool
-		delay, timeout    time.Duration
+		text           string
+		inline         bool
+		delay, timeout time.Duration
 	}
 	watch := func(id string, message func(clientPresentation) notice) {
 		gui.Watch(func() notice { return message(v.presentation.Get()) }, func(n, prev notice) {
@@ -43,10 +40,7 @@ func (v *Client) setupToasts(c *gui.Context) {
 			if n.text == "" || n.inline || n.text == prev.text {
 				return
 			}
-			toast := gui.Toast{ID: id, Title: n.text, Description: n.description, Timeout: n.timeout}
-			if n.retry {
-				toast.Action, toast.OnAction = "立即重试", v.retryHistory
-			}
+			toast := gui.Toast{ID: id, Title: n.text, Timeout: n.timeout}
 			if n.delay == 0 {
 				c.AddToast(toast)
 				return
@@ -74,7 +68,7 @@ func (v *Client) setupToasts(c *gui.Context) {
 	})
 	watch("toast-transition", func(s clientPresentation) notice {
 		if s.Closing {
-			if s.keep || s.HistoryPhase == history.Failed || s.AccountPhase == account.SaveFailed {
+			if s.keep || s.AccountPhase == account.SaveFailed {
 				return notice{}
 			}
 			return notice{text: "正在关闭应用，请等待当前操作完成。", delay: 400 * time.Millisecond, timeout: -1}
@@ -84,22 +78,4 @@ func (v *Client) setupToasts(c *gui.Context) {
 		}
 		return notice{}
 	})
-	watch("toast-history", func(s clientPresentation) notice {
-		n := notice{text: historyMessage(s.ClientStatus), inline: s.pane.tab == historyTab, timeout: 8 * time.Second}
-		if s.HistoryError == history.InUse && !s.HistoryDirty {
-			// Let the first automatic retry resolve short overlaps silently.
-			n.delay = 1500 * time.Millisecond
-			n.description = "播放进度暂时无法保存，正在自动重试"
-			n.retry = v.History != nil
-		}
-		return n
-	})
-}
-
-func (v *Client) retryHistory() {
-	if !v.status().Closing && v.History != nil {
-		v.History.RetryInUse()
-		// Publish Loading before the next tick can report the same failure.
-		v.Refresh()
-	}
 }

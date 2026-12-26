@@ -5,14 +5,12 @@ package main
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"my-bilibili/internal/adapters/bilibili/transport"
 	"my-bilibili/internal/catalog"
-	"my-bilibili/internal/history"
 )
 
 const browseCards = 18
@@ -65,37 +63,4 @@ func (s browseCoverSource) Cover(ctx context.Context, id string) (catalog.Cover,
 		pixels[offset+3] = 255
 	}
 	return catalog.Cover{Width: width, Height: height, RGBA: pixels}, nil
-}
-
-type browseHistory struct {
-	active  bool
-	records []history.Record
-}
-
-func (s *browseHistory) Acquire() error {
-	if s.active {
-		return history.InUse
-	}
-	s.active = true
-	return nil
-}
-
-func (s *browseHistory) Load() ([]history.Record, error) {
-	if !s.active {
-		return nil, history.Closed
-	}
-	return slices.Clone(s.records), nil
-}
-
-func (s *browseHistory) Save(records []history.Record) error {
-	if !s.active {
-		return history.Closed
-	}
-	s.records = slices.Clone(records)
-	return nil
-}
-
-func (s *browseHistory) Close() error {
-	s.active = false
-	return nil
 }

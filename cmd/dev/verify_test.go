@@ -25,7 +25,7 @@ func TestVerifyDomains(t *testing.T) {
 	}{
 		{"ui", []string{"./internal/desktop/...", "-tags e2e ./cmd/my-bilibili", "-C " + module + " run -mod=readonly ./cmd/mygo vet " + root}},
 		{"protocol", []string{"./internal/adapters/bilibili/...", "./internal/account", "./internal/catalog", "./cmd/bili-probe", "-tags e2e -run ^TestFakeBili ./cmd/my-bilibili"}},
-		{"playback", []string{"./internal/playback", "./internal/adapters/mpv/...", "./internal/desktop/pages/player", "./internal/danmaku", "./internal/history", "-tags e2e ./cmd/my-bilibili"}},
+		{"playback", []string{"./internal/playback", "./internal/app", "./internal/adapters/mpv/...", "./internal/desktop/pages/player", "./internal/danmaku", "-tags e2e ./cmd/my-bilibili"}},
 		{"cloud", []string{"go run ./cmd/dev check --race", "go test -count=1 -race -tags e2e ./...", "./cmd/mygo vet"}},
 		{"all", []string{"go run ./cmd/dev check --race", "go test -count=1 -race -tags e2e ./...", "./cmd/mygo vet"}},
 	} {

@@ -50,7 +50,7 @@ func (v *Client) commandState(command Command, frame clientPresentation, onPlaye
 	player := v.player
 	switch command {
 	case Back:
-		return CommandState{Enabled: !frame.pane.full && !frame.Switching && (v.tab == playerTab && !frame.backDisabled || v.tab == accountTab || (v.tab == historyTab || v.tab == cloudTab) && player != nil && v.matches(v.navigation))}
+		return CommandState{Enabled: !frame.pane.full && !frame.Switching && (v.tab == playerTab && !frame.backDisabled || v.tab == accountTab || v.tab == cloudTab && player != nil && v.matches(v.navigation))}
 	case Sidebar:
 		return CommandState{Enabled: !frame.pane.full, Checked: sidebarWidth(frame.pane, v.context.Size().Peek().Width) > 0}
 	case Grid, List:
@@ -92,7 +92,7 @@ func (v *Client) Perform(command Command) {
 			v.leavePlayer(v.navigation)
 		case accountTab:
 			v.DismissAccount()
-		case historyTab, cloudTab:
+		case cloudTab:
 			v.show(playerTab)
 		}
 	case Sidebar:

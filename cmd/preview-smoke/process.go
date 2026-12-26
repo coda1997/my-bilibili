@@ -47,8 +47,8 @@ func childEnvironment(in []string, socket, scenario string) []string {
 	return env
 }
 
-func startScenario(app, cwd, socket, scenario, clientScenario, historyDir string, foreground bool) (*ownedProcess, error) {
-	env, err := scenarioEnvironment(os.Environ(), socket, scenario, clientScenario, historyDir, foreground)
+func startScenario(app, cwd, socket, scenario, clientScenario string, foreground bool) (*ownedProcess, error) {
+	env, err := scenarioEnvironment(os.Environ(), socket, scenario, clientScenario, foreground)
 	if err != nil {
 		return nil, err
 	}
@@ -71,32 +71,21 @@ func startScenario(app, cwd, socket, scenario, clientScenario, historyDir string
 	return p, nil
 }
 
-func scenarioEnvironment(in []string, socket, fixtureScenario, clientScenario, historyDir string, foreground bool) ([]string, error) {
+func scenarioEnvironment(in []string, socket, fixtureScenario, clientScenario string, foreground bool) ([]string, error) {
 	env := childEnvironment(in, socket, fixtureScenario)
 	if !foreground {
 		env = append(env, "MYGO_DEV_BACKGROUND=1")
 	}
 	if clientScenario == "" {
-		if historyDir != "" {
-			return nil, errors.New("history override requires a synthetic client scenario")
-		}
 		return env, nil
 	}
 	if fixtureScenario != "" || !validClientScenario(clientScenario) {
 		return nil, errors.New("invalid synthetic client scenario")
 	}
 	env = append(env, "MY_BILIBILI_E2E_CLIENT_SCENARIO="+clientScenario)
-	if clientScenario == "browse" || isRecommendationScene(clientScenario) {
-		if historyDir != "" {
-			return nil, errors.New("browse and recommendations require memory history")
-		}
-		return env, nil
-	}
-	if !filepath.IsAbs(historyDir) {
-		return nil, errors.New("invalid synthetic client history directory")
-	}
-	return append(env, "MY_BILIBILI_E2E_HISTORY_DIR="+historyDir), nil
+	return env, nil
 }
+
 func (p *ownedProcess) exited() bool {
 	if p.reaped {
 		return true
@@ -178,17 +167,17 @@ func closeOwned(p *ownedProcess, socket string, r *report) error {
 }
 
 func invocation(ctx context.Context, app, name, seam, dir string, r *report, exercise func(context.Context, *client, *ownedProcess) error) (err error) {
-	return scenarioInvocation(ctx, app, name, seam, "", "", dir, r, exercise)
+	return scenarioInvocation(ctx, app, name, seam, "", dir, r, exercise)
 }
 
-func scenarioInvocation(ctx context.Context, app, name, seam, clientScenario, historyDir, dir string, r *report, exercise func(context.Context, *client, *ownedProcess) error) (err error) {
+func scenarioInvocation(ctx context.Context, app, name, seam, clientScenario, dir string, r *report, exercise func(context.Context, *client, *ownedProcess) error) (err error) {
 	scratch, err := os.MkdirTemp("", "m2-preview-")
 	if err != nil {
 		return errors.New("preview scratch unavailable")
 	}
 	defer os.RemoveAll(scratch)
 	socket := filepath.Join(scratch, "a.sock")
-	p, err := startScenario(app, scratch, socket, seam, clientScenario, historyDir, r.Stage == "fullscreen")
+	p, err := startScenario(app, scratch, socket, seam, clientScenario, r.Stage == "fullscreen")
 	if err != nil {
 		return err
 	}

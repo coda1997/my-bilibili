@@ -34,6 +34,6 @@ func (a *clientApplication) verificationActions() liveverify.Actions {
 		Seek: func(at time.Duration) error {
 			return withPlayer(func(player app.Player) error { return player.Seek(at) })
 		},
-		RequestClose: func() { a.requestClose(false) },
+		RequestClose: a.requestClose,
 	}
 }

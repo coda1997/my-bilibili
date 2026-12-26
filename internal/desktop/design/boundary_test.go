@@ -214,7 +214,7 @@ func TestDesignBoundaryExamples(t *testing.T) {
 		{"design/internal/foundation/a.go", `import "my-bilibili/internal/desktop/design/basic"`, 1},
 		{"design/basic/a.go", `import "my-bilibili/internal/desktop/design/internal/foundation"`, 0},
 		{"pages/player/a.go", `import c "my-bilibili/internal/desktop/pages/catalog"`, 1},
-		{"pages/history/a.go", `import "my-bilibili/internal/desktop"`, 1},
+		{"pages/browse/a.go", `import "my-bilibili/internal/desktop"`, 1},
 		{"pages/account/a.go", `import "my-bilibili/internal/adapters/bilibili/catalog"`, 1},
 		{"pages/player/a.go", `import "my-bilibili/internal/desktop/components/video"`, 0},
 		{"components/video/a.go", `import "my-bilibili/internal/desktop/pages/player"`, 1},

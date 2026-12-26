@@ -11,7 +11,6 @@ import (
 	"my-bilibili/internal/desktop/components/feedback"
 	"my-bilibili/internal/desktop/pages/browse"
 	playerview "my-bilibili/internal/desktop/pages/player"
-	"my-bilibili/internal/history"
 )
 
 func liveGridCards(first int) []catalog.Summary {
@@ -563,20 +562,17 @@ func TestSidebarToggleHasStablePositionDuringPlayback(t *testing.T) {
 	}
 }
 
-func TestFeedProgressAndAuthorAction(t *testing.T) {
+func TestFeedDanmakuAndAuthorAction(t *testing.T) {
 	h := newClientHarness(t, 1120, 760)
 	cards := liveGridCards(1)
 	cards[0].CreatorID = 123
 	cards[0].Danmaku = 311
-	h.client.LocalHistory = func() []history.Record {
-		return []history.Record{{Ref: catalog.PartRef{Video: cards[0].ID, Part: "102"}, PartTitle: "第二集", Position: 19 * time.Second}}
-	}
 	var author int64
 	h.client.OpenCreator = func(id int64) error { author = id; return nil }
 	h.client.SetRecommendations(cards, shellCovers{}, func(e catalog.Entry) error { h.opened = append(h.opened, e); return nil })
 	h.ui.Frame()
-	if !h.ui.HasText("00:19") || !h.ui.HasText("311 弹幕") {
-		t.Fatal("missing progress or danmaku")
+	if !h.ui.HasText("311 弹幕") {
+		t.Fatal("missing danmaku")
 	}
 	click(t, h.harness, "查看作者的投稿")
 	if author != 123 || len(h.opened) > 0 {
