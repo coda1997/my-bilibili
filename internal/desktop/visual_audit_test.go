@@ -65,7 +65,18 @@ func visualFixture(t *testing.T, page string, size image.Point) *gui.Tester {
 	switch page {
 	case "browse":
 		// The recommendation feed is the landing page.
-	case "catalog":
+	case "catalog", "filtered", "creators":
+		if page == "filtered" {
+			c.search.state.Options = catalog.SearchOptions{Order: catalog.ByFavorites, Duration: 3, Category: 217}
+			c.search.state.Results[0].Duration = 45 * time.Minute
+		}
+		if page == "creators" {
+			c.search.state.Options = catalog.SearchOptions{Creators: true, Order: catalog.ByFans}
+			c.search.state.Results = nil
+			c.search.state.Creators = []catalog.Creator{{ID: 9000000000000001, Name: "旅行 Studio", AvatarID: "synthetic-avatar",
+				Bio: "城市旅行与影像记录", Certification: "官方认证", Fans: 12000, Videos: 456}}
+			c.client.OpenCreator = func(int64) error { t.Fatal("paint opened a creator"); return nil }
+		}
 		click(t, c.harness, "视频搜索")
 		c.ui.Key(0, gui.KeyEscape)
 	case "empty":
@@ -118,7 +129,7 @@ func TestVisualLayout(t *testing.T) {
 		}
 	}
 	for _, size := range []image.Point{{800, 600}, {1120, 760}, {1440, 900}} {
-		for _, page := range []string{"browse", "catalog", "empty", "history", "locked", "account", "signed-in", "player", "comments", "gallery"} {
+		for _, page := range []string{"browse", "catalog", "filtered", "creators", "empty", "history", "locked", "account", "signed-in", "player", "comments", "gallery"} {
 			name := fmt.Sprintf("%s-%dx%d", page, size.X, size.Y)
 			t.Run(name, func(t *testing.T) {
 				ui := visualFixture(t, page, size)
@@ -301,7 +312,28 @@ func checkVisualLandmarks(t *testing.T, ui *gui.Tester, page string, size image.
 			require("全部", "10 分钟内", "10–30 分钟", "30 分钟以上")
 		}
 	case "catalog":
-		require("搜索视频", "「旅行」", "全部", "10 分钟内", "10–30 分钟", "30 分钟以上", "综合", "最新", "播放量", "播放视频", "加载下一页")
+		require("搜索视频与 UP 主", "「旅行」", "视频", "UP 主", "全部时长", "全部分区", "综合排序", "播放视频", "加载下一页")
+		if size.X > 800 {
+			require("最多播放", "最新发布", "最多弹幕", "最多收藏")
+		}
+	case "filtered":
+		require("视频", "UP 主", "最多收藏", "30–60 分钟", "动物圈", "清除筛选", "播放视频")
+	case "creators":
+		require("视频", "UP 主", "默认排序", "粉丝数", "等级", "从高到低", "查看旅行 Studio的投稿")
+		card, _ := ui.Find("查看旅行 Studio的投稿")
+		var boxes []gui.Rect
+		for _, label := range []string{"Synthetic avatar", "官方认证", "城市旅行与影像记录", "1.2万 粉丝 · 456 投稿 · UID 9000000000000001"} {
+			box, ok := ui.Find(label)
+			if !ok || !controlFitsVideo(box, card) {
+				t.Errorf("creator field %q outside card %v: %v", label, card, box)
+			}
+			for _, other := range boxes {
+				if !box.Intersect(other).Empty() {
+					t.Errorf("creator field %q overlaps %v", label, other)
+				}
+			}
+			boxes = append(boxes, box)
+		}
 	case "empty":
 		require("「旅行」", "没有找到相关视频。", "修改关键词")
 	case "history":

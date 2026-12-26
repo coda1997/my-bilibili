@@ -72,19 +72,7 @@ func catalog(w http.ResponseWriter, path string, q url.Values, signed bool) {
 		reply(w, 0, object{"item": rows})
 		return
 	case Search:
-		page := number(q.Get("page"))
-		if len(q) != 4 || q.Get("search_type") != "video" || q.Get("order") != "totalrank" ||
-			page == 0 || strings.TrimSpace(q.Get("keyword")) == "" {
-			break
-		}
-		rows := []object{}
-		for i := (page-1)*pageSize + 1; i <= min(page*pageSize, archives); i++ {
-			rows = append(rows, object{
-				"type": "video", "bvid": bvid(i), "aid": i, "mid": ownerID, "author": creator,
-				"title": fmt.Sprintf(`<em class="keyword">Offline</em> %d`, i), "duration": "01:00",
-			})
-		}
-		reply(w, 0, object{"page": page, "numPages": 2, "numResults": archives, "result": rows})
+		search(w, q)
 		return
 	case Detail:
 		if q.Has("aid") {

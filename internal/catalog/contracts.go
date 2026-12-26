@@ -79,10 +79,11 @@ type Summary struct {
 type Page struct {
 	Number, TotalPages, TotalResults int
 	Videos                           []Summary
+	Creators                         []Creator
 }
 
 type SearchSource interface {
-	Search(context.Context, string, int) (Page, error)
+	SearchWithOptions(context.Context, string, int, SearchOptions) (Page, error)
 }
 
 // Cover owns normalized pixels without exposing a service URL to presentation.
@@ -116,8 +117,10 @@ const (
 type SearchState struct {
 	Phase                          SearchPhase
 	Query                          string
+	Options                        SearchOptions
 	Generation                     uint64
 	Results                        []Summary
+	Creators                       []Creator
 	Page, TotalPages, TotalResults int
 	LoadingMore, AtLimit           bool
 	Error                          Code

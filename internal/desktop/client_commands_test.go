@@ -108,13 +108,16 @@ func TestSearchTeachingAndEmptyRecovery(t *testing.T) {
 	h.search.state.Results = liveGridCards(1)[:1]
 	h.search.state.Results[0].Duration = time.Minute
 	h.ui.Frame()
-	click(t, h.harness, "30 分钟以上")
-	if h.ui.HasText("修改关键词") {
+	click(t, h.harness, "全部时长")
+	click(t, h.harness, "60 分钟以上")
+	h.search.state.Results = nil
+	h.ui.Frame()
+	if h.ui.HasText("修改关键词") || !h.ui.HasText("没有符合筛选条件的视频") || h.search.state.Options.Duration != 4 {
 		t.Fatal("filtered results offered the wrong recovery")
 	}
 	click(t, h.harness, "清除筛选")
-	if !access(t, h.harness, "全部").Selected || !h.ui.HasText("推荐 01") || len(h.search.calls) > 0 {
-		t.Fatal("clearing the filter should restore existing results without a search")
+	if h.search.state.Options.Duration != 0 || !h.ui.HasText("全部时长") || !slices.Equal(h.search.calls, []string{"search:旅行 abc", "search:旅行 abc"}) {
+		t.Fatal("clearing the filter should resubmit the committed query")
 	}
 }
 
