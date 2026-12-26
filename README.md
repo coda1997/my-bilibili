@@ -137,6 +137,10 @@ this is a testing requirement, not a production cgo dependency.
 
 General agent workflows use the `pstack` plugin enabled in `.claude/settings.json`.
 In a fresh environment, install `pstack` and run `/pstack:setup-pstack` once.
+In trusted checkouts Claude's startup hook uses `sed` for the [status](STATUS.md)
+intro. Copilot CLI uses `jq` for the same excerpt on review, planning,
+architecture and status prompts. Neither utility is required for Go checks.
+See the [agent context budget](docs/testing.md#agent-context-budget).
 
 ## Offline Bilibili contracts
 

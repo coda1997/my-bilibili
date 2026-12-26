@@ -2,6 +2,11 @@
 
 Updated 2026-12-21.
 
+Favorites and history are the daily-use priorities. Further work on followed
+videos, Watch Later and other account features is P3. Windows is
+[P2](docs/adr/0005-platform-priority.md) and native Windows playback is
+untested. Release and distribution are outside the project scope.
+
 ## Product
 
 The [macOS developer app](README.md#run-the-macos-developer-app) supports QR
@@ -24,11 +29,6 @@ Guest search can require service verification.
   Signed-in users can add and remove videos from favorites and Watch Later.
   The client remembers the page and scroll position for each section within
   the active account.
-
-Favorites and history are the daily-use priorities. Further work on followed
-videos, Watch Later and other account features is P3. Windows is
-[P2](docs/adr/0005-platform-priority.md) and native Windows playback is
-untested. Release and distribution are outside the project scope.
 
 ## Architecture and runtime
 

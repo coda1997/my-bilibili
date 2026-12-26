@@ -1,6 +1,6 @@
 ---
 name: verify-playback
-description: Verify playback state, mpv adapter and fake renderer, player controls, danmaku and history continuation offline. Use for player or rendering changes.
+description: Test player state, mpv rendering, controls, danmaku and history resume offline.
 ---
 
 # Verify playback

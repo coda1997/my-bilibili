@@ -79,6 +79,54 @@ func TestWorkflowAcceptsValidInventory(t *testing.T) {
 	}
 }
 
+func TestRepositoryContextRatchet(t *testing.T) {
+	_, size, err := inspectWorkflow("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size != contextBudget {
+		t.Fatalf("agent context: %d bytes, budget: %d; lower contextBudget on shrink, remove excess on growth", size, contextBudget)
+	}
+}
+
+func TestWorkflowRejectsContextGrowth(t *testing.T) {
+	for _, tc := range []struct{ path, prefix, suffix string }{
+		{".github/copilot-instructions.md", "", ""},
+		{".agents/skills/sample/SKILL.md", "---\nname: sample\ndescription: ", "\n---\n"},
+		{".claude/rules/nested/global.md", "---\npaths: []\n---\n", ""},
+		{".github/instructions/global.instructions.md", "---\napplyTo: '**/*'\n---\n", ""},
+		{"STATUS.md", "", "\n## Product\n"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			root := writeWorkflowFixture(t)
+			writeTestFile(t, root, tc.path, tc.prefix+strings.Repeat("界", 2000)+tc.suffix)
+			if _, err := Workflow(root); err == nil || !strings.Contains(err.Error(), "context budget") {
+				t.Fatalf("expected context budget failure, got %v", err)
+			}
+		})
+	}
+}
+
+func TestWorkflowExcludesOnDemandContext(t *testing.T) {
+	root := writeWorkflowFixture(t)
+	body := strings.Repeat("x", 10000)
+	writeTestFile(t, root, ".claude/rules/ui.md", "---\npaths: ['internal/desktop/**/*.go']\n---\n"+body)
+	writeTestFile(t, root, ".github/instructions/ui.instructions.md", "---\napplyTo: 'internal/desktop/**'\n---\n"+body)
+	writeTestFile(t, root, "STATUS.md", "# Status\n## Product\n"+body)
+	writeTestFile(t, root, ".agents/skills/sample/SKILL.md", "---\nname: sample\ndescription: Sample\n---\n"+body)
+	if _, err := Workflow(root); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWorkflowRejectsMaskingInstructions(t *testing.T) {
+	root := writeWorkflowFixture(t)
+	writeTestFile(t, root, "CLAUDE.md", "# Replacement\n")
+	if _, err := Workflow(root); err == nil || !strings.Contains(err.Error(), "CLAUDE.md") {
+		t.Fatalf("expected masking instruction failure, got %v", err)
+	}
+}
+
 func TestWorkflowAcceptsValidMarkdownForms(t *testing.T) {
 	tests := []struct {
 		name  string

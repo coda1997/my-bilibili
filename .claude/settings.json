@@ -1,5 +1,18 @@
 {
   "enabledPlugins": {
     "pstack@cursor-plugins": true
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sed '/^## /,$d' STATUS.md"
+          }
+        ]
+      }
+    ]
   }
 }
