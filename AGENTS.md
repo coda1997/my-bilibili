@@ -49,12 +49,16 @@ write scopes.
 
 ## Verification and git hygiene
 
-- Run focused tests while editing. Before handoff run `go run ./cmd/dev check`;
-  for code changes use `go run ./cmd/dev check --race` **instead**. Never
-  weaken checks or claim a result you did not verify.
-- Use offline fixtures by default. Live guest and signed-in checks each need
-  separate approval. Keep secrets, cookies, signed media URLs, and private
-  media out of the repo, logs, screenshots, and reports.
+- Run focused tests while editing. On cloud Linux run the [full offline suite](docs/testing.md#cloud-linux-verification).
+  Elsewhere run `go run ./cmd/dev check` (`--race` for code) and the relevant
+  platform checks. Never weaken checks or claim unverified results. Report
+  native macOS and Windows execution as `not-tested` on Linux.
+- Use offline fixtures for routine work. Request [real-account verification](docs/testing.md#live-bilibili-checks)
+  only on a local Mac for transport changes, credentials or login/restore
+  changes, or milestone/RC sign-off. Live guest and signed-in checks each need
+  separate approval. Never put Bilibili credentials in cloud sessions or
+  GitHub Actions secrets. Keep secrets, cookies, signed media URLs and private
+  media out of the repo, logs, screenshots and reports.
 - [Protected changes](internal/rsi/tcb.go) require separate human policy and
   merge approval. A passing check is neither.
 - Commit, push, open/merge PRs, or change remote settings only when the user
