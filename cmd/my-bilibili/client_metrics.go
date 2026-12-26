@@ -60,10 +60,10 @@ type countedSearch struct {
 	metrics *clientMetrics
 }
 
-func (s *countedSearch) Search(ctx context.Context, query string, page int) (catalog.Page, error) {
+func (s *countedSearch) SearchWithOptions(ctx context.Context, query string, page int, options catalog.SearchOptions) (catalog.Page, error) {
 	end := s.metrics.search.begin()
 	defer end()
-	return s.source.Search(ctx, query, page)
+	return s.source.SearchWithOptions(ctx, query, page, options)
 }
 
 type observedOpener struct {

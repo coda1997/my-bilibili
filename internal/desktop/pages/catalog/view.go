@@ -2,7 +2,6 @@
 package catalogview
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
 	"time"
@@ -20,7 +19,7 @@ import (
 
 type Controller interface {
 	State() catalog.SearchState
-	Search(string) error
+	SearchWithOptions(string, catalog.SearchOptions) error
 	NextPage() error
 	Retry() error
 }
@@ -38,15 +37,15 @@ type View struct {
 	open           func(catalog.Entry) error
 	covers         video.Covers
 	listQuery      string
-	filter, order  int
+	options        catalog.SearchOptions
 	SetQuery       func(string)
 	Typing         func() bool
 	EditQuery      func(string)
-	list           *gui.ListElement[catalog.Summary, catalog.VideoID]
+	list           *gui.ListElement[searchRow, rowID]
 	scroll         *gui.ScrollState
 	paneSize       gui.Size
 	first, last    int
-	rows           *gui.Signal[[]catalog.Summary]
+	rows           *gui.Signal[[]searchRow]
 	status         *gui.Signal[searchStatus]
 	phase          catalog.SearchPhase
 	revision       uint64
@@ -56,10 +55,21 @@ type View struct {
 	restore        catalog.VideoID
 }
 
+type searchRow struct {
+	video   catalog.Summary
+	creator catalog.Creator
+}
+
+type rowID struct {
+	video   catalog.VideoID
+	creator int64
+}
+
 type searchStatus struct {
 	query                                  string
-	page, count, filter, order             int
-	initial, showFilters, empty            bool
+	options                                catalog.SearchOptions
+	page, count                            int
+	initial, empty                         bool
 	loading                                bool
 	message, sourceError, actionError      string
 	retryDisabled                          bool
@@ -106,7 +116,8 @@ func (v *View) Search(query string) error {
 	if v.closed {
 		return catalog.Closed
 	}
-	err := v.controller.Search(query)
+	v.actionError = ""
+	err := v.controller.SearchWithOptions(query, v.options)
 	if v.Wake != nil {
 		v.Wake()
 	}
@@ -131,30 +142,29 @@ func (v *View) RestoreResult(id catalog.VideoID) bool {
 	return true
 }
 
-func (v *View) snapshot() ([]catalog.Summary, searchStatus) {
+func (v *View) snapshot() ([]searchRow, searchStatus) {
 	if source, ok := v.controller.(revisionSource); ok {
 		v.revision, _ = source.SearchRevision()
 	}
 	state := v.controller.State()
-	if state.Query != v.listQuery || state.Phase == catalog.SearchLoading && v.phase != catalog.SearchLoading {
-		v.filter, v.order = 0, 0
+	if state.Query != v.listQuery || state.Options != v.options || state.Phase == catalog.SearchLoading && v.phase != catalog.SearchLoading {
 		v.scroll.ScrollTo(0, 0)
 		v.first, v.last = 0, 0
 	}
 	v.listQuery, v.phase = state.Query, state.Phase
-	results := navigation.FilterDuration(state.Results, v.filter)
-	if v.order != 0 {
-		results = slices.Clone(results)
-		slices.SortStableFunc(results, func(a, b catalog.Summary) int {
-			if v.order == 1 {
-				return cmp.Compare(b.Published, a.Published)
-			}
-			return cmp.Compare(b.Views, a.Views)
-		})
+	if state.Phase != catalog.SearchInitial {
+		v.options = state.Options
+	}
+	results := make([]searchRow, 0, len(state.Results)+len(state.Creators))
+	for _, video := range state.Results {
+		results = append(results, searchRow{video: video})
+	}
+	for _, creator := range state.Creators {
+		results = append(results, searchRow{creator: creator})
 	}
 	status := searchStatus{
-		query: state.Query, page: state.Page, count: len(state.Results),
-		filter: v.filter, order: v.order, initial: state.Phase == catalog.SearchInitial, showFilters: len(state.Results) > 0,
+		query: state.Query, page: state.Page, count: len(results),
+		options: v.options, initial: state.Phase == catalog.SearchInitial,
 		sourceError: contentError(state.Error), actionError: v.actionError,
 		loadingMore: state.LoadingMore, atLimit: state.AtLimit, hasRows: len(results) > 0,
 		retryDisabled: state.LoadingMore || state.Phase == catalog.SearchLoading || state.Phase == catalog.SearchClosed,
@@ -168,8 +178,10 @@ func (v *View) snapshot() ([]catalog.Summary, searchStatus) {
 		status.message = "正在搜索…"
 	case catalog.SearchReady:
 		status.empty = !status.hasRows && !status.loadingMore && state.Error == catalog.None
-		if !status.hasRows && status.showFilters {
-			status.message = "已加载的结果中暂无「" + navigation.DurationLabel(v.filter) + "」的视频"
+		if !status.hasRows && v.options.Creators {
+			status.message = "没有找到相关 UP 主。"
+		} else if !status.hasRows && status.filtered() {
+			status.message = "没有符合筛选条件的视频。"
 		} else if !status.hasRows && !status.hasNext {
 			status.message = "没有找到相关视频。"
 		} else if !status.hasRows && !status.loadingMore {
@@ -188,7 +200,7 @@ func (v *View) Refresh() {
 	if source, ok := v.controller.(revisionSource); ok {
 		revision, phase := source.SearchRevision()
 		last := v.status.Peek()
-		if revision == v.revision && phase == v.phase && last.filter == v.filter && last.order == v.order && last.actionError == v.actionError {
+		if revision == v.revision && phase == v.phase && last.options == v.options && last.actionError == v.actionError {
 			return
 		}
 	}
@@ -214,7 +226,7 @@ func (v *View) Render(c *gui.Context, width, height float32) {
 	v.hidden = false
 	results, initial := v.snapshot()
 	status := gui.NewSignal(initial)
-	rows := gui.NewSignalFunc(results, slices.Equal[[]catalog.Summary])
+	rows := gui.NewSignalFunc(results, slices.Equal[[]searchRow])
 	v.status, v.rows = status, rows
 	gui.OnCleanup(func() {
 		if v.status == status {
@@ -234,12 +246,9 @@ func (v *View) Render(c *gui.Context, width, height float32) {
 					basic.Spinner().Label("正在搜索").Style(style.Size(16))
 				})
 				basic.Text(func() string { return status.Get().message }).Key("client-search-state").Style(style.MaxWidth(max(1, content-26)), basic.Reading)
-				gui.Show(func() bool { return status.Get().empty && status.Get().showFilters }, func() {
-					basic.Button("清除筛选", basic.Primary).OnClick(func() { v.changeFilter(status, 0, v.order) })
-				})
 				gui.Show(func() bool {
 					s := status.Get()
-					return s.empty && !s.showFilters && s.query != "" && v.EditQuery != nil
+					return s.empty && !s.filtered() && s.query != "" && v.EditQuery != nil
 				}, func() {
 					basic.Button("修改关键词", basic.Primary).OnClick(func() {
 						if v.status == status && !v.hidden {
@@ -265,16 +274,25 @@ func (v *View) Render(c *gui.Context, width, height float32) {
 			}
 			v.action(v.controller.NextPage)
 		}
-		list := gui.List(rows, func(value catalog.Summary) catalog.VideoID { return value.ID }, func(value catalog.Summary, _ gui.ListRow) {
+		list := gui.List(rows, func(row searchRow) rowID { return rowID{row.video.ID, row.creator.ID} }, func(row searchRow, _ gui.ListRow) {
 			if v.status == status && !v.hidden {
-				v.renderRow(value, content)
+				if row.creator.ID > 0 {
+					v.renderCreator(row.creator, content)
+				} else {
+					v.renderRow(row.video, content)
+				}
 			}
-		}).RowLabel(func(value catalog.Summary) string { return value.Title })
+		}).RowLabel(func(row searchRow) string {
+			if row.creator.ID > 0 {
+				return row.creator.Name
+			}
+			return row.video.Title
+		})
 		list.NearEnd(3).EndReached(func(int) { loadMore() })
 		list.Key("client-results").Label("搜索结果").Style(style.Width(content), style.Grow(1), style.Height(0)).TabStop(false)
 		v.list = list
 		if v.restore != "" {
-			index := slices.IndexFunc(results, func(row catalog.Summary) bool { return row.ID == v.restore })
+			index := slices.IndexFunc(results, func(row searchRow) bool { return row.video.ID == v.restore })
 			if index < 0 {
 				v.restore = ""
 				list.AutoFocus()
@@ -307,6 +325,34 @@ func (v *View) Render(c *gui.Context, width, height float32) {
 				})
 			})
 		})
+	})
+}
+
+func (v *View) renderCreator(c catalog.Creator, content float32) {
+	const size = 56
+	width := max(1, content-size-30)
+	stats := fmt.Sprintf("%s 粉丝 · %s 投稿 · UID %d", format.ShortCount(c.Fans), format.ShortCount(c.Videos), c.ID)
+	b := basic.Action(basic.Card).Key(fmt.Sprintf("search-creator-%d", c.ID)).Label("查看"+c.Name+"的投稿").
+		Description(c.Certification+" "+c.Bio+" "+stats).
+		Style(style.Width(content), style.Padding(8), style.Gap(14), style.Align(style.Center))
+	b.Children(func() {
+		images, _ := v.covers.(creator.Avatars)
+		creator.Avatar(images, c.AvatarID, c.Name, size)
+		gui.Column().Style(style.Width(width), style.Gap(5)).Children(func() {
+			gui.Row().Style(style.Width(width), style.Align(style.Center), style.Gap(8)).Children(func() {
+				basic.Text(c.Name).Style(style.MaxWidth(width), style.Shrink(1), style.SingleLine(true), basic.Section).TooltipTruncated()
+				if c.Certification != "" {
+					basic.Text(c.Certification).Style(style.MaxWidth(width*.45), style.SingleLine(true), basic.Caption, basic.BrandInk).TooltipTruncated()
+				}
+			})
+			if c.Bio != "" {
+				basic.Text(c.Bio).Style(style.Width(width), style.SingleLine(true), basic.Body).TooltipTruncated()
+			}
+			basic.Text(stats).Style(style.Width(width), style.SingleLine(true), basic.Caption).TooltipTruncated()
+		})
+	})
+	b.Disabled(v.OpenCreator == nil).OnClick(func() {
+		v.action(func() error { return v.OpenCreator(c.ID) })
 	})
 }
 
@@ -358,7 +404,7 @@ func (v *View) VisibleCoverIDs() []string {
 	rows := v.rows.Peek()
 	first, last := v.list.Visible()
 	for index := max(first, 0); index < last && index < len(rows) && len(ids) < 20; index++ {
-		id := rows[index].CoverID
+		id := rows[index].video.CoverID
 		if id != "" && !slices.Contains(ids, id) {
 			ids = append(ids, id)
 		}
@@ -383,16 +429,8 @@ func (v *View) Close() {
 
 var Suggestions = []string{"美食制作", "游戏实况", "旅行记录", "科普"}
 
-func (v *View) changeFilter(status *gui.Signal[searchStatus], filter, order int) {
-	if v.status != status || v.hidden {
-		return
-	}
-	v.filter, v.order = filter, order
-	v.scroll.ScrollTo(0, 0)
-	v.Refresh()
-}
-
 func (v *View) searchHeader(status *gui.Signal[searchStatus], content float32) {
+	v.searchControls(status, content)
 	gui.Show(func() bool { return status.Get().initial && (v.Typing == nil || !v.Typing()) }, func() {
 		gui.Column().Style(style.Width(content), style.Height(300), style.Align(style.Center), style.Justify(style.Center), style.Gap(16)).Children(func() {
 			basic.Text(func() string { return status.Get().message }).Key("client-search-state").Style(basic.PageTitle)
@@ -427,22 +465,6 @@ func (v *View) searchHeader(status *gui.Signal[searchStatus], content float32) {
 				}
 				return fmt.Sprintf("已加载 %d 条", s.count)
 			}).Style(basic.Caption)
-		})
-	})
-	gui.Show(func() bool { return status.Get().showFilters }, func() {
-		gui.DynamicOn(func() [2]int { s := status.Get(); return [2]int{s.filter, s.order} }, func(current [2]int) {
-			gui.Row().Style(style.Width(content), style.Wrap(true), style.Gap(4), style.Align(style.Center)).Children(func() {
-				navigation.DurationFilters(current[0], false, func(filter int) { v.changeFilter(status, filter, current[1]) })
-				basic.Spacer()
-				basic.Text("已加载结果").Style(basic.Caption)
-				basic.ToolbarGroup().Children(func() {
-					for order, name := range []string{"综合", "最新", "播放量"} {
-						active := order == current[1]
-						b := navigation.Choice(name, func() bool { return active }).Style(style.PaddingX(8))
-						b.OnClick(func() { v.changeFilter(status, current[0], order) })
-					}
-				})
-			})
 		})
 	})
 }

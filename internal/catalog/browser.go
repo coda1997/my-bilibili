@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"math"
+	"slices"
 	"time"
 )
 
@@ -11,6 +12,7 @@ const searchTimeout = 10 * time.Second
 type searchRequest struct {
 	generation uint64
 	query      string
+	options    SearchOptions
 	page       int
 	ctx        context.Context
 }
@@ -81,6 +83,13 @@ func (b *Browser) active() error {
 }
 
 func (b *Browser) Search(query string) error {
+	return b.SearchWithOptions(query, SearchOptions{})
+}
+
+func (b *Browser) SearchWithOptions(query string, options SearchOptions) error {
+	if !options.Valid() {
+		return Invalid
+	}
 	query, err := ValidateQuery(query)
 	if err != nil {
 		return err
@@ -88,7 +97,7 @@ func (b *Browser) Search(query string) error {
 	if err := b.active(); err != nil {
 		return err
 	}
-	b.state = SearchState{Phase: SearchLoading, Query: query, Results: []Summary{}}
+	b.state = SearchState{Phase: SearchLoading, Query: query, Options: options, Results: []Summary{}}
 	b.submit(query, 1)
 	return nil
 }
@@ -139,7 +148,7 @@ func (b *Browser) retire() {
 func (b *Browser) submit(query string, page int) {
 	b.retire()
 	ctx, cancel := b.requestContext(b.ctx, searchTimeout)
-	request := searchRequest{generation: b.generation, query: query, page: page, ctx: ctx}
+	request := searchRequest{generation: b.generation, query: query, options: b.state.Options, page: page, ctx: ctx}
 	b.pending, b.retry = &searchAttempt{request: request, cancel: cancel}, nil
 	b.state.Generation, b.state.Error = request.generation, None
 	if page == 1 {
@@ -189,8 +198,9 @@ func (b *Browser) work() {
 		if contextError(request.ctx) != nil {
 			continue
 		}
-		page, err := b.source.Search(request.ctx, request.query, request.page)
+		page, err := b.source.SearchWithOptions(request.ctx, request.query, request.page, request.options)
 		page.Videos = copySummaries(page.Videos)
+		page.Creators = slices.Clone(page.Creators)
 		result := searchResult{request: request, page: page, err: err, consumed: make(chan struct{})}
 		select {
 		case <-b.ctx.Done():
@@ -208,6 +218,15 @@ func (b *Browser) work() {
 func validPage(page Page, request searchRequest) bool {
 	if page.Number != request.page || page.TotalPages < 0 || page.TotalPages > math.MaxInt32 || page.TotalResults < 0 || page.TotalResults > math.MaxInt32 {
 		return false
+	}
+	if request.options.Creators && len(page.Videos) != 0 || !request.options.Creators && len(page.Creators) != 0 {
+		return false
+	}
+	for _, creator := range page.Creators {
+		if creator.ID <= 0 || creator.Fans < 0 || creator.Videos < 0 || !boundedText(creator.Name, 1, 256) ||
+			!boundedText(creator.Bio, 0, 4096) || !boundedText(creator.Certification, 0, 512) || !plainText(creator.AvatarID) {
+			return false
+		}
 	}
 	for _, video := range page.Videos {
 		if !nonemptyIdentity(string(video.ID)) || !boundedText(video.Title, 1, 512) || !boundedText(video.Creator, 1, 256) ||
@@ -243,24 +262,29 @@ func (b *Browser) accept(result searchResult) {
 		b.failed(result.request, err)
 		return
 	}
-	seen := make(map[VideoID]bool, len(b.state.Results))
-	for _, video := range b.state.Results {
-		seen[video.ID] = true
-	}
-	for _, video := range result.page.Videos {
-		if seen[video.ID] {
-			continue
-		}
-		if len(b.state.Results) == 1000 {
-			break
-		}
-		b.state.Results = append(b.state.Results, video)
-		seen[video.ID] = true
-	}
+	b.state.Results = appendSearchRows(b.state.Results, result.page.Videos, func(v Summary) VideoID { return v.ID })
+	b.state.Creators = appendSearchRows(b.state.Creators, result.page.Creators, func(c Creator) int64 { return c.ID })
 	b.state.Page, b.state.TotalPages, b.state.TotalResults = result.page.Number, result.page.TotalPages, result.page.TotalResults
 	b.state.Phase, b.state.LoadingMore, b.state.Error = SearchReady, false, None
-	b.state.AtLimit = b.state.Page >= 50 || len(b.state.Results) >= 1000
+	b.state.AtLimit = b.state.Page >= 50 || len(b.state.Results)+len(b.state.Creators) >= 1000
 	b.retire()
+}
+
+func appendSearchRows[T any, K comparable](rows, page []T, key func(T) K) []T {
+	seen := make(map[K]bool, len(rows))
+	for _, row := range rows {
+		seen[key(row)] = true
+	}
+	for _, row := range page {
+		if len(rows) >= 1000 {
+			break
+		}
+		if id := key(row); !seen[id] {
+			rows = append(rows, row)
+			seen[id] = true
+		}
+	}
+	return rows
 }
 
 func (b *Browser) Tick() {
@@ -293,6 +317,7 @@ func (b *Browser) Busy() bool { return b.pending != nil }
 func (b *Browser) State() SearchState {
 	state := b.state
 	state.Results = copySummaries(state.Results)
+	state.Creators = slices.Clone(state.Creators)
 	return state
 }
 func (b *Browser) Done() <-chan struct{} { return b.done }

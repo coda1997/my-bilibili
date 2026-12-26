@@ -109,7 +109,17 @@ func TestSearchResizeWhileEditingScrolledResults(t *testing.T) {
 	h.search.state.Results = append(liveGridCards(1), liveGridCards(13)...)
 	h.search.state.Results[10].Views = 100
 	h.ui.Frame()
-	click(t, h.harness, "播放量")
+	click(t, h.harness, "最多播放")
+	if h.search.state.Options.Order != catalog.ByViews || !slices.Equal(h.search.calls, []string{"search:推荐"}) {
+		t.Fatal("expected a new sort request")
+	}
+	h.search.calls = nil
+	rows := h.search.state.Results
+	h.search.state.Results, h.search.state.Phase = nil, catalog.SearchLoading
+	h.ui.Frame()
+	rows[0], rows[10] = rows[10], rows[0]
+	h.search.state.Results, h.search.state.Phase = rows, catalog.SearchReady
+	h.ui.Frame()
 	if ids := h.client.VisibleCoverIDs(); len(ids) == 0 || ids[0] != "11" {
 		t.Fatal("expected most viewed result first", ids)
 	}
