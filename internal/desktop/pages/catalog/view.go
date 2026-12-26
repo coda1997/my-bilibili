@@ -258,7 +258,7 @@ func (v *View) Render(c *gui.Context, width, height float32) {
 				list.AutoFocus()
 			} else if index < v.first || index >= v.last {
 				v.scroll = gui.NewScrollState()
-				list.ScrollTo(index, 0)
+				list.ScrollTo(index, style.Start)
 			}
 		}
 		list.TrackScroll(v.scroll)

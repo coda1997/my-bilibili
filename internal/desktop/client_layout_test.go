@@ -11,12 +11,130 @@ import (
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/catalog"
 	playerview "my-bilibili/internal/desktop/pages/player"
+	"my-bilibili/internal/history"
 )
 
 func checkLayoutBindings(t *testing.T, ui *gui.Tester) {
 	t.Helper()
 	if len(ui.Untracked())+len(ui.OwnedWrites())+len(ui.DisposedMemos()) != 0 {
 		t.Error(ui.Untracked(), ui.OwnedWrites(), ui.DisposedMemos())
+	}
+}
+
+func TestSearchResizeWhileEditingScrolledResults(t *testing.T) {
+	h := newClientHarness(t, 1120, 760)
+	defer h.ui.Close()
+	defer checkLayoutBindings(t, h.ui)
+	h.search.state.Query = "推荐"
+	h.search.state.Results = append(liveGridCards(1), liveGridCards(13)...)
+	h.search.state.Results[10].Views = 100
+	h.ui.Frame()
+	click(t, h.harness, "播放量")
+	if ids := h.client.VisibleCoverIDs(); len(ids) == 0 || ids[0] != "11" {
+		t.Fatal("expected most viewed result first", ids)
+	}
+	list := rect(t, h.harness, "搜索结果")
+	h.ui.Scroll(list.Center(), 0, 630)
+	h.ui.Frame()
+	before := h.client.VisibleCoverIDs()
+	if len(before) < 2 || slices.Contains(before, "11") {
+		t.Fatal("fixture did not scroll past the most viewed result", before)
+	}
+	h.ui.Key(gui.Super, gui.KeyF)
+	h.ui.Type("旅行")
+	h.ui.Key(0, gui.KeyDown)
+	for _, width := range []float32{999, 800, 1000, 1120} {
+		h.ui.Resize(width, 600)
+		ids := h.client.VisibleCoverIDs()
+		if !h.ui.Focused(toolbarLabel) || !h.ui.HasText("「推荐」") || !slices.Contains(ids, before[1]) {
+			t.Fatalf("width %v lost editor or committed viewport: %v -> %v", width, before, ids)
+		}
+	}
+	h.ui.Resize(1120, 760)
+	if ids := h.client.VisibleCoverIDs(); !slices.Equal(ids, before) || len(h.search.calls) != 0 {
+		t.Fatalf("resize changed results or submitted input: %v -> %v, calls %v", before, ids, h.search.calls)
+	}
+	h.ui.Key(0, gui.KeyEnter)
+	if !slices.Equal(h.search.calls, []string{"search:旅行记录"}) {
+		t.Fatal("resize lost the selected suggestion", h.search.calls)
+	}
+}
+
+func TestSearchReturnAfterWindowReflow(t *testing.T) {
+	h := newClientHarness(t, 1120, 760)
+	defer h.ui.Close()
+	defer checkLayoutBindings(t, h.ui)
+	h.search.state.Query = "推荐"
+	h.search.state.Results = append(liveGridCards(1), liveGridCards(13)...)
+	h.onOpen = func(entry catalog.Entry) error {
+		h.client.AcceptOpenEntry(NavigationID{1, h.client.sequence + 1}, entry)
+		return nil
+	}
+	h.ui.Frame()
+	list := rect(t, h.harness, "搜索结果")
+	h.ui.Scroll(list.Center(), 0, 1260)
+	h.ui.Frame()
+	h.ui.ClickAt(list.Center())
+	if len(h.opened) != 1 || h.opened[0].ID == string(h.search.state.Results[0].ID) {
+		t.Fatal("did not open a scrolled search result", h.opened)
+	}
+	h.ui.Resize(800, 760)
+	click(t, h.harness, "返回")
+	h.ui.Frame()
+	if !slices.ContainsFunc(h.ui.AccessAll(), func(a gui.AccessInfo) bool {
+		return a.Name == "播放视频" && a.Focused && a.Bounds.H >= 28
+	}) {
+		t.Fatalf("return lost %v: %v", h.opened[0], h.client.VisibleCoverIDs())
+	}
+	h.ui.Resize(1120, 760)
+	h.ui.Key(0, gui.KeyEnter)
+	if len(h.opened) != 2 || h.opened[1] != h.opened[0] {
+		t.Fatal("resize lost search focus", h.opened)
+	}
+}
+
+func TestHistoryReflowAfterReturningToScrolledRecord(t *testing.T) {
+	h := newClientHarness(t, 1120, 760)
+	defer h.ui.Close()
+	defer checkLayoutBindings(t, h.ui)
+	for i := range 24 {
+		r := h.recent.state.Records[0]
+		r.Ref.Part = catalog.PartID(fmt.Sprint(200 + i))
+		r.PartTitle = fmt.Sprintf("第%d集", i+2)
+		h.recent.state.Records = append(h.recent.state.Records, r)
+	}
+	h.onContinue = func(history.Record) error {
+		h.client.AcceptOpen(NavigationID{1, h.client.sequence + 1})
+		return nil
+	}
+	click(t, h.harness, "历史")
+	list := rect(t, h.harness, "本地历史列表")
+	h.ui.Scroll(list.Center(), 0, 940)
+	h.ui.Frame()
+	for _, a := range h.ui.AccessAll() {
+		if a.Name == "继续播放" && a.Bounds.H >= 28 && list.Contains(a.Bounds.Center()) {
+			h.ui.ClickAt(a.Bounds.Center())
+			break
+		}
+	}
+	if len(h.continued) != 1 || h.continued[0].Ref == h.recent.state.Records[0].Ref {
+		t.Fatal("did not open a scrolled record")
+	}
+	h.ui.Resize(800, 600)
+	click(t, h.harness, "返回")
+	h.ui.Frame()
+	if !h.ui.Focused("继续播放") {
+		t.Fatalf("return lost the continue action for %v", h.continued[0].Ref)
+	}
+	for _, width := range []float32{1120, 800} {
+		h.ui.Resize(width, 600)
+		if !h.ui.Focused("继续播放") {
+			t.Fatalf("width %v lost the continue action for %v", width, h.continued[0].Ref)
+		}
+	}
+	h.ui.Key(0, gui.KeyEnter)
+	if len(h.continued) != 2 || h.continued[1].Ref != h.continued[0].Ref {
+		t.Fatalf("reflow moved focus to another part: %+v", h.continued)
 	}
 }
 
@@ -79,6 +197,16 @@ func TestTheaterHandoffTracksPictureAndLastInput(t *testing.T) {
 	if picture().W != 800 {
 		t.Fatal("resize left a queued animation")
 	}
+	click(t, h.harness, "切换侧栏")
+	h.ui.Resize(1120, 760)
+	h.ui.Advance(220 * time.Millisecond)
+	check()
+	if r := picture(); !h.view.Theater() || r.X <= 0 || r.X+r.W != 1120 {
+		t.Fatalf("theater did not fill the space next to the sidebar: %+v", r)
+	}
+	click(t, h.harness, "切换侧栏")
+	h.ui.Resize(800, 600)
+	h.ui.Advance(220 * time.Millisecond)
 	h.ui.Key(0, gui.KeyEscape)
 	h.ui.Advance(230 * time.Millisecond)
 	check()
