@@ -16,7 +16,7 @@ func TestCreatorFromFeedAndSearchRestoresSource(t *testing.T) {
 	h.client.OpenCreator = func(mid int64) error {
 		h.client.ShowCreator(mid, nil)
 		h.client.SetCreator(h.client.ActiveCreator(), browse.CreatorState{
-			Profile: catalog.Creator{MID: mid, Name: strings.Repeat("很长的名字", 12), Sign: strings.Repeat("简介", 150)},
+			Profile: catalog.CreatorProfile{MID: mid, Name: strings.Repeat("很长的名字", 12), Sign: strings.Repeat("简介", 150)},
 			Page:    &catalog.Page{Number: 1}, Covers: shellCovers{},
 		})
 		return nil
@@ -64,7 +64,7 @@ func TestCreatorLimitAndAccountReset(t *testing.T) {
 	h.client.ShowCreator(9, nil)
 	visit := h.client.ActiveCreator()
 	s := browse.CreatorState{
-		Profile:  catalog.Creator{MID: 9, Name: "作者", Followed: true},
+		Profile:  catalog.CreatorProfile{MID: 9, Name: "作者", Followed: true},
 		Page:     &catalog.Page{Number: catalog.CreatorMaxPages, TotalPages: 100, Videos: liveGridCards(1)[:1]},
 		SignedIn: true, Covers: shellCovers{},
 	}

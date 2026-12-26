@@ -25,7 +25,7 @@ func (f *fakeController) State() catalog.SearchState {
 	s.Results = slices.Clone(s.Results)
 	return s
 }
-func (f *fakeController) Search(query string) error {
+func (f *fakeController) SearchWithOptions(query string, options catalog.SearchOptions) error {
 	value, err := catalog.ValidateQuery(query)
 	if err != nil {
 		return err
@@ -34,10 +34,7 @@ func (f *fakeController) Search(query string) error {
 	if f.err != nil {
 		return f.err
 	}
-	f.state.Query = value
-	f.state.Phase = catalog.SearchLoading
-	f.state.Results = nil
-	f.state.Generation++
+	f.state = catalog.SearchState{Query: value, Options: options, Phase: catalog.SearchLoading, Generation: f.state.Generation + 1}
 	return nil
 }
 func (f *fakeController) NextPage() error {
@@ -211,6 +208,45 @@ func TestSearchCanLoadVideosAfterFilteredFirstPage(t *testing.T) {
 	}
 }
 
+func TestSearchEmptyPageDefersNoMatchesUntilLastPage(t *testing.T) {
+	for _, tc := range []struct {
+		options catalog.SearchOptions
+		final   string
+		edit    bool
+	}{
+		{catalog.SearchOptions{Duration: 2, Category: 4}, "没有符合筛选条件的视频。", false},
+		{catalog.SearchOptions{Order: catalog.ByViews}, "没有找到相关视频。", true},
+		{catalog.SearchOptions{Creators: true}, "没有找到相关 UP 主。", true},
+	} {
+		t.Run(tc.final, func(t *testing.T) {
+			h := newHarness(t, catalog.SearchState{Phase: catalog.SearchLoading, Query: "旅行", Options: tc.options})
+			h.view.EditQuery = func(string) {}
+			state := &h.controller.state
+			state.Phase, state.Page, state.TotalPages = catalog.SearchReady, 1, 2
+			h.refresh()
+			if !h.ui.HasText("本页暂无结果，可继续加载。") || h.ui.HasText(tc.final) || h.ui.HasText("修改关键词") {
+				t.Fatal("first page should invite pagination, not conclude the search", h.ui.Texts())
+			}
+			click(t, h, "加载更多")
+			if !slices.Equal(h.controller.calls, []string{"next"}) || !h.ui.HasText("正在加载更多…") || h.ui.HasText(tc.final) || h.ui.HasText("可继续加载") {
+				t.Fatal("pending page should only show loading feedback", h.ui.Texts())
+			}
+			state.Page, state.LoadingMore = 2, false
+			h.refresh()
+			if !h.ui.HasText(tc.final) || h.ui.HasExactText("加载更多") || h.ui.HasText("修改关键词") != tc.edit || h.ui.HasText("清除筛选") == tc.edit {
+				t.Fatal("last empty page offered the wrong recovery", h.ui.Texts())
+			}
+		})
+	}
+}
+
+func TestSearchEmptyAtLimitDoesNotOfferAnotherPage(t *testing.T) {
+	h := newHarness(t, catalog.SearchState{Phase: catalog.SearchReady, Query: "旅行", Page: 50, TotalPages: 60, AtLimit: true})
+	if !h.ui.HasText("已加载的页面中暂无结果。") || !h.ui.HasText("已达加载上限") || h.ui.HasExactText("加载更多") {
+		t.Fatal(h.ui.Texts())
+	}
+}
+
 func TestSearchScrollStopsWhilePendingOrFailed(t *testing.T) {
 	state := catalog.SearchState{Phase: catalog.SearchReady, Query: "旅行", Page: 1, TotalPages: 3}
 	for i := range 20 {
@@ -253,7 +289,7 @@ func TestSearchScrollStopsWhilePendingOrFailed(t *testing.T) {
 
 type overlappingPages struct{}
 
-func (overlappingPages) Search(_ context.Context, _ string, page int) (catalog.Page, error) {
+func (overlappingPages) SearchWithOptions(_ context.Context, _ string, page int, _ catalog.SearchOptions) (catalog.Page, error) {
 	result := catalog.Page{Number: page, TotalPages: 3, TotalResults: 1100}
 	start, end := 0, 20
 	if page == 2 {
@@ -311,7 +347,7 @@ func TestSearchScrollAppendsUniqueResultsToLimit(t *testing.T) {
 	ui.Frame()
 	settle()
 	rows := v.rows.Peek()
-	if len(rows) != 1000 || rows[20].ID != summary(20).ID || rows[999].ID != summary(999).ID || !ui.HasText("已达加载上限") {
+	if len(rows) != 1000 || rows[20].video.ID != summary(20).ID || rows[999].video.ID != summary(999).ID || !ui.HasText("已达加载上限") {
 		t.Fatalf("unexpected append: %d rows, page %d, error %v", len(rows), b.State().Page, b.State().Error)
 	}
 	ui.Scroll(list.Center(), 0, 200000)
@@ -505,14 +541,18 @@ func TestCommittedQueryAndFiltersSurvivePagination(t *testing.T) {
 	if !h.ui.HasText("「测试」") || !h.ui.HasText("11:00") {
 		t.Fatal("no committed query or duration")
 	}
-	click(t, h, "播放量")
-	if h.view.VisibleCoverIDs()[0] != b.CoverID {
-		t.Fatal("not sorted")
+	click(t, h, "综合排序")
+	click(t, h, "最多播放")
+	click(t, h, "全部时长")
+	click(t, h, "10 分钟以下")
+	if !slices.Equal(h.controller.calls, []string{"search:测试", "search:测试"}) || h.controller.state.Options != (catalog.SearchOptions{Order: catalog.ByViews, Duration: 1}) ||
+		len(h.view.VisibleCoverIDs()) != 0 {
+		t.Fatal("did not replace pending search with selected options", h.controller.state, h.controller.calls)
 	}
-	click(t, h, "10 分钟内")
-	if len(h.controller.calls) != 0 {
-		t.Fatal("filter change triggered a request")
-	}
+	h.controller.state.Phase = catalog.SearchReady
+	h.controller.state.Page, h.controller.state.TotalPages = 1, 2
+	h.controller.state.Results = []catalog.Summary{a}
+	h.refresh()
 	click(t, h, "加载更多")
 	c := summary(3)
 	c.Duration = time.Minute
@@ -521,7 +561,27 @@ func TestCommittedQueryAndFiltersSurvivePagination(t *testing.T) {
 	h.controller.state.Page = 2
 	h.controller.state.LoadingMore = false
 	h.refresh()
-	if !slices.Equal(h.view.VisibleCoverIDs(), []string{c.CoverID, a.CoverID}) {
-		t.Fatal("filter or sort lost")
+	if !slices.Equal(h.view.VisibleCoverIDs(), []string{a.CoverID, c.CoverID}) || !h.ui.HasText("10 分钟以下") || !h.ui.HasText("最多播放") {
+		t.Fatal("server ordering or filter lost", h.view.VisibleCoverIDs())
+	}
+}
+
+func TestChooseCreatorsBeforeSubmitting(t *testing.T) {
+	h := newHarness(t, catalog.SearchState{Phase: catalog.SearchInitial})
+	click(t, h, "UP 主")
+	if len(h.controller.calls) != 0 || !h.ui.HasText("默认排序") {
+		t.Fatal("switching before submission must not issue a query")
+	}
+	if err := h.view.Search("作者"); err != nil || !h.controller.state.Options.Creators {
+		t.Fatal("did not submit a creator search", err)
+	}
+	h.controller.state.Phase = catalog.SearchReady
+	h.refresh()
+	if !h.ui.HasText("没有找到相关 UP 主。") {
+		t.Fatal(h.ui.Texts())
+	}
+	click(t, h, "视频")
+	if h.controller.state.Options.Creators || h.controller.state.Query != "作者" || !h.ui.HasText("全部分区") {
+		t.Fatal("switching back lost the submitted keyword")
 	}
 }

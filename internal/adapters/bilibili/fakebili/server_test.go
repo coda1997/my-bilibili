@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"my-bilibili/internal/account"
 	accountapi "my-bilibili/internal/adapters/bilibili/account"
@@ -93,6 +94,38 @@ func TestBrowseAndPrepare(t *testing.T) {
 		if err != nil || len(comments) != 1 || comments[0].Message != "Blue signal" {
 			t.Fatalf("comments: %v, %v", comments, err)
 		}
+	}
+}
+
+func TestSearchBeforePagination(t *testing.T) {
+	_, api := bind(t, server(t), false)
+	for order, first := range map[catalog.SearchOrder]catalog.VideoID{
+		catalog.ByViews: "BV0000000022", catalog.ByPublished: "BV0000000013",
+		catalog.ByDanmaku: "BV0000000015", catalog.ByFavorites: "BV0000000009",
+	} {
+		p, err := api.SearchWithOptions(t.Context(), "Offline", 1, catalog.SearchOptions{Order: order})
+		if err != nil || len(p.Videos) != 20 || p.Videos[0].ID != first {
+			t.Fatal(order, p, err)
+		}
+	}
+	for bucket, minutes := range []int{1, 10, 30, 60} {
+		p, err := api.SearchWithOptions(t.Context(), "Offline", 1, catalog.SearchOptions{Duration: bucket + 1})
+		if err != nil || len(p.Videos) == 0 || p.TotalPages != 1 {
+			t.Fatal(p, err)
+		}
+		for _, v := range p.Videos {
+			if v.Duration != time.Duration(minutes)*time.Minute {
+				t.Fatal(v)
+			}
+		}
+	}
+	p, err := api.SearchWithOptions(t.Context(), "Offline", 1, catalog.SearchOptions{Category: 4, Duration: 4})
+	if err != nil || len(p.Videos) != 1 || p.Videos[0].ID != "BV0000000004" {
+		t.Fatal(p, err)
+	}
+	p, err = api.SearchWithOptions(t.Context(), "Studio", 2, catalog.SearchOptions{Creators: true, Order: catalog.ByFans})
+	if err != nil || p.TotalPages != 2 || len(p.Creators) != 2 || p.Creators[0].Fans != 2000 {
+		t.Fatal(p, err)
 	}
 }
 

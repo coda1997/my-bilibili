@@ -1,6 +1,7 @@
 package fakebili
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -13,8 +14,32 @@ const (
 	ModifyRelation = "/x/relation/modify"
 )
 
+type studio struct {
+	name, sign, face string
+	fans, videos     int
+}
+
+func studioAt(index int) studio {
+	if index == 0 {
+		return studio{name: creator, sign: "离线投稿演示", fans: 123, videos: archives}
+	}
+	return studio{
+		name: fmt.Sprintf("Offline Studio %02d", index), sign: "离线创作者",
+		face: fmt.Sprintf("//i1.hdslb.com/bfs/face/%d.jpg", index), fans: index * 1000, videos: index,
+	}
+}
+
 func (u *user) space(w http.ResponseWriter, path string, q, form url.Values) {
-	mid := strconv.FormatInt(ownerID, 10)
+	raw := q.Get("mid")
+	if path == ModifyRelation {
+		raw = form.Get("fid")
+	}
+	mid, err := strconv.Atoi(raw)
+	if err != nil || mid < ownerID || mid > ownerID+archives || strconv.Itoa(mid) != raw {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	index := mid - ownerID
 	if u != nil {
 		u.mu.Lock()
 		defer u.mu.Unlock()
@@ -29,33 +54,33 @@ func (u *user) space(w http.ResponseWriter, path string, q, form url.Values) {
 			return
 		}
 		act := form.Get("act")
-		if len(form) != 4 || form.Get("fid") != mid || form.Get("re_src") != "11" || act != "1" && act != "2" {
+		if len(form) != 4 || form.Get("re_src") != "11" || act != "1" && act != "2" {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		u.followed = act == "1"
+		u.followed[index] = act == "1"
 		reply(w, 0, nil)
 		return
 	}
-	if q.Get("mid") != mid || path != CreatorVideos && len(q) != 1 {
+	if path != CreatorVideos && len(q) != 1 {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	followed := u != nil && u.followed
+	profile := studioAt(index)
+	followed := u != nil && u.followed[index]
 	switch path {
 	case CreatorInfo:
-		data := owner()
-		data["sign"] = "离线投稿演示"
+		data := object{"mid": mid, "name": profile.name, "sign": profile.sign, "face": profile.face}
 		if u != nil {
 			data["is_followed"] = followed
 		}
 		reply(w, 0, data)
 	case CreatorStats:
-		fans := 123
+		fans := profile.fans
 		if followed {
 			fans++
 		}
-		reply(w, 0, object{"mid": ownerID, "following": 12, "follower": fans})
+		reply(w, 0, object{"mid": mid, "following": 12, "follower": fans})
 	case CreatorVideos:
 		page := number(q.Get("pn"))
 		if len(q) != 4 || page < 1 || page > 25 || q.Get("order") != "pubdate" || q.Get("ps") != "20" {
@@ -63,10 +88,10 @@ func (u *user) space(w http.ResponseWriter, path string, q, form url.Values) {
 			return
 		}
 		rows := []object{}
-		for i := (page-1)*pageSize + 1; i <= min(page*pageSize, archives); i++ {
-			rows = append(rows, object{"bvid": bvid(i), "mid": ownerID, "author": creator,
+		for i := (page-1)*pageSize + 1; i <= min(page*pageSize, profile.videos); i++ {
+			rows = append(rows, object{"bvid": bvid(i), "mid": mid, "author": profile.name,
 				"title": title(i), "length": "01:00", "play": 1234, "created": 1700000000 - i})
 		}
-		reply(w, 0, object{"page": object{"pn": page, "ps": pageSize, "count": archives}, "list": object{"vlist": rows}})
+		reply(w, 0, object{"page": object{"pn": page, "ps": pageSize, "count": profile.videos}, "list": object{"vlist": rows}})
 	}
 }

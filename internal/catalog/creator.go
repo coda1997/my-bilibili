@@ -5,7 +5,7 @@ const (
 	CreatorMaxPages = 25
 )
 
-type Creator struct {
+type CreatorProfile struct {
 	MID, Followers, Following int64
 	Name, Sign, AvatarID      string
 	Followed, Self            bool

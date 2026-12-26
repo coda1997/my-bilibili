@@ -19,7 +19,7 @@ type creatorRequest struct {
 	cancel  context.CancelFunc
 	done    chan struct{}
 	writing bool
-	profile catalog.Creator
+	profile catalog.CreatorProfile
 	page    catalog.Page
 	code    catalog.Code
 }

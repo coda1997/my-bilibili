@@ -10,41 +10,41 @@ import (
 	domain "my-bilibili/internal/catalog"
 )
 
-func (c *Client) Creator(parent context.Context, mid int64) (domain.Creator, error) {
+func (c *Client) Creator(parent context.Context, mid int64) (domain.CreatorProfile, error) {
 	if mid <= 0 {
-		return domain.Creator{}, domain.Invalid
+		return domain.CreatorProfile{}, domain.Invalid
 	}
 	if err := c.check(parent); err != nil {
-		return domain.Creator{}, err
+		return domain.CreatorProfile{}, err
 	}
 	ctx, finish := c.operation(parent)
 	defer finish()
 	params := url.Values{"mid": {strconv.FormatInt(mid, 10)}}
 	info, err := c.scope.JSON(ctx, transport.CreatorInfo, params)
 	if err != nil {
-		return domain.Creator{}, err
+		return domain.CreatorProfile{}, err
 	}
 	stats, err := c.scope.JSON(ctx, transport.CreatorStats, params)
 	if err != nil {
-		return domain.Creator{}, err
+		return domain.CreatorProfile{}, err
 	}
 	var viewer int64
 	if c.scope.State().Authenticated {
 		viewer, err = c.accountMID(ctx)
 		if err != nil {
-			return domain.Creator{}, err
+			return domain.CreatorProfile{}, err
 		}
 	}
 	profile, face, err := decodeCreator(info, stats, mid, viewer != 0 && mid != viewer)
 	if err != nil {
-		return domain.Creator{}, err
+		return domain.CreatorProfile{}, err
 	}
 	profile.Self = mid == viewer
 	profile.AvatarID = c.rememberAvatar(face)
 	return profile, c.check(ctx)
 }
 
-func decodeCreator(info, stats []byte, mid int64, needRelation bool) (domain.Creator, string, error) {
+func decodeCreator(info, stats []byte, mid int64, needRelation bool) (domain.CreatorProfile, string, error) {
 	data, ok := dataObject(info)
 	counts, countsOK := dataObject(stats)
 	id, _ := number(data["mid"])
@@ -57,9 +57,9 @@ func decodeCreator(info, stats []byte, mid int64, needRelation bool) (domain.Cre
 	following, followingOK := number(counts["following"])
 	if !ok || !countsOK || id != mid || statsID != mid || !nameOK || !signOK || needRelation && !known ||
 		!fansOK || fans < 0 || !followingOK || following < 0 {
-		return domain.Creator{}, "", domain.InvalidResponse
+		return domain.CreatorProfile{}, "", domain.InvalidResponse
 	}
-	return domain.Creator{MID: mid, Name: name, Sign: sign, Followers: fans, Following: following, Followed: needRelation && followed}, face, nil
+	return domain.CreatorProfile{MID: mid, Name: name, Sign: sign, Followers: fans, Following: following, Followed: needRelation && followed}, face, nil
 }
 
 func (c *Client) CreatorVideos(parent context.Context, mid int64, page int) (domain.Page, error) {

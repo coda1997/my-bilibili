@@ -1,7 +1,9 @@
 package catalogview
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -11,8 +13,12 @@ import (
 
 type perfSearchPage struct{ rows []catalog.Summary }
 
-func (p perfSearchPage) Search(context.Context, string, int) (catalog.Page, error) {
-	return catalog.Page{Number: 1, TotalPages: 1, TotalResults: len(p.rows), Videos: p.rows}, nil
+func (p perfSearchPage) SearchWithOptions(_ context.Context, _ string, _ int, options catalog.SearchOptions) (catalog.Page, error) {
+	rows := slices.Clone(p.rows)
+	if options.Order == catalog.ByViews {
+		slices.SortStableFunc(rows, func(a, b catalog.Summary) int { return cmp.Compare(b.Views, a.Views) })
+	}
+	return catalog.Page{Number: 1, TotalPages: 1, TotalResults: len(rows), Videos: rows}, nil
 }
 
 func BenchmarkPerfSortedSearch(b *testing.B) {
@@ -31,7 +37,7 @@ func BenchmarkPerfSortedSearch(b *testing.B) {
 		b.Fatal(err)
 	}
 	defer func() { browser.Close(); <-browser.Done() }()
-	if err := browser.Search("视频"); err != nil {
+	if err := browser.SearchWithOptions("视频", catalog.SearchOptions{Order: catalog.ByViews}); err != nil {
 		b.Fatal(err)
 	}
 	deadline := time.Now().Add(3 * time.Second)
@@ -49,11 +55,8 @@ func BenchmarkPerfSortedSearch(b *testing.B) {
 	defer view.Close()
 	ui := gui.NewTester(func() { view.Render(gui.Current(), 800, 600) }, 800, 600)
 	defer ui.Close()
-	if err := ui.Click("播放量"); err != nil {
-		b.Fatal(err)
-	}
 	ui.Frame()
-	if got := view.rows.Peek(); len(got) != len(rows) || got[0].Views != 996 {
+	if got := view.rows.Peek(); len(got) != len(rows) || got[0].video.Views != 996 {
 		b.Fatal("search did not sort the full fixture")
 	}
 	b.ReportAllocs()

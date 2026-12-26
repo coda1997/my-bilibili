@@ -138,7 +138,7 @@ func durationText(raw json.RawMessage) (time.Duration, bool) {
 	return time.Duration(seconds) * time.Second, seconds > 0
 }
 
-func decodeSearch(body []byte, expected int) (domain.Page, []cardImages, error) {
+func decodeSearch(body []byte, expected int, creators bool) (domain.Page, []cardImages, error) {
 	invalid := func() (domain.Page, []cardImages, error) { return domain.Page{}, nil, domain.InvalidResponse }
 	data, ok := dataObject(body)
 	if !ok {
@@ -151,7 +151,12 @@ func decodeSearch(body []byte, expected int) (domain.Page, []cardImages, error) 
 	if !pOK || page != int64(expected) || !pagesOK || pages < 0 || pages > math.MaxInt32 || !totalOK || total < 0 || total > math.MaxInt32 || !rowsOK {
 		return invalid()
 	}
-	result := domain.Page{Number: expected, TotalPages: int(pages), TotalResults: int(total), Videos: make([]domain.Summary, 0, len(rows))}
+	result := domain.Page{Number: expected, TotalPages: int(pages), TotalResults: int(total)}
+	if creators {
+		result.Creators = make([]domain.Creator, 0, len(rows))
+	} else {
+		result.Videos = make([]domain.Summary, 0, len(rows))
+	}
 	locations := make([]cardImages, 0, len(rows))
 	invalidDuration := false
 	for _, raw := range rows {
@@ -160,6 +165,16 @@ func decodeSearch(body []byte, expected int) (domain.Page, []cardImages, error) 
 			return invalid()
 		}
 		kind, kOK := text(row["type"])
+		if creators {
+			creator, ok := decodeSearchCreator(row)
+			if !ok || kind != "bili_user" {
+				return invalid()
+			}
+			face, _ := text(row["upic"])
+			result.Creators = append(result.Creators, creator)
+			locations = append(locations, cardImages{avatar: face})
+			continue
+		}
 		// Video search also returns course cards without a playable BV ID.
 		if kind == "ketang" {
 			continue
@@ -189,6 +204,27 @@ func decodeSearch(body []byte, expected int) (domain.Page, []cardImages, error) 
 		return invalid()
 	}
 	return result, locations, nil
+}
+
+func decodeSearchCreator(row map[string]json.RawMessage) (domain.Creator, bool) {
+	id, idOK := number(row["mid"])
+	name, nameOK := plain(row["uname"], 1, 256, false, true)
+	fans, fansOK := number(row["fans"])
+	videos, videosOK := number(row["videos"])
+	if !idOK || id <= 0 || !nameOK || !fansOK || fans < 0 || !videosOK || videos < 0 {
+		return domain.Creator{}, false
+	}
+	c := domain.Creator{ID: id, Name: name, Fans: fans, Videos: videos}
+	c.Bio, _ = plain(row["usign"], 0, 4096, true, true)
+	if verify, ok := object(row["official_verify"]); ok {
+		if kind, ok := number(verify["type"]); ok && (kind == 0 || kind == 1) {
+			c.Certification, _ = plain(verify["desc"], 1, 512, true, false)
+			if c.Certification == "" {
+				c.Certification = "官方认证"
+			}
+		}
+	}
+	return c, true
 }
 
 type cardImages struct {

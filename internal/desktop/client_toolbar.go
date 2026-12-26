@@ -82,7 +82,7 @@ func (v *Client) toolbar() gui.Element {
 				case followingTab, laterTab, favoritesTab:
 					return libraryTitle(state.Get().pane.tab)
 				default:
-					return "搜索视频"
+					return "搜索视频与 UP 主"
 				}
 			}).Style(basic.PageTitle)
 			gui.Show(func() bool {

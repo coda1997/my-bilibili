@@ -4,7 +4,7 @@ A Go desktop Bilibili client with macOS as the required platform and Windows
 as P2 / nice-to-have, and an experiment in
 spec-driven, independently reviewed agent development.
 
-Browse recommendations, search for user-uploaded videos and watch with Chinese
+Browse recommendations, search for videos or creators and watch with Chinese
 danmaku. Choose a part and quality, then resume from local history after restarting
 the app. Sign in to browse followed creators' videos, manage favorites and
 Watch Later, and view your Bilibili watch history.
@@ -26,12 +26,17 @@ On the development Mac, open `my-bilibili.app` to connect to Bilibili. The app
 restores a saved session from Keychain. To sign in by QR code, open **账号**.
 
 - Use **视频搜索** or the toolbar search field to enter keywords, a BV/av
-  identifier or a canonical video link. If there are no matches, **修改关键词**
-  selects the original query. **清除筛选** restores results hidden by duration.
-- Click a creator's avatar or name to open **UP 主空间** without leaving the
-  app. Scroll through up to 500 submissions. Back from a video restores the
-  list position. Sign in to select **关注** or **已关注** to unfollow. If the
-  result is uncertain, **重新核对** reads the status without repeating the change.
+  identifier or a canonical video link. Sort **视频** by relevance, plays,
+  publication date, danmaku or favorites. Filter by duration and category;
+  **清除筛选** reloads all categories and durations in the selected order.
+  Switch to **UP 主** to find creators by name and sort by fans or level.
+  Changing search options restarts at page one using the submitted keyword.
+  If there are no matches, **修改关键词** selects the original query.
+- Click a creator search result, avatar or name to open **UP 主空间** without
+  leaving the app. Scroll through up to 500 submissions. Back from a video
+  restores the list position. Sign in to select **关注** or **已关注** to
+  unfollow. If the result is uncertain, **重新核对** reads the status without
+  repeating the change.
 - Switch between **相关推荐** and **评论** without losing your reading position
   during the current video visit. Sort by **热门** or **最新** and expand
   replies inline. Sign in to like, comment or reply. **发送** or Enter sends

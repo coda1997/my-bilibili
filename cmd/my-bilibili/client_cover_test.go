@@ -32,9 +32,9 @@ type coverTestBrowser struct{}
 func (coverTestBrowser) State() catalog.SearchState {
 	return catalog.SearchState{Phase: catalog.SearchReady, Page: 1, TotalPages: 1, Results: []catalog.Summary{{ID: "BV0000000002", Title: "Original result", Creator: "Original creator", CoverID: "synthetic-search-cover"}}}
 }
-func (coverTestBrowser) Search(string) error { return nil }
-func (coverTestBrowser) NextPage() error     { return nil }
-func (coverTestBrowser) Retry() error        { return nil }
+func (coverTestBrowser) SearchWithOptions(string, catalog.SearchOptions) error { return nil }
+func (coverTestBrowser) NextPage() error                                       { return nil }
+func (coverTestBrowser) Retry() error                                          { return nil }
 
 func TestClientOpenDoesNotWaitForRetiringCoverWorker(test *testing.T) {
 	harness := newCoreHarness(test, false)

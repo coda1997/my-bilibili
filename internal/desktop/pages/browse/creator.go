@@ -15,7 +15,7 @@ import (
 )
 
 type CreatorState struct {
-	Profile                  catalog.Creator
+	Profile                  catalog.CreatorProfile
 	Page                     *catalog.Page
 	ProfileError, VideoError catalog.Code
 	Changing, Loading        bool
