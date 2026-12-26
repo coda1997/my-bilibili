@@ -39,6 +39,13 @@ current pin. Use `/opt/homebrew/bin/go` on the development Mac.
 If tooling is absent, report the prerequisite and stop rather than inventing
 test results. `gh` is needed only for GitHub operations, not local Go checks.
 
+The [Copilot cloud setup](../.github/workflows/copilot-setup-steps.yml) runs
+on Ubuntu 24.04 once the workflow is on `master`. It installs the Go version
+from `go.mod`, runs `go mod download` even on cache misses, then checks
+`go mod tidy -diff`, `go build ./...` and MyGo vet. Tidy and the MyGo CLI
+fetch additional dependencies needed for offline checks. Setup does not
+replace the race tests or cross-compilation below.
+
 ## Local checks
 
 Use focused tests while editing. For example:
