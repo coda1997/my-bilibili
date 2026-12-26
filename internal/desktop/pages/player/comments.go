@@ -197,17 +197,32 @@ func (p *WatchPanel) commentFooter(root int64, t *catalog.CommentThread, width f
 		label = "加载更多回复"
 	}
 	if req := d.Pending; req != nil && req.Action == catalog.LoadComments && req.RootID == root {
-		basic.LoadingLabel("正在加载…")
+		if root == 0 && t.Page > 0 {
+			basic.LoadingLabel("正在加载更多评论…")
+		} else {
+			basic.LoadingLabel("正在加载…")
+		}
 		return
 	}
 	if t.Error != catalog.None {
 		label = "重新加载"
-		basic.Text(feedback.ContentMessage(t.Error), basic.Secondary).Style(style.Width(width), style.SingleLine(true)).TooltipTruncated()
+		message := feedback.ContentMessage(t.Error)
+		if root == 0 && t.Page > 0 && t.Error == catalog.LoginRequired {
+			message = "登录后可查看更多评论。"
+		}
+		basic.Text(message, basic.Secondary).Style(style.Width(width), style.SingleLine(true)).TooltipTruncated()
 	}
-	basic.Button(label, basic.SecondaryAction).Style(style.Width(width)).Disabled(d.Pending != nil).OnClick(func() {
+	more := func() {
 		d.More(root)
 		p.composer.refresh()
-	})
+	}
+	if root == 0 {
+		gui.Row().Style(style.Width(width), style.Justify(style.Center)).Children(func() {
+			basic.Button(label, basic.SecondaryAction).Disabled(d.Pending != nil).OnClick(more)
+		})
+		return
+	}
+	basic.Button(label, basic.SecondaryAction).Style(style.Width(width)).Disabled(d.Pending != nil).OnClick(more)
 }
 
 // Keep the virtual list independent of the editor so a page completion
@@ -243,6 +258,18 @@ func (p *WatchPanel) comments(comments []catalog.Comment, width, height float32,
 		})
 	})
 	list.Label("视频评论").Style(style.Width(width), style.Height(height)).TabStop(false)
+	if d := p.Discussion; d != nil {
+		// EndReached is deferred; a tab change or reflow can retire this list first.
+		mounted := true
+		gui.OnCleanup(func() { mounted = false })
+		list.NearEnd(3).EndReached(func(int) {
+			if !mounted || !p.ShowComments || p.Discussion != d || !d.Roots.HasMore || d.Pending != nil || d.Roots.Error != catalog.None {
+				return
+			}
+			d.More(0)
+			p.composer.refresh()
+		})
+	}
 	if reflow && p.commentAnchor > 0 {
 		list.ScrollTo(min(p.commentAnchor, len(comments)-1), style.Start)
 	}

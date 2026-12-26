@@ -210,17 +210,24 @@ func TestFakeBiliCommentVisit(t *testing.T) {
 		}
 		t.Fatal("unreachable footer", label, ui.Texts())
 	}
-	bottom("加载更多评论")
 	s.SetFault(fakebili.Comments, fakebili.Fault{Code: -403})
-	click("加载更多评论")
+	ui.Scroll(list.Center(), 0, 3000)
+	ui.Frame()
+	if d.Pending == nil || d.Pending.RootID != 0 || d.Pending.Sort != catalog.Latest || d.Pending.Page != 2 {
+		t.Fatal("scroll did not queue the latest root continuation", d.Pending)
+	}
 	wait(func() bool { return d.Roots.Error == catalog.Restricted })
-	if len(d.Roots.Comments) != 20 {
-		t.Fatal("lost first page")
+	ui.Scroll(list.Center(), 0, -3000)
+	bottom("重新加载")
+	if len(d.Roots.Comments) != 20 || reads.Load() != 3 || d.Pending != nil {
+		t.Fatal("lost first page or retried without a click")
 	}
 	s.SetFault(fakebili.Comments, fakebili.Fault{})
-	bottom("重新加载")
 	click("重新加载")
 	wait(func() bool { return d.Pending == nil && len(d.Roots.Comments) == 23 })
+	if reads.Load() != 4 || d.Roots.HasMore {
+		t.Fatal("retry did not reach the last page exactly once")
+	}
 	click("热门")
 	wait(func() bool { return d.Pending == nil && ui.HasText("赞 25") })
 	root := d.Roots.Comments[0]

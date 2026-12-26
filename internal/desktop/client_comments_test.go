@@ -160,8 +160,8 @@ func TestCommentPaginationAndThread(t *testing.T) {
 	d := h.view.Panel.Discussion
 	d.Roots.HasMore = true
 	h.openPlayer(h.view)
-	if !h.ui.HasText("Child") {
-		t.Fatal("missing preview")
+	if !h.ui.HasText("Child") || d.Pending != nil || !h.ui.HasText("加载更多评论") {
+		t.Fatal("short list did not retain preview and manual continuation")
 	}
 	click(t, h.harness, "展开 2 条回复")
 	if d.Pending == nil || d.Pending.RootID != 1 || !h.ui.HasText("正在加载") {
@@ -200,6 +200,92 @@ func TestCommentPaginationAndThread(t *testing.T) {
 	click(t, h.harness, "热门")
 	if d.Pending.Sort != catalog.Hot || len(d.Threads) != 0 {
 		t.Fatal("sort kept old threads")
+	}
+}
+
+func TestCommentScrollKeepsComposerAndStopsOnGuestLimit(t *testing.T) {
+	for _, signed := range []bool{true, false} {
+		t.Run(fmt.Sprintf("signed=%t", signed), func(t *testing.T) {
+			h := newClientHarness(t, 1280, 900)
+			defer h.ui.Close()
+			defer checkLayoutBindings(t, h.ui)
+			var roots []catalog.Comment
+			for i := range 20 {
+				roots = append(roots, catalog.Comment{ID: int64(i + 1), Author: fmt.Sprintf("Reader %02d", i), Message: "Body"})
+			}
+			h.view.Panel = commentPanel(signed, roots...)
+			d := h.view.Panel.Discussion
+			d.Roots.HasMore = true
+			h.openPlayer(h.view)
+			if signed {
+				click(t, h.harness, "写评论")
+				h.ui.Type("草")
+				h.ui.Compose("gao", 3)
+			}
+			scroll := func(delta float32) {
+				h.ui.Scroll(rect(t, h.harness, "视频评论").Center(), 0, delta)
+				h.ui.Frame()
+			}
+			scroll(5000)
+			req := d.Pending
+			if req == nil || req.RootID != 0 || req.Page != 2 || req.Sort != catalog.Hot || !h.ui.HasText("正在加载更多评论") {
+				t.Fatal("scroll did not start a root read", req, h.ui.Texts())
+			}
+			scroll(-5000)
+			scroll(5000)
+			if d.Pending != req {
+				t.Fatal("scroll superseded the pending read")
+			}
+			if !signed {
+				finishComment(t, h, catalog.CommentPage{}, catalog.Comment{}, catalog.LoginRequired)
+				scroll(-5000)
+				scroll(5000)
+				if d.Pending != nil || !h.ui.HasText("登录后可查看更多评论") || !h.ui.HasText("Reader 19") {
+					t.Fatal("guest error retried or dropped the preview", h.ui.Texts())
+				}
+				click(t, h.harness, "重新加载")
+				if d.Pending == nil || *d.Pending != *req {
+					t.Fatal("manual retry did not resume the failed read")
+				}
+				return
+			}
+			finishComment(t, h, catalog.CommentPage{Page: 2, Sort: catalog.Hot, Comments: []catalog.Comment{roots[19], {ID: 21, Author: "New", Message: "Added"}}}, catalog.Comment{}, catalog.None)
+			if len(d.Roots.Comments) != 21 || !h.ui.Focused("写评论") || !h.ui.HasText("Reader 19") {
+				t.Fatal("append lost focus, reading position or deduplication")
+			}
+			h.ui.Key(0, gui.KeyEnter)
+			if d.Pending != nil {
+				t.Fatal("append interrupted IME composition")
+			}
+			h.ui.Type("稿")
+			h.ui.Key(0, gui.KeyEnter)
+			if d.Pending == nil || d.Pending.Post.Message != "草稿" {
+				t.Fatal("lost draft after append", d.Pending)
+			}
+		})
+	}
+}
+
+func TestCommentScrollLeavesReplyPaginationManual(t *testing.T) {
+	h := newClientHarness(t, 1280, 900)
+	defer h.ui.Close()
+	h.view.Panel = commentPanel(true, catalog.Comment{ID: 1, Author: "Reader", Message: "Root", ReplyCount: 12})
+	h.openPlayer(h.view)
+	click(t, h.harness, "展开 12 条回复")
+	page := catalog.CommentPage{Page: 1, HasMore: true}
+	for i := range 10 {
+		page.Comments = append(page.Comments, catalog.Comment{ID: int64(i + 2), RootID: 1, Author: "Reply", Message: "Body"})
+	}
+	finishComment(t, h, page, catalog.Comment{}, catalog.None)
+	h.ui.Scroll(rect(t, h.harness, "视频评论").Center(), 0, 5000)
+	h.ui.Frame()
+	d := h.view.Panel.Discussion
+	if d.Pending != nil {
+		t.Fatal("scroll loaded replies")
+	}
+	click(t, h.harness, "加载更多回复")
+	if d.Pending == nil || d.Pending.RootID != 1 || d.Pending.Page != 2 {
+		t.Fatal("wrong thread continuation", d.Pending)
 	}
 }
 
