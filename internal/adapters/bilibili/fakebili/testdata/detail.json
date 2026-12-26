@@ -1,0 +1,20 @@
+{
+  "aid": 1,
+  "bvid": "BV0000000001",
+  "title": "Offline 1",
+  "desc": "Two synthetic clips",
+  "owner": {"mid": 9000000000000001, "name": "Fixture Studio"},
+  "duration": 60,
+  "rights": {
+    "movie": 0, "pay": 0, "ugc_pay": 0,
+    "is_stein_gate": 0, "ugc_pay_preview": 0, "arc_pay": 0
+  },
+  "is_chargeable_season": false,
+  "is_upower_exclusive": false,
+  "is_upower_preview": false,
+  "cid": 101,
+  "pages": [
+    {"cid": 101, "page": 1, "part": "Pink signal", "duration": 30},
+    {"cid": 102, "page": 2, "part": "Blue signal", "duration": 30}
+  ]
+}
