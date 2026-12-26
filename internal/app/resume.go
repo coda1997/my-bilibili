@@ -40,10 +40,8 @@ func (s *Session) advanceReady(state playback.Snapshot) {
 		return
 	}
 	if s.initializing && !s.settingsSent && s.controller.CanConfigure() {
-		for _, cmd := range []playback.Command{{Kind: playback.Volume, Value: s.volume}, {Kind: playback.Rate, Value: s.rate}} {
-			if err := s.command(cmd); err != nil {
-				return
-			}
+		if err := s.sendSettings(); err != nil {
+			return
 		}
 		s.settingsSent = true
 	}

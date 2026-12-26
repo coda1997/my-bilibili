@@ -1,9 +1,12 @@
 package main
 
 import (
+	"time"
+
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
 	playerview "my-bilibili/internal/desktop/pages/player"
+	"my-bilibili/internal/playback"
 )
 
 // A visit owns at most one read per panel. Only the UI thread publishes its
@@ -17,21 +20,35 @@ type watchRead struct {
 func (r *watchRead) finished() bool { return r.done == nil || channelDone(r.done) }
 
 func (a *clientApplication) syncWatch(g *clientScope, v *clientVideo, state app.State) {
-	if a.backend.verify != nil || state.DetailPhase != app.DetailReady || !a.shell.PlayerVisible() || v.player.Fullscreen() || v.player.Theater() {
+	if a.backend.verify != nil || state.DetailPhase != app.DetailReady || !a.shell.PlayerVisible() {
 		return
 	}
 	panel := v.player.Panel
 	if panel == nil {
 		return
 	}
+	if state.AwaitingNextVideo {
+		v.readWatch(g, state.Video, false)
+		a.advanceRelated(v, state.Video.ID, time.Now())
+	} else {
+		v.nextVideoAt = time.Time{}
+	}
+	if v.retiring || v.player.Fullscreen() || v.player.Theater() {
+		return
+	}
+	read := v.readWatch(g, state.Video, panel.ShowComments)
+	if read.finished() && v.ctx.Err() == nil {
+		panel.Result = read.result
+	}
+}
+
+func (v *clientVideo) readWatch(g *clientScope, video catalog.Video, comments bool) *watchRead {
 	read := &v.related
-	if panel.ShowComments {
+	if comments {
 		read = &v.comments
 	}
 	if read.done == nil {
 		read.done = make(chan struct{})
-		comments := panel.ShowComments
-		video := state.Video
 		go func() {
 			defer close(read.done)
 			result := &playerview.WatchResult{}
@@ -46,11 +63,36 @@ func (a *clientApplication) syncWatch(g *clientScope, v *clientVideo, state app.
 			}
 			read.result = result
 		}()
+	}
+	return read
+}
+
+// The UI pump owns the grace period. No timer callback or read completion
+// can navigate independently of the still-mounted, still-ended visit.
+func (a *clientApplication) advanceRelated(v *clientVideo, current catalog.VideoID, now time.Time) {
+	if v.nextVideoAt.IsZero() {
+		v.nextVideoAt = now.Add(3 * time.Second)
+	}
+	if !v.related.finished() || v.ctx.Err() != nil {
 		return
 	}
-	if read.finished() && v.ctx.Err() == nil {
-		panel.Result = read.result
+	result := v.related.result
+	if result != nil && result.Error == catalog.None {
+		for _, item := range result.Videos {
+			if item.ID == current {
+				continue
+			}
+			if now.Before(v.nextVideoAt) {
+				return
+			}
+			v.session.CancelNextVideo()
+			if err := v.player.Panel.Open(catalog.Entry{Kind: catalog.BVEntry, ID: string(item.ID)}); err != nil {
+				a.core.navigationError = catalog.FailureCode(err)
+			}
+			return
+		}
 	}
+	v.session.CancelNextVideo()
 }
 
 func (a *clientApplication) watchPanel(g *clientScope, v *clientVideo) *playerview.WatchPanel {
@@ -70,6 +112,9 @@ func (a *clientApplication) watchPanel(g *clientScope, v *clientVideo) *playervi
 			previous.related = v.player.Panel.Position()
 			if s.PlaybackPart != "" && !s.Resuming && s.ResumeError == catalog.None {
 				previous.options = app.Options{InitialPart: s.PlaybackPart, StartAt: s.Playback.Position, Autoplay: s.DesiredPlaying}
+				if s.Playback.State == playback.Ended {
+					previous.options.StartAt = 0
+				}
 			}
 			if err := a.core.OpenEntry(entry); err != nil {
 				return err

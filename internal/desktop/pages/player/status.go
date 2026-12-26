@@ -41,6 +41,9 @@ func (v *View) status(frame playerPresentation, width float32) {
 			if state.Resuming {
 				basic.Text(v.words("Restoring playback position…", "正在恢复播放进度…")).Key("resume-state").Style(messageStyle)
 			}
+			if state.AwaitingNextVideo {
+				basic.Text("即将播放推荐视频 · 按空格取消").Key("next-video").Style(basic.Hint, basic.Status)
+			}
 		}
 		if state.DetailPhase == app.DetailFailed || state.Playback.State == playback.Failed || state.SelectionError != catalog.None || state.PlaybackRetryError != catalog.None || state.ResumeError != catalog.None || frame.actionError != playback.NoError || frame.contentError != catalog.None {
 			gui.Column().Key("player-errors").Style(style.Gap(7), style.Padding(10), basic.MediaErrorBackground).Children(func() {

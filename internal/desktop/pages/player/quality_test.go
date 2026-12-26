@@ -510,7 +510,7 @@ func TestRealControlsWrapWithinPaneAndQualityPopupFits(t *testing.T) {
 	h.ui = gui.NewTester(func() { h.view.RenderSized(gui.Current(), 540, 500) }, 800, 600)
 	t.Cleanup(h.ui.Close)
 	video := rect(t, h, "视频画面")
-	for _, label := range []string{"播放", "下一集", "分集", "播放速度", "画质", "静音", "音量", "全屏", "弹幕设置", "播放进度"} {
+	for _, label := range []string{"播放", "下一集", "分集", "播放速度", "播放模式", "画质", "静音", "音量", "全屏", "弹幕设置", "播放进度"} {
 		a := access(t, h, label)
 		if a.Bounds.W < 28 || a.Bounds.H < 28 || !a.Focusable || a.Offscreen || a.Bounds.X < video.X || a.Bounds.X+a.Bounds.W > video.X+video.W+1 || a.Bounds.Y+a.Bounds.H > video.Y+video.H+1 {
 			t.Fatalf("control outside player pane: %s %+v video=%+v", label, a, video)
@@ -522,6 +522,24 @@ func TestRealControlsWrapWithinPaneAndQualityPopupFits(t *testing.T) {
 		if a.Bounds.X < 0 || a.Bounds.Y < 0 || a.Bounds.X+a.Bounds.W > 800 || a.Bounds.Y+a.Bounds.H > 600 {
 			t.Fatalf("quality option outside window: %+v", a)
 		}
+	}
+}
+
+func TestPlaybackModeSwitchesShareOnePopover(t *testing.T) {
+	h := newRealHarness(t)
+	click(t, h, "播放模式")
+	for _, label := range []string{"自动播放下一集", "末集后播放推荐视频", "单集循环（优先）"} {
+		if node := access(t, h, label); node.Role != gui.RoleSwitch || !node.Focusable || node.Offscreen {
+			t.Fatalf("unreachable mode: %s %+v", label, node)
+		}
+		click(t, h, label)
+	}
+	if h.player.Current.Modes != (app.PlaybackModes{NextPart: true, NextVideo: true, Loop: true}) {
+		t.Fatal("switches did not retain independent settings")
+	}
+	h.ui.Key(0, gui.KeyEscape)
+	if h.view.BlocksCommands() || !h.ui.HasText("循环") {
+		t.Fatal("mode popup retained focus or lost loop indicator")
 	}
 }
 
@@ -547,7 +565,7 @@ func TestPlayerPopoversClearSeekBar(t *testing.T) {
 	h.view.RetryDanmaku = func() error { return nil }
 	h.refresh()
 	seek := rect(t, h, "播放进度")
-	for _, menu := range []string{"弹幕设置", "画质", "播放速度", "分集"} {
+	for _, menu := range []string{"弹幕设置", "画质", "播放速度", "播放模式", "分集"} {
 		click(t, h, menu)
 		var panel gui.Rect
 		for _, node := range h.ui.AccessAll() {

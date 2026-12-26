@@ -235,7 +235,7 @@ func checkVisualLandmarks(t *testing.T, ui *gui.Tester, page string, size image.
 	case "player":
 		require("返回", "视频画面", "测试视频", "00:01 / 00:10", "分集", "相关推荐", "评论")
 		picture, _ := ui.Find("视频画面")
-		for _, label := range []string{"播放进度", "播放", "下一集", "播放速度", "切换弹幕", "弹幕设置", "画质", "静音", "音量", "剧场模式", "全屏"} {
+		for _, label := range []string{"播放进度", "播放", "下一集", "播放速度", "播放模式", "切换弹幕", "弹幕设置", "画质", "静音", "音量", "剧场模式", "全屏"} {
 			control, ok := ui.AccessNamed(label)
 			r := control.Bounds
 			if !ok || r.Empty() || r.Intersect(picture) != r {

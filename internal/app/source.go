@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"time"
 
@@ -66,7 +67,7 @@ func validateQualities(resolution Resolution) error {
 	seen := make(map[QualityID]bool, len(resolution.Qualities))
 	chosen := false
 	for _, quality := range resolution.Qualities {
-		if quality.ID == "" || seen[quality.ID] {
+		if !quality.ID.valid() || seen[quality.ID] {
 			return catalog.InvalidResponse
 		}
 		seen[quality.ID] = true
@@ -111,6 +112,11 @@ func runSource(ctx context.Context, source Source, requests <-chan sourceRequest
 			result.video = cloneVideo(result.video)
 		} else {
 			result.resolution, result.err = source.Resolve(request.ctx, ResolveRequest{Part: request.part, Quality: request.quality})
+			// Only a saved preference is advisory. Explicit switches and
+			// same-input refreshes must still resolve exactly.
+			if request.purpose == selectionRequest && request.quality != "" && errors.Is(result.err, catalog.QualityUnavailable) && sourceContextError(request.ctx) == nil {
+				result.resolution, result.err = source.Resolve(request.ctx, ResolveRequest{Part: request.part})
+			}
 			result.resolution.Input.Headers = maps.Clone(result.resolution.Input.Headers)
 			result.resolution.Qualities = cloneQualities(result.resolution.Qualities)
 		}

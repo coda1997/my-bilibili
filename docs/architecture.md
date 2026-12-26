@@ -45,6 +45,7 @@ for Darwin arm64 and Windows amd64.
 | `internal/adapters/bilibili` | Private session encoding, scoped web reads and signed-in favorite and watch later changes. Catalog, playback and danmaku adapters turn service responses into plain feature types. |
 | `internal/catalog` | Parse direct entries, search and paginate, and replace recommendation batches. Own video and part identities, results and the cover boundary. |
 | `internal/app` | Own one video's details, selected versus playing part/quality, source requests and confirmed resume seek. |
+| `internal/adapters/localprefs` | Load and atomically replace device playback and danmaku preferences in the user config directory. |
 | `internal/playback`; `internal/adapters/mpv` | Validate input under the chosen policy and own the native playback engine. The mpv adapter reports when the current engine has actually painted a picture. |
 | `internal/danmaku` | Load bounded segments for the accepted part/generation and schedule visible comments against native playback time. |
 | `internal/history`; `internal/adapters/localhistory` | Track visits and progress; acquire exclusive ownership before reading or mutating the local history file and release it after the final save. |
@@ -67,6 +68,13 @@ cached input inside its expiry margin. A quality change keeps the current
 part and restores position; an explicit part change starts a new visit. To
 resume after a restart, the composition root opens the stored video and part,
 resolves fresh media and confirms the seek before resuming playback.
+
+The normal client owns one preferences worker across account changes. It
+coalesces updates and drains the last snapshot on close. Missing or invalid
+preferences use defaults; late reads never replace a newer user change.
+After history observes an end, the session can replay or advance a part.
+For the final part, the UI pump reuses the visit's related read and navigation
+guards during a cancellable three-second delay. No timer owns navigation.
 
 The danmaku loader keeps bounded current and adjacent segments. The
 [schedule](../internal/danmaku/timeline.go) prefers empty lanes. Same-direction

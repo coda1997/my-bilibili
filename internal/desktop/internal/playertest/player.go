@@ -61,6 +61,10 @@ func (p *Player) SetRate(x float64) error {
 	p.Calls = append(p.Calls, Call{Name: "rate", Value: x})
 	return p.Err
 }
+func (p *Player) SetModes(modes app.PlaybackModes) error {
+	p.Current.Modes = modes
+	return p.record("modes")
+}
 func (p *Player) ToggleMute() error { return p.record("mute") }
 func (p *Player) Tick()             { p.Ticks++ }
 func (p *Player) Close() error      { return p.record("close") }

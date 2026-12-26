@@ -124,6 +124,7 @@ func startNormalRecommendations(t *testing.T, rt *normalRecommendationRT) *clien
 	backend.config.imageCache = nil
 	backend.config.closeGateway = nil
 	backend.config.historyStore = &coreHistoryStore{}
+	backend.config.preferenceStore = nil
 	backend.config.opener = &coreOpener{}
 	c, err := newClientCore(backend.config)
 	if err != nil {
@@ -316,6 +317,9 @@ func TestNormalReadonlyVerifierDoesNotConstructRecommendations(t *testing.T) {
 	defer b.config.service.Close()
 	if b.verify == nil {
 		t.Fatal("normal client ignored the requested verification plan")
+	}
+	if b.config.preferenceStore != nil {
+		t.Fatal("read-only verification must not access device preferences")
 	}
 	t.Cleanup(b.verify.Stop)
 	if b.config.newFeed != nil || len(b.config.feed) != 0 {

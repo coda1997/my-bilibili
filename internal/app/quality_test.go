@@ -149,6 +149,35 @@ func TestQualityMustBeReturnedAndResolveExactly(t *testing.T) {
 	}
 }
 
+func TestPreferredQualityFallsBackOnceWithoutForgettingChoice(t *testing.T) {
+	h, source := controlledHarness(t, false)
+	settings := DefaultPreferences().Playback
+	settings.Quality = "high"
+	requireError(t, h.s.RestoreSettings(settings), nil)
+	first := initialResolve(t, h, source)
+	if first.quality != "high" {
+		t.Fatal("first resolution ignored preference")
+	}
+	first.reply <- sourceReply{err: catalog.QualityUnavailable}
+	fallback := source.next(t, "p1")
+	if fallback.quality != "" || fallback.ctx != first.ctx {
+		t.Fatal("fallback bypassed default selection or reset the deadline")
+	}
+	completeQuality(t, h, fallback, "low", false)
+	if h.s.State().PlaybackQuality != "low" || h.s.Settings().Quality != "high" {
+		t.Fatal("fallback was not played or replaced saved preference")
+	}
+	requireError(t, h.s.NextPart(), nil)
+	next := source.next(t, "p2")
+	if next.quality != "high" {
+		t.Fatal("next part lost preference")
+	}
+	completeQuality(t, h, next, "high", false)
+	if h.s.State().PlaybackQuality != "high" {
+		t.Fatal("available preferred quality not selected")
+	}
+}
+
 func TestRetiredQualityCannotReplaceCurrentPart(t *testing.T) {
 	for _, action := range []string{"accepted-quality", "other-part", "close"} {
 		t.Run(action, func(t *testing.T) {

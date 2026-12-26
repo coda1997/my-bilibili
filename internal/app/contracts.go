@@ -49,14 +49,8 @@ type Resolution struct {
 	RefreshOnRetry bool
 }
 
-// AudioSettings preserves both silence and the level to restore on unmute.
-// Its zero value uses the player defaults.
-type AudioSettings struct {
-	level, unmuted float64
-}
-
 type Options struct {
-	Audio       AudioSettings
+	Settings    PlaybackSettings
 	InputPolicy playback.InputPolicy
 	InitialPart catalog.PartID
 	AutoResume  bool // Fall back to the first part if saved progress refers to a removed part.
@@ -96,6 +90,8 @@ type State struct {
 	WatchSequence                    uint64
 	Playback                         playback.Snapshot
 	DesiredPlaying                   bool
+	Modes                            PlaybackModes
+	AwaitingNextVideo                bool
 	Volume, Rate                     float64
 	Closing                          bool
 }
@@ -118,6 +114,7 @@ type Player interface {
 	Seek(time.Duration) error
 	SetVolume(float64) error
 	SetRate(float64) error
+	SetModes(PlaybackModes) error
 	ToggleMute() error
 	Tick()
 	// Close cancels source work and disposes native playback without waiting
