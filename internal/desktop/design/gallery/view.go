@@ -29,6 +29,7 @@ func Render() {
 	basic.FollowAppearance(c, nil)
 	imageSample := sample()
 	checked := gui.NewSignal(true)
+	liked := gui.NewSignal(false)
 	enabled := gui.NewSignal(true)
 	volume := gui.NewSignal(.65)
 	query := gui.NewSignal("")
@@ -64,6 +65,13 @@ func Render() {
 				}
 				basic.Button("不可用", basic.SecondaryAction).Disabled(true)
 				basic.IconButton("refresh", "刷新", basic.RefreshIcon).OnClick(func() { message.Set("已刷新") })
+				like := basic.ReactionButton(basic.LikeIcon, func() string { return "1.3万" }, liked.Get)
+				like.Label("点赞 · 1.3万").Tooltip(func() string {
+					if liked.Get() {
+						return "取消点赞"
+					}
+					return "点赞"
+				}).OnClick(func() { liked.Set(!liked.Peek()) })
 				basic.ToolbarGroup().Children(func() {
 					for i, name := range []string{"网格", "列表"} {
 						button := basic.Segment(func() bool { return chosen.Get() == i }).Label(name).Style(style.Width(56))

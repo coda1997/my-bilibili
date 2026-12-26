@@ -33,6 +33,9 @@ restores a saved session from Keychain. To sign in by QR code, open **账号**.
   replies inline. Sign in to like, comment or reply. **发送** or Enter sends
   the draft; **取消回复** keeps the text but removes the reply target. If
   delivery is uncertain, check the thread before sending the draft again.
+- Hover over the player or comment icons to see their actions. The share
+  arrow copies the current video's Bilibili link, including the part number
+  after P1. No sign-in is required to copy a link.
 - Sign in to toggle **点赞**, choose one or two coins with **投币**, or confirm
   **一键三连** to like, coin and favorite together. Coins cannot be refunded.
   The player checks your account after each change. **重新核对** only reads
@@ -50,8 +53,10 @@ restores a saved session from Keychain. To sign in by QR code, open **账号**.
   off. This device remembers them, your preferred available quality, speed,
   volume (including mute), and danmaku settings across restarts.
 - Use **我的收藏** and **稍后再看** to find saved videos. Adding or removing
-  a video from either list updates your Bilibili account. A check mark indicates
-  confirmed membership. If a change could not be confirmed, use **重新核对**
+  a video from either list updates your Bilibili account. The player's star
+  opens the folder picker and shows the public favorite count when available.
+  A highlighted star or a check mark indicates confirmed membership.
+  If a change could not be confirmed, use **重新核对**
   to check its result without repeating it.
 
 The bundle needs the existing development libmpv installation described in

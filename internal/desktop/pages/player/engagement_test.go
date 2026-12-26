@@ -21,6 +21,9 @@ func TestEngagementChoicesAndGuestGuard(t *testing.T) {
 	h.ui = gui.NewTester(func() { h.view.RenderSized(gui.Current(), 800, 600) }, 800, 600)
 	defer h.ui.Close()
 	for _, label := range []string{"点赞", "投币", "一键三连"} {
+		if box := access(t, h, label).Bounds; box.W < 28 || box.H < 28 || box.W > 40 {
+			t.Errorf("%s without a count should have a compact hit target: %v", label, box)
+		}
 		click(t, h, label)
 		if !h.ui.HasText("请先登录") || h.view.BlocksCommands() || len(changes) != 0 {
 			t.Fatalf("guest %s: %v", label, h.ui.Texts())
@@ -47,6 +50,13 @@ func TestEngagementChoicesAndGuestGuard(t *testing.T) {
 	h.refresh()
 	if !access(t, h, "已点赞").Selected || !access(t, h, "已投 1 枚").Selected {
 		t.Fatal("missing verified state")
+	}
+	if err := h.ui.Hover("已点赞"); err != nil {
+		t.Fatal(err)
+	}
+	h.ui.Advance(time.Second)
+	if !h.ui.HasExactText("取消点赞") {
+		t.Fatal("missing unlike tooltip")
 	}
 	click(t, h, "已投 1 枚")
 	if h.ui.HasText("投 2 枚") {

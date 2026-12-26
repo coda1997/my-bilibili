@@ -94,11 +94,10 @@ func runClient(resources string, options clientOptions) error {
 		a.shell.UseBrandAccent = useBrandAccent
 		if backend.verify == nil {
 			a.shell.VideoLink = func(id catalog.VideoID, open bool) error {
-				entry, err := catalog.ParseEntry(string(id))
-				if core.closing || err != nil || entry.Kind != catalog.BVEntry || entry.ID != string(id) {
+				link, err := catalog.VideoURL(id, 1)
+				if core.closing || err != nil {
 					return catalog.Invalid
 				}
-				link := "https://www.bilibili.com/video/" + entry.ID
 				if open {
 					return mygo.Shell.OpenExternal(link)
 				}

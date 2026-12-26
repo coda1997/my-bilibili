@@ -5,6 +5,24 @@ import (
 	"testing"
 )
 
+func TestVideoURL(t *testing.T) {
+	const id = "BV0aZ1234567"
+	for _, tc := range []struct {
+		id   VideoID
+		page int
+		want string
+	}{
+		{id, 1, "https://www.bilibili.com/video/" + id},
+		{id, 1000, "https://www.bilibili.com/video/" + id + "?p=1000"},
+		{id, 0, ""}, {id, 1001, ""}, {"av42", 1, ""}, {id + "?p=2", 1, ""},
+	} {
+		link, err := VideoURL(tc.id, tc.page)
+		if link != tc.want || tc.want == "" && err != Invalid || tc.want != "" && err != nil {
+			t.Errorf("VideoURL(%q, %d) = %q, %v; want %q", tc.id, tc.page, link, err, tc.want)
+		}
+	}
+}
+
 func TestEntryCanonicalIdentityAndTrackingDiscard(t *testing.T) {
 	for _, test := range []struct {
 		input string

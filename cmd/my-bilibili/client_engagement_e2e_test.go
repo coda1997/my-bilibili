@@ -76,7 +76,7 @@ func TestFakeBiliEngagementUncertainFavorite(t *testing.T) {
 				t.Helper()
 				waitCore(t, a.core, func() bool { a.syncViews(); ui.Frame(); return ready() })
 			}
-			const button = "收藏 · Offline 2"
+			const button = "收藏 · 89 · Offline 2"
 			click(button)
 			pump(func() bool { return g.saving == nil })
 			delayRead.Store(true)
@@ -149,7 +149,7 @@ func TestFakeBiliEngagementPartialTriple(t *testing.T) {
 				return !v.player.Engagement.Busy
 			})
 			state := v.player.Engagement
-			fav, ok := ui.AccessNamed("收藏 · Offline 1")
+			fav, ok := ui.AccessNamed("收藏 · 89 · Offline 1")
 			if !state.Verified || state.Relation != want || !ui.HasText("三连未全部完成") || !ok || fav.Selected != want.Favorite {
 				t.Fatalf("partial triple published incorrect state: %+v, selected=%t", state, fav.Selected)
 			}
@@ -193,6 +193,10 @@ func TestFakeBiliEngagementRoundTrip(t *testing.T) {
 		}
 	}
 	verify(catalog.Relation{})
+	click("复制视频链接")
+	if ui.Clipboard() != "https://www.bilibili.com/video/"+offlineVideo || !ui.HasExactText("已复制视频链接") {
+		t.Fatal("share did not copy the current video and confirm it")
+	}
 	click("点赞 · 1.3万")
 	verify(catalog.Relation{Liked: true})
 	click("已点赞 · 1.3万")
@@ -206,11 +210,17 @@ func TestFakeBiliEngagementRoundTrip(t *testing.T) {
 	click("一键三连")
 	click("确认三连")
 	verify(catalog.Relation{Liked: true, Coins: 2, Favorite: true})
-	if fav, ok := ui.AccessNamed("收藏 · Offline 1"); !ok || !fav.Selected {
+	for _, name := range []string{"已三连", "已投满 2 枚 · 302"} {
+		if button, ok := ui.AccessNamed(name); !ok || !button.Selected || !button.Disabled {
+			t.Errorf("completed action %q: %+v", name, button)
+		}
+	}
+	const favorite = "收藏 · 89 · Offline 1"
+	if fav, ok := ui.AccessNamed(favorite); !ok || !fav.Selected {
 		t.Fatal("saved button did not follow triple", ui.Texts())
 	}
 	s.SetFault(fakebili.FavoriteFolders, fakebili.Fault{Status: http.StatusServiceUnavailable})
-	click("收藏 · Offline 1")
+	click(favorite)
 	waitCore(t, a.core, func() bool {
 		a.syncViews()
 		ui.Frame()
@@ -218,7 +228,7 @@ func TestFakeBiliEngagementRoundTrip(t *testing.T) {
 	})
 	click("关闭")
 	ui.Advance(250 * time.Millisecond)
-	if fav, ok := ui.AccessNamed("收藏 · Offline 1"); !ok || !fav.Selected || !v.player.Engagement.Relation.Tripled() {
+	if fav, ok := ui.AccessNamed(favorite); !ok || !fav.Selected || !v.player.Engagement.Relation.Tripled() {
 		t.Fatal("a failed read erased the verified favorite")
 	}
 	s.SetFault(fakebili.FavoriteFolders, fakebili.Fault{})
@@ -229,7 +239,7 @@ func TestFakeBiliEngagementRoundTrip(t *testing.T) {
 	if _, err := g.catalog.Engage(t.Context(), 1, catalog.EngagementChange{Action: catalog.Coin, Coins: 1}); err != catalog.CoinLimit {
 		t.Fatal(err)
 	}
-	click("收藏 · Offline 1")
+	click(favorite)
 	waitCore(t, a.core, func() bool {
 		a.syncViews()
 		ui.Frame()
@@ -244,6 +254,9 @@ func TestFakeBiliEngagementRoundTrip(t *testing.T) {
 	click("关闭")
 	ui.Advance(250 * time.Millisecond)
 	verify(catalog.Relation{Liked: true, Coins: 2})
+	if fav, ok := ui.AccessNamed(favorite); !ok || fav.Selected || !ui.Focused(favorite) {
+		t.Fatal("removing the last favorite did not clear the mark and restore focus")
+	}
 	click("返回")
 	v = openEngagement(t, a, ui, "BV0000000002")
 	verify(catalog.Relation{Favorite: true})

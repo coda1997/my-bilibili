@@ -234,12 +234,17 @@ func (v *Client) cardActions() *video.Actions {
 }
 
 // The same pair is used on a cover, next to a related video and by the player.
-func (v *Client) saveButtons(video catalog.VideoID, title string, overlay bool) {
-	if v.SaveAction == nil || video == "" {
+func (v *Client) saveButtons(controls video.SaveControls) {
+	id, title := controls.Video, controls.Title
+	if v.SaveAction == nil || id == "" {
 		return
 	}
 	scope := v.scope
-	row := gui.Row().Style(style.Gap(4), style.Align(style.Center))
+	gap := float32(4)
+	if !controls.Overlay {
+		gap = 8
+	}
+	row := gui.Row().Style(style.Gap(gap), style.Align(style.Center))
 	options := []struct {
 		section   catalog.LibrarySection
 		name, key string
@@ -250,17 +255,27 @@ func (v *Client) saveButtons(video catalog.VideoID, title string, overlay bool) 
 	row.Children(func() {
 		for _, option := range options {
 			marks := v.save.marks[option.section]
-			selected := func() bool { return scope == v.scope && marks.Get()[video] }
+			selected := func() bool { return scope == v.scope && marks.Get()[id] }
+			name := option.name
+			var button gui.Element
+			if !controls.Overlay && option.section == catalog.Favorites {
+				button = basic.ReactionButton(option.icon, func() string { return controls.FavoriteCount }, selected)
+				if controls.FavoriteCount != "" {
+					name += " · " + controls.FavoriteCount
+				}
+			} else {
+				button = basic.LabeledIconButton(name, option.icon, controls.Overlay, selected)
+			}
 			tooltip := func() string {
 				if !selected() {
-					return option.name
+					return name
 				}
 				if option.section == catalog.Favorites {
-					return "已收藏 · 管理收藏夹"
+					return "已" + name + " · 管理收藏夹"
 				}
 				return "已在稍后再看 · 管理"
 			}
-			button := basic.LabeledIconButton(option.name, option.icon, overlay, selected).Key("save-" + option.key + "-" + string(video)).Label(option.name + " · " + title).Tooltip(tooltip).
+			button.Key("save-" + option.key + "-" + string(id)).Label(name + " · " + title).Tooltip(tooltip).
 				Disabled(func() bool { return v.presentation.Get().Closing })
 			basic.Busy(button, v.save.busy)
 			if v.tab == playerTab && v.player != nil {
@@ -271,7 +286,7 @@ func (v *Client) saveButtons(video catalog.VideoID, title string, overlay bool) 
 				if !button.Focused() {
 					button.Focus(gui.FocusOptions{PreventScroll: true})
 				}
-				v.beginSave(scope, option.section, video, title)
+				v.beginSave(scope, option.section, id, title)
 			})
 		}
 	})

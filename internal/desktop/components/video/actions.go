@@ -10,8 +10,15 @@ import (
 type Actions struct {
 	TrackPopup  func(*gui.Signal[bool])
 	Menu        func(catalog.Summary) func(*gui.Menu)
-	SaveButtons func(catalog.VideoID, string, bool)
+	SaveButtons func(SaveControls)
 	Closing     func() bool
+}
+
+type SaveControls struct {
+	Video         catalog.VideoID
+	Title         string
+	Overlay       bool
+	FavoriteCount string
 }
 
 // Keep the card and its actions as siblings so each can be reached by
@@ -35,7 +42,7 @@ func (v *Actions) Wrap(video catalog.Summary, width, height, thumb float32, rend
 			}
 			return style.Opacity(0)
 		}), style.Direction(style.Horizontal), style.Gap(4)).Children(func() {
-			v.SaveButtons(video.ID, video.Title, true)
+			v.SaveButtons(SaveControls{Video: video.ID, Title: video.Title, Overlay: true})
 			more := basic.Action(basic.OverlayAction).Key("more-" + string(video.ID)).Label("更多 · " + video.Title).Tooltip("更多").Disabled(v.Closing)
 			more.Children(func() { basic.Icon(basic.MoreIcon, 17, basic.OnMedia) })
 			basic.Menu(more, open, menu)

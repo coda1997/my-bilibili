@@ -10,6 +10,41 @@ import (
 	"my-bilibili/internal/catalog"
 )
 
+func TestPlayerFavoriteCountAndMark(t *testing.T) {
+	for _, size := range [][2]int{{800, 600}, {1120, 760}} {
+		t.Run(fmt.Sprintf("%dx%d", size[0], size[1]), func(t *testing.T) {
+			h := newClientHarness(t, size[0], size[1])
+			h.ui.Close()
+			h.client.SaveAction = func(*SaveTarget, *SaveStatus, int64) error { t.Fatal("guest submitted a save"); return nil }
+			h.ui = gui.NewTester(func() { h.client.Render(func() ClientStatus { return h.status }) }, float32(size[0]), float32(size[1]))
+			defer h.ui.Close()
+			h.openPlayer(h.view)
+			h.ui.Advance(300 * time.Millisecond)
+			checkReaction(t, h.ui, h.ui.Image(), "收藏 · 测试视频", "", false)
+			video := &h.player.Current.Video
+			video.Stats.Favorites = catalog.Count{Known: true, Value: 12700}
+			h.view.Refresh()
+			h.ui.Frame()
+			const label = "收藏 · 1.3万 · 测试视频"
+			checkReaction(t, h.ui, h.ui.Image(), label, "1.3万", false)
+			h.client.MarkSaved(h.client.scope, catalog.Favorites, video.ID, true)
+			h.ui.Frame()
+			checkReaction(t, h.ui, h.ui.Image(), label, "1.3万", true)
+			if err := h.ui.Hover(label); err != nil {
+				t.Fatal(err)
+			}
+			h.ui.Advance(time.Second)
+			if !h.ui.HasExactText("已收藏 · 1.3万 · 管理收藏夹") {
+				t.Fatal("missing management tooltip")
+			}
+			click(t, h.harness, label)
+			if !h.ui.HasExactText("收藏到") || !h.ui.HasExactText("前往登录") {
+				t.Fatal("favorite icon did not open the guest save dialog")
+			}
+		})
+	}
+}
+
 func TestVerifiedSaveMarksFollowReceiptsAndScope(t *testing.T) {
 	var client Client
 	var target *SaveTarget

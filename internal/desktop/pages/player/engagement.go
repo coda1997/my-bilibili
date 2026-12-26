@@ -41,11 +41,18 @@ func engagementError(code catalog.Code) string {
 	}
 }
 
-func counted(label string, count catalog.Count) string {
-	if !count.Known {
+func shortCount(count catalog.Count) string {
+	if count.Known {
+		return format.ShortCount(count.Value)
+	}
+	return ""
+}
+
+func counted(label, count string) string {
+	if count == "" {
 		return label
 	}
-	return label + " · " + format.ShortCount(count.Value)
+	return label + " · " + count
 }
 
 func (v *View) submitEngagement(mount *playerMount, change catalog.EngagementChange) {
@@ -56,6 +63,44 @@ func (v *View) submitEngagement(mount *playerMount, change catalog.EngagementCha
 		v.Engagement.Error, v.Engagement.Message = catalog.FailureCode(err), ""
 	}
 	v.Refresh()
+}
+
+func (v *View) copyVideoLink(mount *playerMount) {
+	if v.mount != mount {
+		return
+	}
+	state := v.Player.State()
+	if !partsReady(state) {
+		return
+	}
+	// A pending or failed selection can leave the previous part playing.
+	part := state.PlaybackPart
+	if part == "" {
+		part = state.SelectedPart
+	}
+	page := 0
+	for i, p := range state.Video.Parts {
+		if p.ID == part {
+			page = i + 1
+			break
+		}
+	}
+	notify := func(err error) {
+		if v.mount != mount || Closed(v.Player.State()) {
+			return
+		}
+		message := "已复制视频链接"
+		if err != nil {
+			message = "复制视频链接失败，请重试"
+		}
+		mount.window.AddToast(gui.Toast{ID: "toast-video-link", Title: message})
+	}
+	link, err := catalog.VideoURL(state.Video.ID, page)
+	if err != nil {
+		notify(err)
+		return
+	}
+	mount.window.WriteClipboardThen(link, notify)
 }
 
 func (v *View) engagementFeedback(width float32) {
@@ -85,57 +130,12 @@ func (v *View) engagementControls(width float32) {
 	mount, dialog := v.mount, v.engagementDialog
 	current := mount.current
 	gui.Row().Key("video-engagement").Style(style.MaxWidth(width), style.Align(style.Center), style.Wrap(true), style.Gap(8)).Children(func() {
-		for _, action := range []catalog.EngagementAction{catalog.Like, catalog.Coin, catalog.Triple} {
-			label := func() string {
-				frame := current.Get()
-				state, stats := frame.engagement, frame.Video.Stats
-				switch action {
-				case catalog.Like:
-					if state.Verified && state.Relation.Liked {
-						return counted("已点赞", stats.Likes)
-					}
-					return counted("点赞", stats.Likes)
-				case catalog.Coin:
-					if state.Verified && state.Relation.Coins > 0 {
-						return counted(fmt.Sprintf("已投 %d 枚", state.Relation.Coins), stats.Coins)
-					}
-					return counted("投币", stats.Coins)
-				default:
-					if state.Verified && state.Relation.Tripled() {
-						return "已三连"
-					}
-					return "一键三连"
-				}
-			}
-			selected := func() bool {
-				s := current.Get().engagement
-				if !s.Verified {
-					return false
-				}
-				switch action {
-				case catalog.Like:
-					return s.Relation.Liked
-				case catalog.Coin:
-					return s.Relation.Coins > 0
-				default:
-					return s.Relation.Tripled()
-				}
-			}
-			button := v.PlaybackButton(basic.Button(label, basic.SecondaryAction)).AccessSelected(selected).
-				Style(style.MinWidth(76), basic.Selectable(selected))
-			button.Disabled(func() bool {
+		bind := func(action catalog.EngagementAction, button gui.Element) {
+			v.PlaybackButton(button).Disabled(func() bool {
 				s := current.Get().engagement
 				return s.Busy || !s.Guest && !s.Verified || s.Verified &&
 					(action == catalog.Coin && s.Relation.Coins == 2 || action == catalog.Triple && s.Relation.Tripled())
 			})
-			if action == catalog.Like {
-				button.Tooltip(func() string {
-					if current.Get().engagement.Relation.Liked {
-						return "取消点赞"
-					}
-					return "点赞"
-				})
-			}
 			button.OnClick(func() {
 				if v.mount != mount || v.Engagement.Busy {
 					return
@@ -164,9 +164,48 @@ func (v *View) engagementControls(width float32) {
 				dialog.Set(action)
 			})
 		}
-		if fav := current.Peek().Video.Stats.Favorites; fav.Known {
-			basic.Text(counted("收藏", fav), basic.Caption, basic.Secondary)
+		relation := func() catalog.Relation {
+			if s := current.Get().engagement; s.Verified {
+				return s.Relation
+			}
+			return catalog.Relation{}
 		}
+		likes := func() string { return shortCount(current.Get().Video.Stats.Likes) }
+		liked := func() bool { return relation().Liked }
+		bind(catalog.Like, basic.ReactionButton(basic.LikeIcon, likes, liked).Label(func() string {
+			if liked() {
+				return counted("已点赞", likes())
+			}
+			return counted("点赞", likes())
+		}).Tooltip(func() string {
+			if liked() {
+				return "取消点赞"
+			}
+			return "点赞"
+		}))
+		coins := func() string { return shortCount(current.Get().Video.Stats.Coins) }
+		coinLabel := func() string {
+			switch relation().Coins {
+			case 1:
+				return "已投 1 枚"
+			case 2:
+				return "已投满 2 枚"
+			default:
+				return "投币"
+			}
+		}
+		bind(catalog.Coin, basic.ReactionButton(basic.CoinIcon, coins, func() bool { return relation().Coins > 0 }).
+			Label(func() string { return counted(coinLabel(), coins()) }).Tooltip(coinLabel))
+		tripled := func() bool { return relation().Tripled() }
+		tripleLabel := func() string {
+			if tripled() {
+				return "已三连"
+			}
+			return "一键三连"
+		}
+		bind(catalog.Triple, basic.ReactionButton(basic.TripleIcon, nil, tripled).Label(tripleLabel).Tooltip(tripleLabel))
+		v.PlaybackButton(basic.ReactionButton(basic.ShareIcon, nil, nil)).Label("复制视频链接").Tooltip("复制视频链接").
+			Disabled(func() bool { return Closed(current.Get().State) }).OnClick(func() { v.copyVideoLink(mount) })
 	})
 	basic.Dialog(dialog, func(action catalog.EngagementAction, panel gui.Element) {
 		remaining := 2 - v.Engagement.Relation.Coins

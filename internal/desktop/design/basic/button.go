@@ -110,6 +110,29 @@ func IconButton(key, label string, icon *gui.SVG) gui.Element {
 	return b
 }
 
+func ReactionButton(icon *gui.SVG, count func() string, selected func() bool) gui.Element {
+	button := Action(Pill).Style(style.PaddingX(8), style.Gap(5), style.Shrink(0))
+	ink := PrimaryInk
+	if selected != nil {
+		button.AccessSelected(selected).Style(Selectable(selected))
+		ink = style.Dynamic(func() style.Attr {
+			if selected() {
+				return SelectedInk
+			}
+			return PrimaryInk
+		})
+	}
+	button.Children(func() {
+		Icon(icon, f.IconSize, ink)
+		if count != nil {
+			gui.Show(func() bool { return count() != "" }, func() {
+				Text(count, Emphasis, ink, style.SingleLine(true))
+			})
+		}
+	})
+	return button
+}
+
 func MediaIconButton(key string, label func() string, icon func() *gui.SVG) gui.Element {
 	button := Action(MediaIcon).Key(key).Label(label)
 	button.Children(func() { Icon(icon, f.IconSize, OnMedia) })
