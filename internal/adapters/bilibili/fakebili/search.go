@@ -67,12 +67,12 @@ func searchCreators(q url.Values) []object {
 	}
 	rows := []object{}
 	for i := 1; i <= archives; i++ {
-		name := fmt.Sprintf("Offline Studio %02d", i)
-		if !strings.Contains(strings.ToLower(name), strings.ToLower(strings.TrimSpace(q.Get("keyword")))) {
+		profile := studioAt(i)
+		if !strings.Contains(strings.ToLower(profile.name), strings.ToLower(strings.TrimSpace(q.Get("keyword")))) {
 			continue
 		}
-		row := object{"type": "bili_user", "mid": ownerID + i, "uname": name, "usign": "离线创作者",
-			"upic": fmt.Sprintf("//i1.hdslb.com/bfs/face/%d.jpg", i), "fans": i * 1000, "videos": i, "level": i % 7}
+		row := object{"type": "bili_user", "mid": ownerID + i, "uname": profile.name, "usign": profile.sign,
+			"upic": profile.face, "fans": profile.fans, "videos": profile.videos, "level": i % 7}
 		if i == 1 {
 			row["official_verify"] = object{"type": 1, "desc": "认证工作室"}
 		}

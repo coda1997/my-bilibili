@@ -206,7 +206,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	method := http.MethodGet
 	switch path {
-	case FavoriteDeal, WatchAdd, WatchDelete, HistoryReport, Like, Coin, Triple, CommentLike, CommentAdd:
+	case FavoriteDeal, WatchAdd, WatchDelete, HistoryReport, Like, Coin, Triple, CommentLike, CommentAdd, ModifyRelation:
 		method = http.MethodPost
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
@@ -232,7 +232,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	if path == Search || path == PlayURL || path == Recommendations {
+	if path == Search || path == PlayURL || path == Recommendations || path == CreatorInfo || path == CreatorVideos {
 		if !validSignature(q) {
 			reply(w, -403, nil)
 			return
@@ -258,6 +258,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.prepare(w, path, q, u)
 	case Relation, Like, Coin, Triple:
 		u.engage(w, path, q, r.PostForm)
+	case CreatorInfo, CreatorStats, CreatorVideos, ModifyRelation:
+		u.space(w, path, q, r.PostForm)
 	case Comments, CommentReplies, CommentLike, CommentAdd:
 		s.serveComments(w, path, q, r.PostForm, u)
 	case Following, CloudHistory, HistoryReport, WatchLater, FavoriteFolders, FavoriteVideos, WatchAdd, WatchDelete, FavoriteDeal:

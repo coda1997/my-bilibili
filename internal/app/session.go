@@ -333,7 +333,7 @@ func (s *Session) reopen(intent, newWatch, fromZero bool) error {
 	if s.playback == s.selected {
 		s.selectionError, s.selectionRetry = catalog.None, ""
 	}
-	startAt := s.replacementPosition()
+	startAt := s.ReplacementPosition()
 	if fromZero {
 		startAt = 0
 	}
@@ -701,7 +701,7 @@ func (s *Session) accept(result sourceResult) {
 		return
 	}
 	if result.request.purpose == qualityRequest {
-		attempt.startAt = s.replacementPosition()
+		attempt.startAt = s.ReplacementPosition()
 	}
 	before := s.controller.Snapshot().Generation
 	err = s.open(result.request.part, result.resolution.Input, result.resolution.ExpiresAt, attempt.intent, attempt.startAt, attempt.newWatch)

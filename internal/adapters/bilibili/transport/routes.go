@@ -18,7 +18,7 @@ type requestSpec struct {
 
 func routeRequest(route Route, input url.Values, json bool) (requestSpec, error) {
 	r := requestSpec{params: make(url.Values), limit: jsonLimit}
-	if route < Nav || route > Relation || json == (route == DanmakuView || route == DanmakuSegment) {
+	if route < Nav || route > CreatorVideos || json == (route == DanmakuView || route == DanmakuSegment) {
 		return r, catalog.Invalid
 	}
 	for key, values := range input {
@@ -33,6 +33,21 @@ func routeRequest(route Route, input url.Values, json bool) (requestSpec, error)
 	switch route {
 	case Nav, LibraryAccount:
 		r.path = "/x/web-interface/nav"
+	case CreatorInfo, CreatorStats, CreatorVideos:
+		allowed = []string{"mid"}
+		valid = decimal(r.params.Get("mid"), false, 63)
+		switch route {
+		case CreatorInfo:
+			r.path, r.needs = "/x/space/wbi/acc/info", wbiPreparation
+		case CreatorStats:
+			r.path = "/x/relation/stat"
+		case CreatorVideos:
+			r.path, r.needs = "/x/space/wbi/arc/search", wbiPreparation
+			allowed = append(allowed, "pn", "ps", "order")
+			constants["ps"], constants["order"] = strconv.Itoa(catalog.CreatorPageSize), "pubdate"
+			page, err := strconv.ParseUint(r.params.Get("pn"), 10, 8)
+			valid = valid && err == nil && page > 0 && page <= catalog.CreatorMaxPages
+		}
 	case Search:
 		r.path, r.needs = "/x/web-interface/wbi/search/type", wbiPreparation|browserPreparation
 		allowed = []string{"keyword", "page", "search_type", "order", "duration", "tids", "order_sort"}

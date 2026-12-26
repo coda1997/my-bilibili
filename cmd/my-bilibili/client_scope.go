@@ -26,6 +26,7 @@ type clientScope struct {
 	catalog                 *catalogapi.Client
 	browser                 *catalog.Browser
 	library                 clientLibrary
+	creator                 clientCreator
 	cloud                   *cloudHistory
 	covers                  *covers.Presenter
 	coverView               *gui.Signal[*covers.Presenter]
@@ -128,6 +129,7 @@ func (c *clientCore) retireScope() {
 	}
 	g.retiring = true
 	g.library.clear()
+	g.cancelCreator()
 	if g.saving != nil {
 		g.saving.cancel()
 	}
