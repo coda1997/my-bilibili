@@ -123,7 +123,7 @@ func (layout watchLayout) render(width, height float32, trailing bool) gui.Eleme
 		gui.Column().Style(style.Width(width), style.Height(height), style.Align(style.Center)).Children(func() {
 			layout.picture(content, playerHeight)
 			remaining := max(1, height-playerHeight)
-			page = gui.ScrollView().Key("client-player-pane").Style(style.Width(width), style.Height(remaining), style.Padding(14, 20), style.Gap(14), reveal)
+			page = gui.ScrollView().Key("client-player-pane").Style(style.Width(width), style.Height(remaining), style.Padding(14, 20), style.Gap(10), reveal)
 			page.Children(func() {
 				layout.info(content)
 				layout.panel(content, max(200, remaining-28))
