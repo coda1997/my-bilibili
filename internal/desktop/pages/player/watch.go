@@ -19,6 +19,7 @@ import (
 type WatchPanel struct {
 	ShowComments                 bool
 	Result                       *WatchResult
+	inactive                     *WatchResult
 	Covers                       video.Images
 	Open                         func(catalog.Entry) error
 	Retry                        func(bool)
@@ -274,7 +275,8 @@ func (v *View) watchPanel(width, height float32) {
 					if p.ShowComments == comments {
 						return
 					}
-					p.ShowComments, p.Result = comments, nil
+					p.ShowComments = comments
+					p.Result, p.inactive = p.inactive, p.Result
 					p.Restore = RelatedPosition{}
 					v.Refresh()
 				})

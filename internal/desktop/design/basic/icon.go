@@ -24,6 +24,7 @@ var (
 	CloudIcon     = glyph("M6 18H18A4 4 0 0 0 18 10A6.5 6.5 0 0 0 5 10A4 4 0 0 0 6 18Z")
 	LaterIcon     = glyph("M12 2A10 10 0 1 1 12 22A10 10 0 1 1 12 2Z M12 6V12L16 14")
 	FavoriteIcon  = glyph("M12 2 15 8.5 22 9.5 17 14.5 18 21.5 12 18 6 21.5 7 14.5 2 9.5 9 8.5Z")
+	SavedIcon     = glyph("M4 12 10 18 21 6")
 	SearchIcon    = glyph("M10 3A7 7 0 1 1 10 17A7 7 0 1 1 10 3 M15 15 21 21")
 	GridIcon      = glyph("M3 3H10V10H3Z M14 3H21V10H14Z M3 14H10V21H3Z M14 14H21V21H14Z")
 	ListIcon      = glyph("M3 5H4 M8 5H21 M3 12H4 M8 12H21 M3 19H4 M8 19H21")

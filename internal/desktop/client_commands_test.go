@@ -79,6 +79,45 @@ func TestSearchFromSidebarAndSuggestionKeyboard(t *testing.T) {
 	}
 }
 
+func TestSearchTeachingAndEmptyRecovery(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	defer h.ui.Close()
+	h.search.state = catalog.SearchState{Phase: catalog.SearchInitial}
+	h.ui.Frame()
+	if !h.ui.HasText("输入关键词搜索") {
+		t.Fatal("missing initial search guidance")
+	}
+	h.ui.Key(gui.Super, gui.KeyF)
+	h.ui.Type("输入中")
+	h.ui.Frame()
+	if h.ui.HasText("输入关键词搜索") || h.ui.HasText("美食制作") {
+		t.Fatal("teaching still visible while typing")
+	}
+	h.ui.Key(0, gui.KeyEscape)
+	h.search.state = catalog.SearchState{Phase: catalog.SearchReady, Query: "旅行 abc", Page: 1, TotalPages: 1}
+	h.ui.Frame()
+	click(t, h.harness, "修改关键词")
+	if !h.ui.Focused(toolbarLabel) || h.client.query.Peek() != h.search.state.Query {
+		t.Fatal("editor did not recover the submitted query")
+	}
+	h.ui.Type("替换")
+	if h.client.query.Peek() != "替换" || len(h.search.calls) != 0 {
+		t.Fatal("original query was not selected")
+	}
+	h.ui.Key(0, gui.KeyEscape)
+	h.search.state.Results = liveGridCards(1)[:1]
+	h.search.state.Results[0].Duration = time.Minute
+	h.ui.Frame()
+	click(t, h.harness, "30 分钟以上")
+	if h.ui.HasText("修改关键词") {
+		t.Fatal("filtered results offered the wrong recovery")
+	}
+	click(t, h.harness, "清除筛选")
+	if !access(t, h.harness, "全部").Selected || !h.ui.HasText("推荐 01") || len(h.search.calls) > 0 {
+		t.Fatal("clearing the filter should restore existing results without a search")
+	}
+}
+
 func TestMenuCommandsAndSwipeRespectCurrentInput(t *testing.T) {
 	h := newClientHarness(t, 1120, 760)
 	h.client.SetRecommendations(liveGridCards(1), shellCovers{}, nil)

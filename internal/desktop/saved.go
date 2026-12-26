@@ -2,6 +2,8 @@ package desktop
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
@@ -34,6 +36,26 @@ type saveDialog struct {
 	status *gui.Signal[*SaveStatus]
 	busy   *gui.Signal[bool]
 	close  gui.Element
+	marks  map[catalog.LibrarySection]*gui.Signal[map[catalog.VideoID]bool]
+	last   *SaveTarget
+}
+
+// Only freshly accepted pages are evidence. Returning to a cached page must
+// not undo a newer receipt or resurrect a mark after an uncertain write.
+func (v *Client) MarkLibraryPage(section catalog.LibrarySection, page catalog.LibraryPage) {
+	marks := v.save.marks[section]
+	if marks == nil {
+		return
+	}
+	next := make(map[catalog.VideoID]bool, len(page.Videos))
+	if section == catalog.Favorites {
+		// One folder page cannot rule out membership in other folders.
+		maps.Copy(next, marks.Peek())
+	}
+	for _, item := range page.Videos {
+		next[item.ID] = true
+	}
+	marks.Set(next)
 }
 
 func (v *Client) SetSaveBusy(busy bool) {
@@ -43,7 +65,25 @@ func (v *Client) SetSaveBusy(busy bool) {
 }
 
 func (v *Client) SetSaveStatus(target *SaveTarget, status *SaveStatus) {
-	if v.save.target != nil && v.save.target.Peek() == target && target.Scope == v.scope {
+	if target == nil || target != v.save.last || target.Scope != v.scope {
+		return
+	}
+	if status != nil {
+		marks := v.save.marks[target.Section]
+		item := status.Item
+		saved := status.Error == catalog.None && item.Video == target.Video && item.Section == target.Section &&
+			slices.ContainsFunc(item.Destinations, func(d catalog.Destination) bool { return d.Saved })
+		if marks != nil && marks.Peek()[target.Video] != saved {
+			next := maps.Clone(marks.Peek())
+			if saved {
+				next[target.Video] = true
+			} else {
+				delete(next, target.Video)
+			}
+			marks.Set(next)
+		}
+	}
+	if v.save.target.Peek() == target {
 		v.save.status.Set(status)
 	}
 }
@@ -82,6 +122,10 @@ func (v *Client) setupSave() {
 		return
 	}
 	d := saveDialog{target: gui.NewSignal[*SaveTarget](nil), status: gui.NewSignal[*SaveStatus](nil), busy: gui.NewSignal(false)}
+	d.marks = make(map[catalog.LibrarySection]*gui.Signal[map[catalog.VideoID]bool])
+	for _, section := range []catalog.LibrarySection{catalog.Favorites, catalog.WatchLater} {
+		d.marks[section] = gui.NewSignalFunc(make(map[catalog.VideoID]bool), maps.Equal[map[catalog.VideoID]bool, map[catalog.VideoID]bool])
+	}
 	v.save = d
 	gui.OnCleanup(func() { v.save = saveDialog{} })
 	basic.Dialog(d.target, func(target *SaveTarget, panel gui.Element) {
@@ -163,7 +207,11 @@ func (v *Client) saveChoices(target *SaveTarget, status *SaveStatus, scroll *gui
 				Style(style.Width(292), style.Height(42), style.Shrink(0))
 			button.Children(func() {
 				basic.Text(title).Style(style.Width(0), style.Grow(1), style.SingleLine(true), basic.Reading).TooltipTruncated()
-				basic.Text(action).Style(basic.Body, basic.SelectedInk)
+				ink := basic.SelectedInk
+				if destination.Saved {
+					ink = basic.Danger
+				}
+				basic.Text(action).Style(basic.Body, ink)
 			})
 			button.OnClick(func() { v.submitSave(target, status, destination.ID) })
 		}
@@ -196,7 +244,18 @@ func (v *Client) saveButtons(video catalog.VideoID, title string, overlay bool) 
 	}
 	row.Children(func() {
 		for _, option := range options {
-			button := basic.LabeledIconButton(option.name, option.icon, overlay).Key("save-" + option.key + "-" + string(video)).Label(option.name + " · " + title).Tooltip(option.name).
+			marks := v.save.marks[option.section]
+			selected := func() bool { return scope == v.scope && marks.Get()[video] }
+			tooltip := func() string {
+				if !selected() {
+					return option.name
+				}
+				if option.section == catalog.Favorites {
+					return "已收藏 · 管理收藏夹"
+				}
+				return "已在稍后再看 · 管理"
+			}
+			button := basic.LabeledIconButton(option.name, option.icon, overlay, selected).Key("save-" + option.key + "-" + string(video)).Label(option.name + " · " + title).Tooltip(tooltip).
 				Disabled(func() bool { return v.presentation.Get().Closing })
 			basic.Busy(button, v.save.busy)
 			if v.tab == playerTab && v.player != nil {
@@ -218,6 +277,7 @@ func (v *Client) beginSave(scope uint64, section catalog.LibrarySection, video c
 		return
 	}
 	target := &SaveTarget{Scope: scope, Section: section, Video: video, Title: title}
+	v.save.last = target
 	v.save.status.Set(nil)
 	v.save.target.Set(target)
 	if v.presentation.Peek().AccountPhase != account.SignedIn {

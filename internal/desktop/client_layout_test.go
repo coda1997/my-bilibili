@@ -21,6 +21,50 @@ func checkLayoutBindings(t *testing.T, ui *gui.Tester) {
 	}
 }
 
+func TestNarrowQualityWithLongDurationAndParts(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	defer h.ui.Close()
+	defer checkLayoutBindings(t, h.ui)
+	s := &h.player.Current
+	s.Playback.Position, s.Playback.Duration = 101*time.Hour, 120*time.Hour
+	const name, dimensions = "1080P 60帧", "1920×1080"
+	const label = name + "（" + dimensions + "）"
+	s.Qualities[0].Label = label
+	h.view.Panel = &playerview.WatchPanel{Result: &playerview.WatchResult{}}
+	h.openPlayer(h.view)
+	for _, sidebar := range []bool{false, true} {
+		if sidebar {
+			click(t, h.harness, "切换侧栏")
+		}
+		h.ui.Advance(300 * time.Millisecond)
+		if !slices.Contains(h.ui.Texts(), name) || h.ui.HasText(dimensions) {
+			t.Fatal("narrow controls should show only the quality name", h.ui.Texts())
+		}
+		video := rect(t, h.harness, "视频画面")
+		var controls []gui.Rect
+		for _, text := range []string{"101:00:00 / 120:00:00", "下一集", "分集", "画质", "静音", "音量", "全屏"} {
+			r := rect(t, h.harness, text)
+			if r.Intersect(video) != r {
+				t.Fatalf("%s outside %v: %v", text, video, r)
+			}
+			for _, other := range controls {
+				if !r.Intersect(other).Empty() {
+					t.Fatalf("%s overlaps %v", text, other)
+				}
+			}
+			controls = append(controls, r)
+		}
+		if rect(t, h.harness, "音量").Center().Y != rect(t, h.harness, "静音").Center().Y {
+			t.Fatal("volume is no longer centered on mute")
+		}
+		click(t, h.harness, "画质")
+		if !h.ui.HasText(dimensions) || !access(t, h.harness, label+" · 当前播放").Selected {
+			t.Fatal("menu lost the complete quality")
+		}
+		h.ui.Key(0, gui.KeyEscape)
+	}
+}
+
 func TestSearchResizeWhileEditingScrolledResults(t *testing.T) {
 	h := newClientHarness(t, 1120, 760)
 	defer h.ui.Close()
@@ -312,6 +356,25 @@ func TestCommentReadingPositionAcrossColumns(t *testing.T) {
 	if want == "读者00" {
 		t.Fatal("did not scroll")
 	}
+	click(t, h.harness, "相关推荐")
+	panel := h.view.Panel
+	panel.Result = &playerview.WatchResult{Videos: liveGridCards(1)}
+	h.ui.Frame()
+	card := "推荐 01 · 作者"
+	h.ui.Scroll(rect(t, h.harness, card).Center(), 0, 360)
+	h.ui.Frame()
+	position := rect(t, h.harness, card)
+	for range 4 {
+		click(t, h.harness, "评论")
+		if reading() != want || h.ui.HasText("正在加载…") {
+			t.Fatal("lost comment or showed a placeholder on return")
+		}
+		click(t, h.harness, "相关推荐")
+		if rect(t, h.harness, card) != position || h.ui.HasText("正在加载…") {
+			t.Fatal("lost recommendation position on return")
+		}
+	}
+	click(t, h.harness, "评论")
 	check := func() {
 		t.Helper()
 		h.ui.Advance(220 * time.Millisecond)

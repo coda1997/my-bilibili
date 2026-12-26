@@ -134,7 +134,7 @@ func (v *View) transport(width float32, partsMenu bool) {
 		})
 		if v.RealContent {
 			v.danmakuMenu(current, closing)
-			v.quality(width < 690)
+			v.quality(width < 800)
 		}
 		mute := func() string {
 			if current.Get().Volume == 0 {

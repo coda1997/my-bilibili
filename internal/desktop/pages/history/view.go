@@ -74,7 +74,7 @@ type historyStatus struct {
 	phase                       history.Phase
 	message, actionError        string
 	mutable, empty, reset, busy bool
-	dirty                       bool
+	dirty, inUse                bool
 }
 
 func New(controller Controller, actions Actions) (*View, error) {
@@ -135,7 +135,7 @@ func storageText(s history.State, closing bool) string {
 	}
 	switch s.Error {
 	case history.InUse:
-		return "本机历史记录被占用，播放进度暂时无法保存。请退出其他版本的 My Bilibili，应用会自动重试。"
+		return "本机历史记录被占用，播放进度暂时无法保存。请关闭其他正在使用历史记录的 My Bilibili 窗口。"
 	case history.LockUnsupported:
 		return "当前系统无法安全访问本地历史记录。当前播放进度暂不保存。"
 	case history.Corrupt:
@@ -311,6 +311,7 @@ func (v *View) snapshot() ([]history.Record, historyStatus) {
 	state := v.readState()
 	return state.Records, historyStatus{
 		phase: state.Phase, message: storageText(state, v.closing), actionError: v.actionError,
+		inUse:   !v.closing && state.Phase == history.Failed && state.Error == history.InUse && !state.Dirty,
 		mutable: !v.closing && (state.Phase == history.Ready || state.Phase == history.Failed && state.Dirty),
 		reset:   !v.closing && state.Phase == history.Failed && (state.Error == history.Corrupt || state.Error == history.UnsupportedVersion),
 		empty:   len(state.Records) == 0, busy: state.Busy, dirty: state.Dirty,
@@ -377,7 +378,16 @@ func (v *View) Render(_ *gui.Context, width, height float32, closing bool) {
 			clearButton := basic.Button("清空历史记录…", basic.SecondaryAction).Key("history-clear").Style(style.Height(30), style.Width(118))
 			v.ask(clearButton, clearRecords, catalog.PartRef{}, func() bool { return !status.Get().mutable || status.Get().empty }, func() error { return v.controller.Clear() })
 		})
-		gui.Show(func() bool { return status.Get().message != "" }, func() {
+		gui.Show(func() bool { return status.Get().inUse }, func() {
+			gui.Row().Style(style.Width(content), style.Align(style.Center), style.Gap(12)).Children(func() {
+				basic.Text("正在自动重试").Style(basic.Headline)
+				basic.Button("立即重试", basic.Primary).Key("history-retry-now").Disabled(func() bool { return status.Get().busy }).OnClick(func() {
+					v.action(v.controller.Retry)
+				})
+			})
+			basic.Text(func() string { return status.Get().message }).Style(style.Width(content), basic.Secondary)
+		})
+		gui.Show(func() bool { return !status.Get().inUse && status.Get().message != "" }, func() {
 			basic.Text(func() string { return status.Get().message }).Key("history-error").Style(danger)
 		})
 		gui.Show(func() bool { return status.Get().actionError != "" }, func() {
@@ -392,7 +402,7 @@ func (v *View) Render(_ *gui.Context, width, height float32, closing bool) {
 		gui.Show(func() bool { return status.Get().phase == history.Ready && status.Get().empty }, func() {
 			feedback.Centered(content, height*.62, nil, "还没有播放记录。").Key("history-empty")
 		})
-		gui.Show(func() bool { return status.Get().phase == history.Failed }, func() {
+		gui.Show(func() bool { return status.Get().phase == history.Failed && !status.Get().inUse }, func() {
 			busy := func() bool { return status.Get().busy }
 			feedback.Retry("history-retry", "重试").Style(button).Disabled(busy).OnClick(func() {
 				v.action(func() error { return v.controller.Retry() })

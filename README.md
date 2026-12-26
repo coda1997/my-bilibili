@@ -26,13 +26,19 @@ On the development Mac, open `my-bilibili.app` to connect to Bilibili. The app
 restores a saved session from Keychain. To sign in by QR code, open **账号**.
 
 - Use **视频搜索** or the toolbar search field to enter keywords, a BV/av
-  identifier or a canonical video link.
+  identifier or a canonical video link. If there are no matches, **修改关键词**
+  selects the original query. **清除筛选** restores results hidden by duration.
+- Switch between **相关推荐** and **评论** without losing your reading position
+  during the current video visit.
 - Open **历史** and choose **本机** for progress saved on this Mac or **B 站**
   for read-only cloud history. The app saves playback progress on this Mac
   only. When resuming from Bilibili history, it uses the more recent visit.
-  Changing quality during resume keeps the saved position.
+  Changing quality during resume keeps the saved position. If another instance
+  holds local history, the app retries automatically or you can use **立即重试**.
 - Use **我的收藏** and **稍后再看** to find saved videos. Adding or removing
-  a video from either list updates your Bilibili account.
+  a video from either list updates your Bilibili account. A check mark indicates
+  confirmed membership. If a change could not be confirmed, use **重新核对**
+  to check its result without repeating it.
 
 The bundle needs the existing development libmpv installation described in
 [the runtime boundary](internal/previewbundle/bundle.go). It is not a portable
