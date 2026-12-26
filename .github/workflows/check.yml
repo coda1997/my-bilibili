@@ -31,10 +31,30 @@ jobs:
           persist-credentials: false
 
       - name: Set up pinned Go
+        id: go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
+
+      - name: Select two-day Go cache window
+        id: cache_key
+        env:
+          PREFIX: foundation-ubuntu24-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}-
+        run: |
+          # Refresh before Go trims restored build entries after five days.
+          echo "prefix=$PREFIX" >> "$GITHUB_OUTPUT"
+          echo "key=$PREFIX$(( $(date -u +%s) / 172800 ))" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Go modules and build cache
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go.outputs.GOMODCACHE }}
+            ${{ steps.go.outputs.GOCACHE }}
+          key: ${{ steps.cache_key.outputs.key }}
+          restore-keys: ${{ steps.cache_key.outputs.prefix }}
 
       - name: Start evidence record
         id: start
@@ -99,3 +119,14 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
+
+      - name: Save validated Go modules and build cache
+        if: >-
+          success() && github.event_name == 'push' && github.ref == 'refs/heads/master' &&
+          github.ref_protected && steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go.outputs.GOMODCACHE }}
+            ${{ steps.go.outputs.GOCACHE }}
+          key: ${{ steps.cache_key.outputs.key }}
