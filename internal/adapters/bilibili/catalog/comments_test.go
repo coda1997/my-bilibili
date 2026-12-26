@@ -89,3 +89,27 @@ func TestCommentPageAndThreadValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestGuestCommentPreviewBoundary(t *testing.T) {
+	data := map[string]any{"page": map[string]any{"num": 0, "count": 0, "size": 0, "acount": 0}, "replies": nil}
+	c, _ := testClient(t, func(*http.Request) (*http.Response, error) {
+		return response(envelope(data)), nil
+	}, nil)
+	ctx := t.Context()
+	if _, err := c.CommentPage(ctx, 9, 2, domain.Hot); err != domain.LoginRequired {
+		t.Errorf("guest continuation: %v", err)
+	}
+	if _, err := c.CommentPage(ctx, 9, 1, domain.Latest); err != domain.LoginRequired {
+		t.Errorf("guest latest: %v", err)
+	}
+	if _, err := c.CommentPage(ctx, 9, 1, domain.Hot); err != domain.InvalidResponse {
+		t.Errorf("unexpected hot first page accepted: %v", err)
+	}
+	if _, err := c.CommentReplies(ctx, 9, 1, 2); err != domain.InvalidResponse {
+		t.Errorf("unexpected thread page accepted: %v", err)
+	}
+	data["replies"] = []any{}
+	if _, err := c.CommentPage(ctx, 9, 2, domain.Hot); err != domain.InvalidResponse {
+		t.Errorf("unrecognized page accepted: %v", err)
+	}
+}

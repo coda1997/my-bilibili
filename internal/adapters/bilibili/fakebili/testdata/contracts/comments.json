@@ -2,43 +2,60 @@
   "code": 0,
   "data": {
     "page": {
-      "count": 1
+      "acount": 2,
+      "count": 1,
+      "num": 1,
+      "size": 20
     },
     "replies": [
       {
+        "action": 1,
         "attr": 0,
         "content": {
           "message": "REDACTED"
         },
         "count": 1,
+        "ctime": 1700000000,
+        "like": 7,
         "member": {
           "avatar": "https://example.invalid/redacted",
-          "mid": "0",
+          "mid": "1",
           "uname": "REDACTED"
         },
-        "mid": 0,
+        "mid": 1,
         "oid": 1,
+        "parent": 0,
+        "rcount": 1,
         "replies": [
           {
+            "action": 0,
             "attr": 0,
             "content": {
               "message": "REDACTED"
             },
             "count": 0,
+            "ctime": 1700000000,
+            "like": 0,
             "member": {
               "avatar": "https://example.invalid/redacted",
-              "mid": "0",
+              "mid": "1",
               "uname": "REDACTED"
             },
-            "mid": 0,
+            "mid": 1,
             "oid": 1,
+            "parent": 1,
+            "rcount": 0,
             "replies": null,
+            "root": 1,
+            "rpid": 2,
             "state": 0,
-            "type": 0
+            "type": 1
           }
         ],
+        "root": 0,
+        "rpid": 1,
         "state": 0,
-        "type": 0
+        "type": 1
       }
     ],
     "upper": {

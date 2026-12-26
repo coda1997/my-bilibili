@@ -53,7 +53,19 @@ func (c *Client) readComments(parent context.Context, route transport.Route, aid
 			return domain.CommentPage{}, domain.InvalidResponse
 		}
 		if raw, exists := meta["num"]; exists {
-			if n, ok := number(raw); !ok || n != int64(page) {
+			n, ok := number(raw)
+			// Beyond the guest hot preview the service can return code 0
+			// with an all-zero page and null replies, not a real empty page.
+			if ok && n == 0 && count == 0 && route == transport.CommentPage &&
+				(page > 1 || sort == domain.Latest) && !c.scope.State().Authenticated &&
+				bytes.Equal(data["replies"], []byte("null")) {
+				size, sizeOK := number(meta["size"])
+				total, totalOK := number(meta["acount"])
+				if sizeOK && size == 0 && totalOK && total == 0 {
+					return domain.CommentPage{}, domain.LoginRequired
+				}
+			}
+			if !ok || n != int64(page) {
 				return domain.CommentPage{}, domain.InvalidResponse
 			}
 		}

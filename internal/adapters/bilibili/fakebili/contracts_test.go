@@ -26,6 +26,7 @@ func contractTransport(t *testing.T) http.RoundTripper {
 		fakebili.Nav: "nav", fakebili.Recommendations: "recommendations",
 		fakebili.Search: "search", fakebili.Detail: "detail", fakebili.PlayURL: "play_url",
 		fakebili.Related: "related", fakebili.Comments: "comments", fakebili.Following: "following",
+		fakebili.CommentReplies: "comment_replies", fakebili.Relation: "relation",
 		fakebili.CloudHistory: "cloud_history", fakebili.WatchLater: "watch_later",
 		fakebili.FavoriteFolders: "favorite_folders", fakebili.FavoriteVideos: "favorite_videos",
 	}
@@ -89,6 +90,13 @@ func TestRecordedContracts(t *testing.T) {
 	if err != nil || len(video.Parts) != 1 || video.Parts[0].ID != "101" {
 		t.Fatalf("detail: %d parts, %v", len(video.Parts), err)
 	}
+	if video.Stats.Likes.Value != 7 || video.Stats.Coins.Value != 2 || video.Stats.Favorites.Value != 1 {
+		t.Error("detail engagement counts missing")
+	}
+	relation, err := api.Relation(ctx, video.ArchiveID)
+	if err != nil || relation != (catalog.Relation{Liked: true, Coins: 2}) {
+		t.Fatalf("archive relation: %v", err)
+	}
 	resolved, err := source.Resolve(ctx, app.ResolveRequest{Part: video.Parts[0].ID})
 	if err != nil || resolved.Input.URL != "https://example.invalid/video" || resolved.Input.AudioURL != "https://example.invalid/audio" {
 		t.Fatalf("DASH streams: %v", err)
@@ -98,8 +106,26 @@ func TestRecordedContracts(t *testing.T) {
 		t.Fatalf("related: %d items, %v", len(related), err)
 	}
 	comments, err := api.Comments(ctx, video.ArchiveID)
-	if err != nil || len(comments) != 1 || comments[0].Message != "REDACTED" {
+	if err != nil || len(comments) != 1 || comments[0].Message != "REDACTED" || comments[0].ID != 0 {
 		t.Fatalf("comments: %d items, %v", len(comments), err)
+	}
+	for _, sort := range []catalog.CommentSort{catalog.Hot, catalog.Latest} {
+		page, err := api.CommentPage(ctx, video.ArchiveID, 1, sort)
+		if err != nil || page.Page != 1 || page.Sort != sort || page.TotalCount != 1 || page.HasMore || len(page.Comments) != 1 {
+			t.Fatalf("comment page (sort %d): %v", sort, err)
+		}
+		root := page.Comments[0]
+		if root.ID != 1 || root.AuthorID != 1 || root.Published != 1700000000 || root.Likes != 7 || !root.Liked ||
+			root.ReplyCount != 1 || len(root.Replies) != 1 || root.Replies[0].ID != 2 {
+			t.Fatal("comment metadata or inline preview missing")
+		}
+	}
+	thread, err := api.CommentReplies(ctx, video.ArchiveID, 1, 1)
+	if err != nil || thread.Page != 1 || thread.TotalCount != 1 || thread.HasMore || len(thread.Comments) != 1 {
+		t.Fatalf("comment replies: %v", err)
+	}
+	if child := thread.Comments[0]; child.ID != 2 || child.RootID != 1 || child.ParentID != 1 || child.Liked || child.Message != "REDACTED" {
+		t.Fatal("reply identity or content missing")
 	}
 	for _, section := range []catalog.LibrarySection{catalog.Following, catalog.CloudHistory, catalog.WatchLater, catalog.Favorites} {
 		page, err := api.Library(ctx, catalog.LibraryRequest{Section: section})

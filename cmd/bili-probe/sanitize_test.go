@@ -47,6 +47,21 @@ func TestRecordingBoundsSamplesAndKeepsOnlyEnvelopeStatus(t *testing.T) {
 	}
 }
 
+func TestRecordingScrubsRelationsAndCommentMetadata(t *testing.T) {
+	raw := []byte(`{"data":{"like":true,"favorite":true,"coin":2,
+		"page":{"num":12,"size":20,"acount":123,"count":45},
+		"replies":[{"rpid":123456789,"root":234567890,"parent":345678901,
+			"ctime":1700000000,"rcount":42,"like":22,"action":1,"content":{"message":"PRIVATE"}}]}}`)
+	clean, err := sanitizeJSON(raw)
+	if err != nil || verifySanitized(clean, nil) != nil {
+		t.Fatal("unsafe comment recording")
+	}
+	const want = `{"data":{"coin":0,"favorite":false,"like":false,"page":{"acount":0,"count":0,"num":0,"size":0},"replies":[{"action":0,"content":{"message":"REDACTED"},"ctime":0,"like":0,"parent":0,"rcount":0,"root":0,"rpid":0}]}}`
+	if string(clean) != want {
+		t.Fatal("unexpected relation or comment shape")
+	}
+}
+
 func TestSanitizeJSONRedactsCredentialsIdentityURLsAndIPs(t *testing.T) {
 	raw := []byte(`{
 		"SESSDATA":"PRIVATE_SESSION_VALUE",

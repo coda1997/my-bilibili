@@ -1,10 +1,37 @@
 package fakebili_test
 
 import (
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 
+	"my-bilibili/internal/adapters/bilibili/fakebili"
 	"my-bilibili/internal/catalog"
 )
+
+func TestCommentPreviewLimitIsGuestOnly(t *testing.T) {
+	s := server(t)
+	rt := rewrite(func(req *http.Request) (*http.Response, error) {
+		resp, err := s.RoundTrip(req)
+		if err == nil && req.URL.Path == fakebili.Comments && resp.StatusCode == http.StatusOK {
+			resp.Body.Close()
+			const limited = `{"code":0,"data":{"page":{"num":0,"size":0,"count":0,"acount":0},"replies":null}}`
+			resp.Body = io.NopCloser(strings.NewReader(limited))
+			resp.ContentLength = int64(len(limited))
+			resp.Header.Del("Content-Length")
+		}
+		return resp, err
+	})
+	_, guest := bind(t, rt, false)
+	_, signed := bind(t, rt, true)
+	if _, err := guest.CommentPage(t.Context(), 2, 2, catalog.Hot); err != catalog.LoginRequired {
+		t.Errorf("guest: %v", err)
+	}
+	if _, err := signed.CommentPage(t.Context(), 2, 2, catalog.Hot); err != catalog.InvalidResponse {
+		t.Errorf("signed in: %v", err)
+	}
+}
 
 func TestCommentRoundTripAndAccountIsolation(t *testing.T) {
 	s := server(t)
