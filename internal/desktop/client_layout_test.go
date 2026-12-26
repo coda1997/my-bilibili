@@ -21,6 +21,42 @@ func checkLayoutBindings(t *testing.T, ui *gui.Tester) {
 	}
 }
 
+func controlFitsVideo(r, video gui.Rect) bool {
+	// Compare edges directly: Intersect can round fractional DIP widths and heights.
+	const tolerance = .01
+	return r.W > 0 && r.H > 0 &&
+		r.X >= video.X-tolerance && r.Y >= video.Y-tolerance &&
+		r.X+r.W <= video.X+video.W+tolerance && r.Y+r.H <= video.Y+video.H+tolerance
+}
+
+func TestControlFitsVideo(t *testing.T) {
+	video := gui.Rect{X: 20, Y: 60, W: 760, H: 297}
+	for _, tc := range []struct {
+		name string
+		r    gui.Rect
+		want bool
+	}{
+		{"macOS fractional width", gui.Rect{X: 260.89294, Y: 307, W: 33.797665, H: 32}, true},
+		{"within tolerance", gui.Rect{X: 19.995, Y: 59.995, W: 32, H: 32}, true},
+		{"top left at tolerance", gui.Rect{X: 19.99, Y: 59.99, W: 32, H: 32}, true},
+		{"bottom right at tolerance", gui.Rect{X: 748.01, Y: 325.01, W: 32, H: 32}, true},
+		{"left overflow", gui.Rect{X: 19.989, Y: 100, W: 32, H: 32}, false},
+		{"top overflow", gui.Rect{X: 100, Y: 59.989, W: 32, H: 32}, false},
+		{"right overflow", gui.Rect{X: 748.011, Y: 100, W: 32, H: 32}, false},
+		{"bottom overflow", gui.Rect{X: 100, Y: 325.011, W: 32, H: 32}, false},
+		{"zero width", gui.Rect{X: 100, Y: 100, W: 0, H: 32}, false},
+		{"zero height", gui.Rect{X: 100, Y: 100, W: 32, H: 0}, false},
+		{"negative width", gui.Rect{X: 100, Y: 100, W: -1, H: 32}, false},
+		{"negative height", gui.Rect{X: 100, Y: 100, W: 32, H: -1}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := controlFitsVideo(tc.r, video); got != tc.want {
+				t.Errorf("controlFitsVideo(%v, %v) = %t, want %t", tc.r, video, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestNarrowQualityWithLongDurationAndParts(t *testing.T) {
 	h := newClientHarness(t, 800, 600)
 	defer h.ui.Close()
@@ -44,7 +80,7 @@ func TestNarrowQualityWithLongDurationAndParts(t *testing.T) {
 		var controls []gui.Rect
 		for _, text := range []string{"101:00:00 / 120:00:00", "下一集", "分集", "画质", "静音", "音量", "全屏"} {
 			r := rect(t, h.harness, text)
-			if r.Intersect(video) != r {
+			if !controlFitsVideo(r, video) {
 				t.Fatalf("%s outside %v: %v", text, video, r)
 			}
 			for _, other := range controls {
