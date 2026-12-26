@@ -29,7 +29,9 @@ restores a saved session from Keychain. To sign in by QR code, open **账号**.
   identifier or a canonical video link. If there are no matches, **修改关键词**
   selects the original query. **清除筛选** restores results hidden by duration.
 - Switch between **相关推荐** and **评论** without losing your reading position
-  during the current video visit.
+  during the current video visit. Sort by **热门** or **最新** and expand
+  replies inline. Sign in to like, comment or reply. **发送** or Enter sends
+  the draft; **取消回复** keeps the text but removes the reply target.
 - Sign in to toggle **点赞**, choose one or two coins with **投币**, or confirm
   **一键三连** to like, coin and favorite together. Coins cannot be refunded.
   The player checks your account after each change. **重新核对** only reads

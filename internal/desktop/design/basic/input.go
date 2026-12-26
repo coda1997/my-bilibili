@@ -32,6 +32,16 @@ func TextField(value *gui.Signal[string], label string) *gui.TextInputElement {
 	return input
 }
 
+func OnFieldEscape(input *gui.TextInputElement, escape func()) {
+	input.OnTextKey(func(key gui.TextKey) bool {
+		if key.Key != gui.KeyEscape || key.Mods != 0 || escape == nil {
+			return false
+		}
+		escape()
+		return true
+	})
+}
+
 func fieldStyle() style.Attr {
 	return style.Of(style.Radius(f.GroupHeight/2), style.Height(f.GroupHeight), Body, SubtleBackground, PrimaryInk, style.BorderWidth(1), style.BorderColor(style.Palette.Border))
 }
@@ -86,13 +96,7 @@ func SearchField(value *gui.Signal[string], options SearchOptions) *gui.TextInpu
 		input.FocusRing(false).Key(options.Key+"-text").Label(options.Label).Disabled(options.Disabled).
 			Style(style.Width(0), style.Grow(1), style.Height(f.GroupHeight), Body, PrimaryInk)
 		input.OnSubmit(func() { combo.Close(); options.Submit() })
-		input.OnTextKey(func(key gui.TextKey) bool {
-			if key.Key != gui.KeyEscape || key.Mods != 0 || options.Escape == nil {
-				return false
-			}
-			options.Escape()
-			return true
-		})
+		OnFieldEscape(input, options.Escape)
 		IconButton(options.Key+"-submit", "搜索", SearchIcon).Style(style.Position(style.Absolute), style.Left(0), style.Top(0)).Disabled(options.Disabled).OnClick(options.Submit)
 		gui.Show(func() bool { return value.Get() != "" }, func() {
 			IconButton(options.Key+"-clear", "清除输入", DismissToastIcon).Style(style.Position(style.Absolute), style.Right(0), style.Top(0)).Disabled(options.Disabled).OnClick(func() { value.Set(""); input.Focus() })

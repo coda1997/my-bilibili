@@ -12,7 +12,8 @@ Guest search can require service verification.
 
 - **Playback** supports HD landscape and portrait videos, part and quality
   selection, theater mode and Chinese danmaku. The player shows up to 12
-  related videos and the first 20 top-level comments. Back retraces related
+  related videos and paginated hot or latest comments with expandable replies.
+  Signed-in viewers can like, comment and reply. Back retraces related
   videos before restoring the original list, scroll position and focus.
 - **History** saves progress, creator names and eligible artwork on this Mac.
   The history page opens on **本机**. Signed-in users can switch to **B 站**

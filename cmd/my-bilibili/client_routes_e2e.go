@@ -248,7 +248,7 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		}
 		return syntheticEnvelope(rows)
 	case "/x/v2/reply":
-		if req.Header.Get("Cookie") != "" {
+		if !s.matchesRecommendationAccount(req) {
 			return nil, catalog.Invalid
 		}
 		oid, err := strconv.Atoi(q.Get("oid"))
@@ -256,7 +256,7 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 			return nil, catalog.Invalid
 		}
 		reply := map[string]any{
-			"oid": oid, "member": map[string]any{"uname": "风铃", "avatar": syntheticAvatar(2)},
+			"oid": oid, "rpid": 1, "member": map[string]any{"uname": "风铃", "avatar": syntheticAvatar(2)},
 			"content": map[string]any{"message": "好喜欢这一段的配乐！"},
 		}
 		return syntheticEnvelope(map[string]any{"replies": []any{reply}})

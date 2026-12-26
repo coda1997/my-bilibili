@@ -25,20 +25,21 @@ type navigationRequest struct {
 }
 
 type clientVideo struct {
-	lateHistory       bool
-	cloudWatchedAt    int64
-	historyMedia      bool
-	artwork           string
-	related, comments watchRead
-	nextVideoAt       time.Time
-	session           *app.Session
-	player            *playerview.View
-	expectedAudio     bool
-	navigation        desktop.NavigationID
-	deadline          time.Time
-	ctx               context.Context
-	cancel            context.CancelFunc
-	retiring          bool
+	lateHistory    bool
+	cloudWatchedAt int64
+	historyMedia   bool
+	artwork        string
+	related        watchRead
+	comments       commentWork
+	nextVideoAt    time.Time
+	session        *app.Session
+	player         *playerview.View
+	expectedAudio  bool
+	navigation     desktop.NavigationID
+	deadline       time.Time
+	ctx            context.Context
+	cancel         context.CancelFunc
+	retiring       bool
 
 	overlay                *danmakuview.View
 	loader                 *danmaku.Loader
