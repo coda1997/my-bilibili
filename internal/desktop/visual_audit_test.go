@@ -21,9 +21,15 @@ import (
 func visualCards() []catalog.Summary {
 	cards := liveGridCards(1)[:4]
 	for i := range cards {
-		cards[i].Creator = fmt.Sprintf("作者 %02d", i+1)
+		// Keep ink at both ends even when the host has no CJK glyphs.
+		cards[i].Title = "Video " + cards[i].Title
+		cards[i].Creator = fmt.Sprintf("UP 作者 %02d", i+1)
 	}
 	return cards
+}
+
+func visualCardLabel(card catalog.Summary) string {
+	return fmt.Sprintf("%s · %s · %s", card.Title, card.Creator, format.Clock(card.Duration))
 }
 
 func visualFixture(t *testing.T, page string, size image.Point) *gui.Tester {
@@ -118,8 +124,7 @@ func checkVisualLayout(t *testing.T, ui *gui.Tester, page string, size image.Poi
 	switch page {
 	case "browse":
 		for _, card := range visualCards() {
-			label := fmt.Sprintf("%s · %s · %s", card.Title, card.Creator, format.Clock(card.Duration))
-			if err := auditCardText(ui, img, label, card); err != nil {
+			if err := auditCardText(ui, img, visualCardLabel(card), card); err != nil {
 				t.Error(err)
 			}
 		}

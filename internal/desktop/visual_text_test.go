@@ -41,24 +41,37 @@ func auditCardText(ui *gui.Tester, img *image.RGBA, label string, card catalog.S
 	if !title.Intersect(author).Empty() {
 		return fmt.Errorf("%q title %v overlaps author %v", label, title, author)
 	}
+	// Measure the same strings without container clips on this host. Font
+	// fallback can reserve space for missing glyphs without painting them.
+	reference := gui.NewTester(func() {
+		gui.Column().Style(basic.ContentBackground).Children(func() {
+			basic.Text(card.Title, basic.VideoTitle)
+			basic.Text(card.Creator, basic.Caption)
+		})
+	}, 320, 80)
+	defer reference.Close()
+	unclipped := reference.Image()
 	for _, text := range []struct {
 		name string
 		box  gui.Rect
-		min  image.Point
 	}{
-		// Each fixture line has two CJK characters and two digits. Allow
-		// several pixels of font and raster variation at the two text sizes.
-		{card.Title, title, image.Pt(40, 10)},
-		{card.Creator, author, image.Pt(32, 8)},
+		{card.Title, title},
+		{card.Creator, author},
 	} {
 		r := text.box
 		visible := button.Bounds.Intersect(r)
 		if visible.Empty() || r.W-visible.W > .01 || r.H-visible.H > .01 {
 			return fmt.Errorf("%q outside card %v: %v", text.name, button.Bounds, r)
 		}
+		box, ok := reference.Find(text.name)
+		want := textInk(unclipped, box)
+		if !ok || want.Empty() {
+			return fmt.Errorf("no reference ink for %q", text.name)
+		}
 		ink := textInk(img, r)
-		if ink.Dx() < text.min.X || ink.Dy() < text.min.Y {
-			return fmt.Errorf("%q missing or clipped: ink %v in %v", text.name, ink, r)
+		// Fractional placement and antialiasing can move either edge a pixel.
+		if ink.Empty() || ink.Dx()+2 < want.Dx() || ink.Dy()+2 < want.Dy() {
+			return fmt.Errorf("%q missing or clipped: ink %v in %v, unclipped size %v", text.name, ink, r, want.Size())
 		}
 	}
 	return nil
@@ -79,20 +92,27 @@ func textInk(img *image.RGBA, box gui.Rect) image.Rectangle {
 }
 
 func TestVisualAuditCardText(t *testing.T) {
-	card := visualCards()[0]
-	const label = "推荐 01 · 作者 01 · 00:30"
+	normal := visualCards()[0]
+	// Reproduce the narrow ink of a digits-only fallback even on CJK hosts.
+	narrow := normal
+	narrow.Title, narrow.Creator = "01", "02"
 	for _, tc := range []struct {
 		name                   string
+		card                   catalog.Summary
 		title                  bool
 		authorWidth, authorTop float32
 		want                   string
 	}{
-		{"intact", true, 120, 40, ""},
-		{"missing title", false, 120, 40, "missing title"},
-		{"clipped author", true, 18, 40, "missing or clipped"},
-		{"overlap", true, 120, 12, "overlaps"},
+		{"intact", normal, true, 120, 40, ""},
+		{"narrow intact", narrow, true, 120, 40, ""},
+		{"narrow clipped", narrow, true, 6, 40, "missing or clipped"},
+		{"missing title", normal, false, 120, 40, "missing title"},
+		{"clipped author", normal, true, 18, 40, "missing or clipped"},
+		{"overlap", normal, true, 120, 12, "overlaps"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			card := tc.card
+			label := visualCardLabel(card)
 			ui := gui.NewTester(func() {
 				basic.Action(basic.Card).Label(label).Style(style.Size(180, 80), basic.ContentBackground).Children(func() {
 					if tc.title {
