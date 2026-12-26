@@ -57,7 +57,7 @@ func (c continuation) render(width float32, disabled bool) {
 	if c.paused {
 		return // Retain the footer's fixed extent while a replacement is pending or failed.
 	}
-	gui.Row().Key("browse-footer").Style(style.Width(width), style.Height(54), style.Align(style.Center), style.Justify(style.Center), style.Gap(12)).Children(func() {
+	gui.Row().Key("browse-footer").Style(style.Width(width), style.Height(32), style.Align(style.Center), style.Justify(style.Center), style.Gap(12)).Children(func() {
 		switch {
 		case c.loading:
 			basic.LoadingLabel("正在加载更多…")

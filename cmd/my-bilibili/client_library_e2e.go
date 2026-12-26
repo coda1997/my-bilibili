@@ -94,7 +94,14 @@ func (s *syntheticClientRoutes) syntheticLibrary(req *http.Request) (*http.Respo
 		return syntheticEnvelope(map[string]any{"count": 2, "list": folders})
 	}
 	first, count := 1, 8
-	if q.Has("offset") || q.Has("max") {
+	nextOffset := "9001"
+	switch q.Get("offset") {
+	case "9001":
+		first, count, nextOffset = 9, 4, "9002"
+	case "9002":
+		first, count, nextOffset = 13, 4, ""
+	}
+	if q.Has("max") {
 		first, count = 9, 4
 	}
 	var videos []int
@@ -132,7 +139,7 @@ func (s *syntheticClientRoutes) syntheticLibrary(req *http.Request) (*http.Respo
 		switch path {
 		case "/x/polymer/web-dynamic/v1/feed/all":
 			key = "items"
-			data["has_more"], data["offset"] = first == 1, "9001"
+			data["has_more"], data["offset"] = nextOffset != "", nextOffset
 			archive := map[string]any{"bvid": syntheticBV(n), "title": title, "cover": pic, "duration_text": "00:30"}
 			modules := map[string]any{"module_author": owner, "module_dynamic": map[string]any{"major": map[string]any{"archive": archive}}}
 			rows = append(rows, map[string]any{"type": "DYNAMIC_TYPE_AV", "modules": modules})

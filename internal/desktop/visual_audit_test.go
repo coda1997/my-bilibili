@@ -161,6 +161,15 @@ func TestVisualLayout(t *testing.T) {
 	}
 }
 
+func TestBrowseFooterClearance(t *testing.T) {
+	ui := visualFixture(t, "browse", image.Pt(800, 600))
+	footer, ok := ui.Find("已显示全部视频")
+	// Leave room for a 20pt line even on hosts with shorter font metrics.
+	if !ok || footer.Y+max(footer.H, 20) > 600-4 {
+		t.Fatalf("insufficient clearance below the browse footer: %v", footer)
+	}
+}
+
 func checkVisualLayout(t *testing.T, ui *gui.Tester, page string, size image.Point, img *image.RGBA) {
 	if page == "comments" {
 		checkReaction(t, ui, img, "已赞 7", "7", true)

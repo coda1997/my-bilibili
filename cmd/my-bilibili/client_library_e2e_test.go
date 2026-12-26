@@ -4,6 +4,7 @@ package main
 
 import (
 	"net/http"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -86,8 +87,12 @@ func TestLibrarySignedInBrowseResumeAndBack(t *testing.T) {
 			return l.pending == nil && l.page != nil && len(l.page.Videos) == 12
 		})
 		l := &c.group.library
-		if l.section != section || l.page.Videos[0].ID != "BV0000000001" || l.page.Videos[8].ID != "BV0000000009" || l.page.Next.Section != 0 {
-			t.Fatal("append lost order or retained the cursor")
+		var next catalog.LibraryRequest
+		if section == catalog.Following {
+			next = catalog.LibraryRequest{Section: section, Offset: "9002"}
+		}
+		if l.section != section || l.page.Videos[0].ID != "BV0000000001" || l.page.Videos[8].ID != "BV0000000009" || l.page.Next != next {
+			t.Fatal("append lost order or returned the wrong cursor", l.page.Next)
 		}
 	}
 	loaded := func(section catalog.LibrarySection, first catalog.VideoID) {
@@ -108,6 +113,25 @@ func TestLibrarySignedInBrowseResumeAndBack(t *testing.T) {
 	click("关注动态")
 	loaded(catalog.Following, "BV0000000001")
 	appendVideos(catalog.Following, "关注动态列表")
+	l := &c.group.library
+	videos, next := slices.Clone(l.page.Videos), l.page.Next
+	const followingCard = "原创测试视频 09 · 测试 UP 主 · 00:30"
+	position, ok := ui.Find(followingCard)
+	if !ok {
+		t.Fatal("missing appended Following card")
+	}
+	l.accepted = time.Now().Add(-3 * time.Minute)
+	click("我的收藏")
+	loaded(catalog.Favorites, "BV0000000001")
+	reads := c.config.metrics.api.snapshot().calls
+	click("关注动态")
+	loaded(catalog.Following, "BV0000000001")
+	if c.config.metrics.api.snapshot().calls != reads || !slices.Equal(l.page.Videos, videos) || l.page.Next != next {
+		t.Fatal("returning to expired Following reloaded or lost the accumulated videos or cursor")
+	}
+	if after, ok := ui.Find(followingCard); !ok || after != position {
+		t.Fatal("returning to expired Following moved the appended card", position, after)
+	}
 	click("刷新")
 	loaded(catalog.Following, "BV0000000001")
 	if len(c.group.library.page.Videos) != 8 || !ui.HasText("原创测试视频 01") {
