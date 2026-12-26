@@ -29,6 +29,12 @@ write scopes.
 - Verification, race/e2e tests, cross-compilation, and macOS native smoke:
   [`verify-my-bilibili`](.agents/skills/verify-my-bilibili/SKILL.md) and
   [testing](docs/testing.md).
+- Headless UI interaction, geometry, snapshots and MyGo vet:
+  [`verify-ui`](.agents/skills/verify-ui/SKILL.md).
+- Offline transport, account, catalog, fakebili and probe contracts:
+  [`verify-bilibili-protocol`](.agents/skills/verify-bilibili-protocol/SKILL.md).
+- Playback, mpv, danmaku and continuation:
+  [`verify-playback`](.agents/skills/verify-playback/SKILL.md).
 
 ## Coding conventions
 

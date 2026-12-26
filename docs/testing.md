@@ -46,7 +46,38 @@ from `go.mod`, runs `go mod download` even on cache misses, then checks
 fetch additional dependencies needed for offline checks. Setup does not
 replace verification of the changed checkout.
 
+## Focused verification
+
+From the checkout root, choose a domain for each affected behavior. The
+[umbrella skill](../.agents/skills/verify-my-bilibili/SKILL.md) routes to:
+
+| Offline command | Coverage and troubleshooting |
+| --- | --- |
+| `go run ./cmd/dev verify --domain ui` | [verify-ui](../.agents/skills/verify-ui/SKILL.md): desktop interaction and geometry, tagged client tests, pinned MyGo vet |
+| `go run ./cmd/dev verify --domain protocol` | [verify-bilibili-protocol](../.agents/skills/verify-bilibili-protocol/SKILL.md): Bilibili adapters, account, catalog, probe tests and tagged fakebili integration |
+| `go run ./cmd/dev verify --domain playback` | [verify-playback](../.agents/skills/verify-playback/SKILL.md): player state and controls, mpv adapter, history, danmaku and tagged client tests |
+
+Tests are uncached. Add `--race` to a focused run for race detection.
+The runner uses the local toolchain with `GOWORK=off` and `GOPROXY=off`;
+populate the module cache first, including MyGo CLI dependencies. It does
+not launch live probes, access Keychain or run native smoke stages.
+
+Use `--json` for a single stdout object containing `domain` and ordered
+`steps`. Each step has `name`, `command`, `status` (`pass` or `fail`) and
+`duration_ms`. A failure includes a short `output` tail, stops the run and
+returns nonzero. Rerun the failing command directly for full diagnostics.
+Argument errors go to stderr.
+
+For `ui`, `cloud` or `all`, `--snapshot-dir /absolute/path` creates the
+directory if needed and sets `BILI_UI_SNAPSHOT_DIR` for desktop tests.
+Use a fresh directory and inspect the PNGs when the checkout includes a
+snapshot producer; the flag alone does not guarantee images.
+
 ## Cloud Linux verification
+
+Run `go run ./cmd/dev verify --domain cloud` (`all` is an alias) for the
+complete gate below. Both always enable race detection for host tests.
+Focused verification alone is not the cloud gate.
 
 Use cloud Linux (Ubuntu) for deterministic verification and a local Mac for
 [native checks](#native-macos-client-checks). After focused tests, run **all**
