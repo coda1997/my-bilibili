@@ -427,6 +427,13 @@ retain Git credentials. Cross-compilation verifies build and vet compatibility
 only; macOS runtime, race, Chinese font, and native client checks still require
 an actual Mac.
 
+- Foundation restores Go modules and build outputs in two-day UTC windows.
+  A miss falls back to the latest Foundation snapshot for the same runner
+  platform, Go version and `go.mod`/`go.sum` digest. Only a successful push to
+  protected `master` can save a missing window, after evidence upload. This
+  refreshes active build entries before Go trims old files from an immutable
+  snapshot. After a long idle period the first build may still be cold.
+  PRs and manual runs only restore; tests always run with `-count=1`.
 - Every Go package and active spec is checked, but the CI run recorder is
   hardcoded to `specs/0001-foundation`. Feature-specific evidence selection is
   not implemented. Record feature AC evidence separately; do not claim that
