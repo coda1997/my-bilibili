@@ -13,7 +13,12 @@ import (
 	"my-bilibili/internal/playback"
 )
 
-const maxStart = time.Duration(1<<63-1) - 16*time.Second
+const (
+	minSpeed       = .5
+	scrollLifetime = 16 * time.Second
+	maxLifetime    = time.Duration(float64(scrollLifetime) / minSpeed)
+	maxStart       = math.MaxInt64 - maxLifetime
+)
 
 type indexedEntry struct {
 	Entry
@@ -143,7 +148,7 @@ func normalize(text string) string {
 func (settings Settings) Validate() error {
 	if !finite(settings.Opacity) || settings.Opacity < 0 || settings.Opacity > 1 ||
 		!finite(settings.FontSize) || settings.FontSize < 16 || settings.FontSize > 40 ||
-		!finite(settings.Speed) || settings.Speed < .5 || settings.Speed > 2 {
+		!finite(settings.Speed) || settings.Speed < minSpeed || settings.Speed > 2 {
 		return Invalid
 	}
 	return nil
@@ -242,7 +247,7 @@ func (t *Timeline) buildSchedule(lanes int, width float64) *schedule {
 			s.overflow++
 			continue
 		}
-		lifetime := 8 * time.Second
+		lifetime := scrollLifetime
 		if e.Mode == FixedTop || e.Mode == FixedBottom {
 			lifetime = 4 * time.Second
 		}

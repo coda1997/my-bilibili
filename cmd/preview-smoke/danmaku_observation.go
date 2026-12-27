@@ -34,7 +34,7 @@ func sameDanmakuWindow(a, b observed) bool {
 func danmakuLife(mode danmaku.Mode, speed float64) time.Duration {
 	life := 4 * time.Second
 	if mode == danmaku.ScrollRTL || mode == danmaku.ScrollLTR {
-		life = 8 * time.Second
+		life = 16 * time.Second
 	}
 	return time.Duration(float64(life) / speed)
 }

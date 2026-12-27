@@ -15,7 +15,7 @@ import (
 )
 
 const loadTimeout = 10 * time.Second
-const previousOverlap = 16 * time.Second
+const initialPrefetchDelay = 16 * time.Second
 
 type segmentSlot struct {
 	index     int
@@ -158,7 +158,12 @@ func (l *Loader) windowAt(position time.Duration) {
 	count := int((l.duration-1)/SegmentDuration) + 1
 	current := min(int(position/SegmentDuration)+1, count)
 	neighbor := current + 1
-	if position-time.Duration(current-1)*SegmentDuration < previousOverlap {
+	overlap := maxLifetime
+	if current == 1 {
+		// No previous comments to retain; keep the initial prefetch timing.
+		overlap = initialPrefetchDelay
+	}
+	if position-time.Duration(current-1)*SegmentDuration < overlap {
 		neighbor = current - 1
 	}
 	if neighbor < 1 || neighbor > count {

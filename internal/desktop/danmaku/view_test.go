@@ -180,10 +180,10 @@ func TestMeasuredGeometryAndMediaTime(t *testing.T) {
 		w, height := layout.Width, layout.Height
 		progress, x := .5, (400-float64(w))/2
 		if item.Mode == danmaku.ScrollRTL {
-			progress, x = .25, 400-.25*(400+float64(w))
+			progress, x = .125, 400-.125*(400+float64(w))
 		}
 		if item.Mode == danmaku.ScrollLTR {
-			progress, x = .25, -float64(w)+.25*(400+float64(w))
+			progress, x = .125, -float64(w)+.125*(400+float64(w))
 		}
 		want := ItemState{Index: i, Mode: entries[i].Mode, Lane: wantLanes[i], Progress: progress, X: x, Y: wantTops[i] + (34-float64(height))/2, Width: float64(w), Height: float64(height)}
 		if item != want {
@@ -302,7 +302,7 @@ func TestActiveLayoutReuseEvictionAndRetirement(t *testing.T) {
 	entries := make([]danmaku.Entry, 40)
 	for i := range entries {
 		entries[i] = comment(danmaku.ScrollRTL, fmt.Sprintf("interval %d", i))
-		entries[i].At = time.Duration(i) * 9 * time.Second
+		entries[i].At = time.Duration(i) * 17 * time.Second
 	}
 	v := installed(t, entries)
 	shapes := 0
@@ -318,7 +318,7 @@ func TestActiveLayoutReuseEvictionAndRetirement(t *testing.T) {
 			t.Fatalf("interval %d retained %d layouts, reported %d, shaped %d", i, len(v.layouts), v.State().Layouts, shapes)
 		}
 	}
-	v.prepare(paused(400*time.Second), 400, 272)
+	v.prepare(paused(entries[len(entries)-1].At+16*time.Second), 400, 272)
 	if len(v.layouts) != 0 || v.State().Active != 0 {
 		t.Fatal("inactive layouts were retained")
 	}
@@ -601,7 +601,7 @@ func TestOccludedClockDropsOldLayoutsAndResumes(t *testing.T) {
 	for i := range 10 {
 		for range 8 {
 			entry := comment(danmaku.ScrollRTL, "滚动")
-			entry.At = time.Duration(i) * 8 * time.Second
+			entry.At = time.Duration(i) * 16 * time.Second
 			entries = append(entries, entry)
 		}
 	}
@@ -611,7 +611,7 @@ func TestOccludedClockDropsOldLayoutsAndResumes(t *testing.T) {
 	h.snapshot.State, h.snapshot.Position = playback.Playing, 0
 	h.refresh()
 	// An occluded window can continue to receive samples without a display tick.
-	for range 800 {
+	for range 1600 {
 		h.snapshot.Position += 80 * time.Millisecond
 		v.Refresh(h.snapshot, h.width, h.height)
 		if len(v.mount.frame.items) > 2*danmaku.MaxLanes {
@@ -626,14 +626,14 @@ func TestOccludedClockDropsOldLayoutsAndResumes(t *testing.T) {
 
 func TestClockRetiresOutgoingScrollAtDisplayBoundary(t *testing.T) {
 	entries := []danmaku.Entry{comment(danmaku.ScrollRTL, "退场"), comment(danmaku.ScrollLTR, "入场")}
-	entries[1].At = 8 * time.Second
+	entries[1].At = 16 * time.Second
 	v := installed(t, entries)
 	h := newHarness(v, 480, 34)
 	defer h.ui.Close()
 	h.snapshot.State = playback.Playing
-	h.snapshot.Position = 7960 * time.Millisecond
+	h.snapshot.Position = entries[1].At - 40*time.Millisecond
 	h.refresh()
-	h.snapshot.Position = 8040 * time.Millisecond
+	h.snapshot.Position = entries[1].At + 40*time.Millisecond
 	h.refresh()
 	if s := v.State(); len(s.Items) != 1 || s.Items[0].Index != 1 {
 		t.Fatal("observation must still reflect the confirmed sample")
@@ -658,7 +658,7 @@ func TestClockRetiresOutgoingScrollAtDisplayBoundary(t *testing.T) {
 
 func TestSharedLaneGuardsActualGlyphWidthAndCachesRejection(t *testing.T) {
 	entries := []danmaku.Entry{comment(danmaku.ScrollRTL, "先"), comment(danmaku.ScrollRTL, "后")}
-	entries[1].At = time.Second
+	entries[1].At = 2 * time.Second
 	v := installed(t, entries)
 	calls := 0
 	v.shape = func(window *gui.Context, text string, font gui.Font) shapedText {
@@ -700,8 +700,8 @@ func TestNewScrollUsesSamePaintTimeAsExistingScroll(t *testing.T) {
 				continue
 			}
 			first, second := v.mount.frame.items[0], v.mount.frame.items[1]
-			at := float64(h.width-first.x) / float64(h.width+first.layout.Width) * 8
-			other := float64(second.x+second.layout.Width) / float64(h.width+second.layout.Width) * 8
+			at := float64(h.width-first.x) / float64(h.width+first.layout.Width) * 16
+			other := float64(second.x+second.layout.Width) / float64(h.width+second.layout.Width) * 16
 			want := max(0, at-entries[1].At.Seconds())
 			if math.Abs(other-want) > .00001 || at > h.snapshot.Position.Seconds()+.00001 {
 				t.Fatalf("scroll times %f and %f disagree at sample %v", at, other, h.snapshot.Position)
@@ -732,7 +732,7 @@ func TestScrollingPaintKeepsPaceAcrossUnevenSamples(t *testing.T) {
 				}
 				h.ui.Frame()
 				for i, item := range v.mount.frame.items {
-					want := (float64(h.width) + v.state.Items[i].Width) * rate * 0.016 / 8
+					want := (float64(h.width) + v.state.Items[i].Width) * rate * 0.016 / 16
 					if i == 0 {
 						want = -want
 					}
