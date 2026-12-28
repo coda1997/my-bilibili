@@ -350,7 +350,15 @@ func (v *View) player(width, height float32, fullscreen, partsMenu bool) {
 		video.Style(basic.TheaterFrame(viewport, origin, mount.progress))
 	}
 	if v.ClosePicture != nil {
-		video.DragWindow().OnHover(func(inside bool) {
+		// A focusable element cannot itself be a native drag handle.
+		gui.Effect(func() { video.TabStop(!mount.visible.Get()) })
+		gui.Watch(func() bool {
+			return video.FocusVisible() || !video.Focused() && video.FocusWithin()
+		}, func(held, _ bool) {
+			v.controlsHeld = held
+			mount.visible.Set(v.overlayVisible(mount.current.Peek().State))
+		})
+		video.OnHover(func(inside bool) {
 			mount.hovered = inside
 			mount.visible.Set(v.overlayVisible(mount.current.Peek().State))
 		})
@@ -401,6 +409,7 @@ func (v *View) player(width, height float32, fullscreen, partsMenu bool) {
 			})
 		})
 		if v.ClosePicture != nil {
+			gui.Box().DragWindow().Style(style.Position(style.Absolute), style.Width(width), style.Height(height))
 			v.pictureControls(width)
 			return
 		}

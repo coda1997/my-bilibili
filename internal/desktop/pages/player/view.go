@@ -210,7 +210,7 @@ func (v *View) ToggleDanmaku() {
 
 func (v *View) overlayVisible(s app.State) bool {
 	if v.ClosePicture != nil {
-		return v.mount.hovered || v.seek.pressed || v.volume.pressed
+		return v.mount.hovered || v.controlsHeld || v.seek.pressed || v.volume.pressed
 	}
 	if v.RealContent && s.PlaybackPart == "" && (s.DetailPhase == app.DetailInitial || s.DetailPhase == app.DetailLoading) {
 		return false

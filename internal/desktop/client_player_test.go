@@ -55,6 +55,41 @@ func TestPictureBrowsingAndKeyboardReturn(t *testing.T) {
 	}
 }
 
+func TestFloatingPictureKeyboardControls(t *testing.T) {
+	for _, scenario := range []string{"keyboard-only", "pointer-leaves"} {
+		t.Run(scenario, func(t *testing.T) {
+			h := newRealHarness(t)
+			h.view = h.view.FloatingView(func() {}, func() {})
+			h.ui = gui.NewTester(h.view.RenderFloating, 288, 162)
+			defer h.ui.Close()
+			if scenario == "pointer-leaves" {
+				h.ui.MoveTo(gui.Point{X: 80, Y: 32})
+			} else {
+				h.ui.Key(0, gui.KeyTab)
+			}
+			h.ui.Advance(300 * time.Millisecond)
+			if _, ok := h.ui.AccessNamed("播放进度"); !ok {
+				t.Fatal("Tab did not reveal the controls")
+			}
+			h.ui.Key(0, gui.KeyTab)
+			h.ui.MoveTo(gui.Point{X: -1, Y: -1})
+			h.view.Refresh()
+			h.ui.Advance(350 * time.Millisecond)
+			if !h.ui.Focused("播放进度") {
+				t.Fatal("seek slider lost keyboard focus")
+			}
+			h.ui.Key(0, gui.KeyTab)
+			h.view.Refresh()
+			h.ui.Advance(350 * time.Millisecond)
+			if !h.ui.Focused("播放") {
+				t.Fatal("Tab did not move to the playback button")
+			}
+			h.ui.Key(0, gui.KeyEnter)
+			wantCalls(t, h, playertest.Call{Name: "toggle"})
+		})
+	}
+}
+
 func TestFloatingPictureControls(t *testing.T) {
 	h := newRealHarness(t)
 	var restores, closes int

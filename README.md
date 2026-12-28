@@ -46,9 +46,10 @@ restores a saved session from Keychain. To sign in by QR code, open **账号**.
   after P1. No sign-in is required to copy a link.
 - Select **画中画** or press **P** to keep watching while browsing. Drag the
   picture to move it or resize from an edge. The panel remembers its position
-  and size. Hover for playback, seeking, volume and danmaku controls. Press
-  **P** or choose **回到主窗口** to return without reloading. Closing the panel
-  stops playback. Opening another video replaces it in the main window.
+  and size. Hover or press **Tab** in the panel to reveal playback, seeking,
+  volume and danmaku controls. Press **P** or choose **回到主窗口** to return
+  without reloading. Closing the panel stops playback. Opening another video
+  replaces it in the main window.
 - Sign in to toggle **点赞**, choose one or two coins with **投币**, or confirm
   **一键三连** to like, coin and favorite together. Coins cannot be refunded.
   The player checks your account after each change. **重新核对** only reads

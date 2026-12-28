@@ -50,7 +50,8 @@ func (v *View) pictureControls(width float32) {
 	})
 	basic.MediaControls(mount.visible, func(bar gui.Element) {
 		mount.controls = bar
-		bar.Style(style.Left(6), style.Bottom(6), style.Width(width-12), style.Padding(2, 8, 6, 8), basic.MediaBackground)
+		// A mouse press alone should not pin the controls after hover ends.
+		bar.KeepFocus().Style(style.Left(6), style.Bottom(6), style.Width(width-12), style.Padding(2, 8, 6, 8), basic.MediaBackground)
 		basic.Surface(bar, basic.MediaOverlay)
 		bar.Children(func() {
 			gui.DynamicOn(func() uint64 { return current.Get().Playback.Generation }, func(uint64) {
