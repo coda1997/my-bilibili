@@ -16,10 +16,11 @@ const libraryLimit = 500
 // Keep one accumulated snapshot per section and one library worker per scope.
 type clientLibrary struct {
 	libraryPosition
-	positions map[catalog.LibrarySection]libraryPosition
-	hidden    bool
-	section   catalog.LibrarySection
-	pending   *libraryRead
+	positions    map[catalog.LibrarySection]libraryPosition
+	hidden       bool
+	historyDirty bool
+	section      catalog.LibrarySection
+	pending      *libraryRead
 }
 
 type libraryPosition struct {
@@ -118,9 +119,14 @@ func (a *clientApplication) syncLibrary(g *clientScope) {
 		a.shell.SetLibrary(browse.State{})
 		return
 	}
-	// A pending report may change both the resume target and the page order.
-	// Wait for the worker without blocking navigation or using local progress.
+	// Closing the panel can queue a final report without leaving history.
+	// The visible snapshot belongs to the browsing visit, not the panel.
+	readingHistory := section == catalog.CloudHistory && l.section == section && l.page != nil && !l.hidden
 	if section == catalog.CloudHistory && g.cloud != nil && g.cloud.writing.Load() {
+		if readingHistory {
+			a.shell.SetLibrary(browse.State{Section: section, Page: l.page, Generation: l.generation, Capped: l.capped, Loading: true, Covers: scopeCoverView{g}})
+			return
+		}
 		l.cancelRead()
 		a.shell.SetLibrary(browse.State{Section: section, Loading: true})
 		return
@@ -130,8 +136,24 @@ func (a *clientApplication) syncLibrary(g *clientScope) {
 		delete(l.positions, catalog.CloudHistory)
 		if l.section == catalog.CloudHistory {
 			l.cancelRead()
-			l.libraryPosition = libraryPosition{}
+			l.historyDirty = true
+			if readingHistory {
+				// Keep the visible rows and scroll generation across heartbeats,
+				// but never append using a cursor from the old ordering.
+				if l.page.Next.Section != 0 {
+					snapshot := *l.page
+					snapshot.Next = catalog.LibraryRequest{}
+					l.page = &snapshot
+				}
+				if l.failed != nil && l.failed.mode == libraryAppend {
+					l.failed = nil
+				}
+			}
 		}
+	}
+	if l.historyDirty && !readingHistory {
+		l.cancelRead()
+		l.libraryPosition, l.historyDirty = libraryPosition{}, false
 	}
 	if section == 0 || l.section != section {
 		l.cancelRead()
@@ -258,6 +280,7 @@ func (l *clientLibrary) accept(r *libraryRead) {
 		}
 	}
 	l.page, l.failed, l.accepted = &page, nil, time.Now()
+	l.historyDirty = false
 }
 
 func (a *clientApplication) libraryAction(state browse.State, action browse.Action) error {
@@ -309,6 +332,11 @@ func (a *clientApplication) libraryAction(state browse.State, action browse.Acti
 	case action.Video != "" && page != nil:
 		for _, v := range page.Videos {
 			if v.ID == action.Video {
+				if p := a.picture; state.Section == catalog.CloudHistory && p != nil && p.window != nil &&
+					!p.closed && p.video.session.State().Video.ID == v.ID {
+					a.finishPicture(p, true)
+					return nil
+				}
 				entry := catalog.Entry{Kind: catalog.BVEntry, ID: string(v.ID)}
 				if state.Section == catalog.Favorites || state.Section == catalog.Following {
 					return a.core.OpenEntry(entry)

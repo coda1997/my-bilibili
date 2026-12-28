@@ -53,10 +53,33 @@ func (v *View) menuButton(key string, label func() string) gui.Element {
 	return v.PlaybackButton(basic.MediaButton(key, label))
 }
 
-func (v *View) transport(width float32, partsMenu bool) {
+func (v *View) playButton(disabled func() bool) {
 	current := v.mount.current
 	videoPressed := v.mount.videoPressed
+	toggle := func() string {
+		frame := current.Get()
+		if frame.AwaitingNextVideo {
+			return "取消连播"
+		}
+		if frame.DesiredPlaying {
+			return v.words("Pause", "暂停")
+		}
+		if v.RealContent && frame.Playback.State == playback.Ended {
+			return "重新播放"
+		}
+		return v.words("Play", "播放")
+	}
+	v.transportIcon("play-toggle", toggle, func() *gui.SVG {
+		if current.Get().DesiredPlaying || current.Get().AwaitingNextVideo {
+			return basic.PauseIcon
+		}
+		return basic.PlayIcon
+	}).Style(basic.MediaPress(videoPressed)).Tooltip(v.words("Play or pause (Space)", "播放或暂停（空格）")).
+		Disabled(disabled).OnClick(func() { v.TogglePlayback() })
+}
 
+func (v *View) transport(width float32, partsMenu bool) {
+	current := v.mount.current
 	disabled := func() bool { return !Usable(current.Get().State) }
 	closing := func() bool { return Closed(current.Get().State) }
 	multiPart := func() bool { return !v.RealContent || len(current.Get().Video.Parts) > 1 }
@@ -69,26 +92,7 @@ func (v *View) transport(width float32, partsMenu bool) {
 		}
 	}
 	row.Children(func() {
-		toggle := func() string {
-			frame := current.Get()
-			if frame.AwaitingNextVideo {
-				return "取消连播"
-			}
-			if frame.DesiredPlaying {
-				return v.words("Pause", "暂停")
-			}
-			if v.RealContent && frame.Playback.State == playback.Ended {
-				return "重新播放"
-			}
-			return v.words("Play", "播放")
-		}
-		v.transportIcon("play-toggle", toggle, func() *gui.SVG {
-			if current.Get().DesiredPlaying || current.Get().AwaitingNextVideo {
-				return basic.PauseIcon
-			}
-			return basic.PlayIcon
-		}).Style(basic.MediaPress(videoPressed)).Tooltip(v.words("Play or pause (Space)", "播放或暂停（空格）")).
-			Disabled(disabled).OnClick(func() { v.TogglePlayback() })
+		v.playButton(disabled)
 		gui.Show(multiPart, func() {
 			nextDisabled := func() bool {
 				frame := current.Get()
@@ -144,27 +148,11 @@ func (v *View) transport(width float32, partsMenu bool) {
 			v.danmakuMenu(current, closing)
 			v.quality(width < 800)
 		}
-		mute := func() string {
-			if current.Get().Volume == 0 {
-				return v.words("Unmute", "恢复音量")
-			}
-			return v.words("Mute", "静音")
+		v.volumeControl(min(80, max(48, width-540)), disabled)
+		if v.PictureInPicture != nil {
+			v.transportIcon("picture-toggle", func() string { return "画中画" }, func() *gui.SVG { return basic.PictureIcon }).
+				Tooltip("画中画（P）").Disabled(func() bool { return !CanFloat(current.Get().State) }).OnClick(v.PictureInPicture)
 		}
-		gui.Row().Style(style.Align(style.Center), style.Gap(3), style.Shrink(0)).Children(func() {
-			v.transportIcon("mute-toggle", mute, func() *gui.SVG {
-				if current.Get().Volume == 0 {
-					return basic.MuteIcon
-				}
-				return basic.VolumeIcon
-			}).Tooltip(v.words("Mute or restore volume (M)", "静音或恢复音量（M）")).
-				Disabled(disabled).OnClick(func() { v.ToggleMute() })
-			basic.Slider(v.volume.value, 0, 1, .05).Key("volume-slider").Style(style.Width(min(80, max(48, width-540))), style.MinWidth(48), style.Height(28)).Label(v.words("Volume", "音量")).
-				Disabled(disabled).OnPointer(v.volume.capture).OnChange(func() {
-				if Usable(current.Peek().State) {
-					v.action(func() error { return v.Player.SetVolume(v.volume.value.Peek()) })
-				}
-			})
-		})
 		full := v.words("Fullscreen", "全屏")
 		if current.Peek().full {
 			full = v.words("Exit full", "退出全屏")
@@ -211,6 +199,31 @@ func (v *View) transport(width float32, partsMenu bool) {
 				frame := current.Get()
 				return "请求画质：" + qualityName(frame.State, frame.SelectedQuality)
 			}).Key("selected-quality").Style(basic.Footnote, basic.OnMedia)
+		})
+	})
+}
+
+func (v *View) volumeControl(width float32, disabled func() bool) {
+	current := v.mount.current
+	mute := func() string {
+		if current.Get().Volume == 0 {
+			return v.words("Unmute", "恢复音量")
+		}
+		return v.words("Mute", "静音")
+	}
+	gui.Row().Style(style.Align(style.Center), style.Gap(3), style.Shrink(0)).Children(func() {
+		v.transportIcon("mute-toggle", mute, func() *gui.SVG {
+			if current.Get().Volume == 0 {
+				return basic.MuteIcon
+			}
+			return basic.VolumeIcon
+		}).Tooltip(v.words("Mute or restore volume (M)", "静音或恢复音量（M）")).
+			Disabled(disabled).OnClick(func() { v.ToggleMute() })
+		basic.Slider(v.volume.value, 0, 1, .05).Key("volume-slider").Style(style.Width(width), style.MinWidth(48), style.Height(28)).Label(v.words("Volume", "音量")).
+			Disabled(disabled).OnPointer(v.volume.capture).OnChange(func() {
+			if Usable(current.Peek().State) {
+				v.action(func() error { return v.Player.SetVolume(v.volume.value.Peek()) })
+			}
 		})
 	})
 }

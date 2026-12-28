@@ -148,7 +148,7 @@ func hostAPI(name, member string) bool {
 	case "Dynamic", "DynamicOn", "Effect", "For", "Frame", "FrameLoop", "Memo", "NewMemo", "NewMemoFunc",
 		"NewSignal", "NewSignalFunc", "OnCleanup", "OnFrame", "Show", "Signal", "StringValue", "Watch":
 		return true
-	case "KeyBack", "KeyD", "KeyDown", "KeyEscape", "KeyF", "KeyLeft", "KeyM", "KeyRight", "KeySpace", "KeyT", "KeyUp":
+	case "KeyBack", "KeyD", "KeyDown", "KeyEscape", "KeyF", "KeyLeft", "KeyM", "KeyP", "KeyRight", "KeySpace", "KeyT", "KeyUp":
 		return true
 	case "FocusOptions", "InputEvent", "InputPointerDown", "Key", "KeyEvent", "PointerEvent", "PointerCancel", "PointerPress",
 		"PointerRelease", "Shortcut", "Super", "PopupMenu", "RoleButton", "RoleGroup", "RoleImage", "RoleTab":

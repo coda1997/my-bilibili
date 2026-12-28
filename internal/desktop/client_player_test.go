@@ -2,6 +2,9 @@ package desktop
 
 import (
 	"errors"
+	"image"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -11,8 +14,142 @@ import (
 	"my-bilibili/internal/catalog"
 	danmakuview "my-bilibili/internal/desktop/danmaku"
 	"my-bilibili/internal/desktop/internal/playertest"
+	"my-bilibili/internal/desktop/pages/browse"
 	playerview "my-bilibili/internal/desktop/pages/player"
 )
+
+func TestPictureBrowsingAndKeyboardReturn(t *testing.T) {
+	h := newClientHarness(t, 1120, 760)
+	defer h.ui.Close()
+	h.client.LibraryAction = func(browse.State, browse.Action) error { return nil }
+	h.client.SetRecommendations(liveGridCards(1), shellCovers{}, nil)
+	h.ui.Frame()
+	id := h.openPlayer(h.view)
+	if !h.client.FloatPlayer(id, func() { h.client.RestorePlayer(id, h.view) }) {
+		t.Fatal("failed to float the active video")
+	}
+	h.ui.Frame()
+	for _, route := range []string{"我的收藏", "历史", "推荐", "视频搜索"} {
+		click(t, h.harness, route)
+		if h.client.PlayerVisible() || !h.client.matches(id) || h.client.CommandState(Back).Enabled {
+			t.Fatalf("%s suspended or discarded the floating video", route)
+		}
+	}
+	h.ui.Key(0, gui.KeyP)
+	if h.client.PlayerVisible() {
+		t.Fatal("typing P into search took over the main window")
+	}
+	h.ui.Key(0, gui.KeyEscape)
+	h.client.ShowCreator(42, nil)
+	h.ui.Frame()
+	visit := h.client.ActiveCreator()
+	h.ui.Key(0, gui.KeyP)
+	h.ui.Frame()
+	if !h.client.PlayerVisible() || !h.client.matches(id) {
+		t.Fatal("P did not restore the same player from the browser")
+	}
+	h.ui.Key(0, gui.KeyBack)
+	h.ui.Frame()
+	if visit == nil || h.client.ActiveCreator() != visit {
+		t.Fatal("Back did not restore the creator being browsed at return")
+	}
+}
+
+func TestFloatingPictureKeyboardControls(t *testing.T) {
+	for _, scenario := range []string{"keyboard-only", "pointer-leaves"} {
+		t.Run(scenario, func(t *testing.T) {
+			h := newRealHarness(t)
+			h.view = h.view.FloatingView(func() {}, func() {})
+			h.ui = gui.NewTester(h.view.RenderFloating, 288, 162)
+			defer h.ui.Close()
+			if scenario == "pointer-leaves" {
+				h.ui.MoveTo(gui.Point{X: 80, Y: 32})
+			} else {
+				h.ui.Key(0, gui.KeyTab)
+			}
+			h.ui.Advance(300 * time.Millisecond)
+			if _, ok := h.ui.AccessNamed("播放进度"); !ok {
+				t.Fatal("Tab did not reveal the controls")
+			}
+			h.ui.Key(0, gui.KeyTab)
+			h.ui.MoveTo(gui.Point{X: -1, Y: -1})
+			h.view.Refresh()
+			h.ui.Advance(350 * time.Millisecond)
+			if !h.ui.Focused("播放进度") {
+				t.Fatal("seek slider lost keyboard focus")
+			}
+			h.ui.Key(0, gui.KeyTab)
+			h.view.Refresh()
+			h.ui.Advance(350 * time.Millisecond)
+			if !h.ui.Focused("播放") {
+				t.Fatal("Tab did not move to the playback button")
+			}
+			h.ui.Key(0, gui.KeyEnter)
+			wantCalls(t, h, playertest.Call{Name: "toggle"})
+		})
+	}
+}
+
+func TestFloatingPictureControls(t *testing.T) {
+	h := newRealHarness(t)
+	var restores, closes int
+	h.view = h.view.FloatingView(func() { restores++ }, func() { closes++ })
+	h.ui = gui.NewTester(h.view.RenderFloating, 288, 162)
+	defer h.ui.Close()
+	hover := gui.Point{X: 80, Y: 32}
+	if !h.ui.DragRegionAt(hover) {
+		t.Fatal("video surface is not a native window drag region")
+	}
+	h.ui.MoveTo(hover)
+	h.ui.Advance(300 * time.Millisecond)
+	for _, label := range []string{"播放", "播放进度", "静音", "音量", "切换弹幕", "回到主窗口", "关闭画中画"} {
+		item := access(t, h, label)
+		r := item.Bounds
+		if !item.Focusable || r.W < 28 || r.H < 28 || r.X < 0 || r.Y < 0 || r.X+r.W > 288 || r.Y+r.H > 162 || h.ui.DragRegionAt(r.Center()) {
+			t.Fatalf("unusable control %q: %+v", label, item)
+		}
+	}
+	if err := auditLeaves(h.ui, image.Pt(288, 162)); err != nil {
+		t.Error(err)
+	}
+	if dir := os.Getenv("BILI_UI_SNAPSHOT_DIR"); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeSnapshot(t, filepath.Join(dir, "picture-288x162.png"), h.ui.Image())
+	}
+	click(t, h, "播放")
+	click(t, h, "静音")
+	click(t, h, "音量")
+	click(t, h, "播放进度")
+	before := h.view.Danmaku.Settings().Visible
+	click(t, h, "切换弹幕")
+	if h.view.Danmaku.Settings().Visible == before || h.player.Ticks != 0 {
+		t.Fatal("lost the live overlay or started a second playback pump")
+	}
+	wantCalls(t, h, playertest.Call{Name: "toggle"}, playertest.Call{Name: "mute"},
+		playertest.Call{Name: "volume", Value: .5}, playertest.Call{Name: "seek", Value: 5})
+	click(t, h, "回到主窗口")
+	click(t, h, "关闭画中画")
+	h.ui.MoveTo(gui.Point{X: -1, Y: -1})
+	h.ui.Advance(350 * time.Millisecond)
+	if _, ok := h.ui.AccessNamed("关闭画中画"); ok {
+		t.Fatal("controls remained active outside the panel")
+	}
+	h.ui.Key(0, gui.KeyP)
+	h.ui.Key(0, gui.KeyEscape)
+	h.ui.Key(0, gui.KeyF)
+	if restores != 3 || closes != 1 {
+		t.Fatalf("restore/close = %d/%d", restores, closes)
+	}
+	h.ui.Resize(512, 360)
+	h.view.Refresh()
+	surface := rect(t, h, "Injected surface")
+	overlay := rect(t, h, "Danmaku overlay")
+	if surface.W != 512 || surface.H != 288 || surface != overlay {
+		t.Fatalf("video and overlay bounds diverged: %+v %+v", surface, overlay)
+	}
+}
 
 func TestPlayerCopyVideoLink(t *testing.T) {
 	h := newClientHarness(t, 800, 600)

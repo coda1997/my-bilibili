@@ -32,7 +32,7 @@ func (a *clientApplication) syncWatch(g *clientScope, v *clientVideo, state app.
 	panelVisible := visible && !v.player.Fullscreen() && !v.player.Theater()
 	// Check before consuming completions: a write pending at EOF must cancel
 	// continuation even if its receipt is ready on this same tick.
-	if state.AwaitingNextVideo && (v.player.BlocksCommands() || panel.BlocksContinuation()) {
+	if state.AwaitingNextVideo && (a.picture != nil || v.player.BlocksCommands() || panel.BlocksContinuation()) {
 		v.session.CancelNextVideo()
 		v.nextVideoAt = time.Time{}
 	} else if state.AwaitingNextVideo && visible {

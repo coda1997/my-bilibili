@@ -70,6 +70,7 @@ type Client struct {
 
 	tab, accountOrigin           clientRoute
 	player                       *playerview.View
+	returnPicture                func()
 	sidebarHidden, playerSidebar bool
 	mountedFullscreen            bool
 	mounted                      *playerview.View
@@ -274,6 +275,12 @@ func (v *Client) Render(status func() ClientStatus) {
 	gui.Shortcut(0, gui.KeyBack, func() {
 		if !context.ShortcutRepeated() {
 			v.Perform(Back)
+		}
+	})
+	gui.Shortcut(0, gui.KeyP, func() {
+		if v.returnPicture != nil && !context.ShortcutRepeated() && !context.FocusTakesText() &&
+			(v.popup == nil || !v.popup.Peek()) && (v.save.target == nil || v.save.target.Peek() == nil) {
+			v.returnPicture()
 		}
 	})
 	v.watchTitle = gui.NewSignal("")

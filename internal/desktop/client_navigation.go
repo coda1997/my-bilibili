@@ -108,7 +108,7 @@ func (v *Client) AcceptOpenEntry(id NavigationID, entry catalog.Entry) bool {
 			opening = v.player.Panel.Opening()
 		}
 	}
-	if v.navigation != (NavigationID{}) && (origin == playerTab || origin != creatorTab && !mark.field && mark.grid.Focus == "" && mark.result == "") {
+	if v.returnPicture == nil && v.navigation != (NavigationID{}) && (origin == playerTab || origin != creatorTab && !mark.field && mark.grid.Focus == "" && mark.result == "") {
 		mark = v.bookmark
 	} else if origin == playerTab {
 		mark.route = v.landing()
@@ -133,6 +133,9 @@ func (v *Client) matches(id NavigationID) bool {
 func (v *Client) Mount(id NavigationID, player *playerview.View) bool {
 	if !v.matches(id) || v.openError != catalog.None || player == nil {
 		return false
+	}
+	if v.returnPicture != nil {
+		return true
 	}
 	if v.player != player {
 		v.detachPlayer()
@@ -159,6 +162,7 @@ func (v *Client) OpenFailed(id NavigationID, code catalog.Code, retryable bool) 
 
 func (v *Client) clearNavigation() {
 	v.pendingCreator = nil
+	v.returnPicture = nil
 	if v.player != nil {
 		v.detachPlayer()
 	}
@@ -173,10 +177,53 @@ func (v *Client) Back(id NavigationID) bool {
 	if !v.matches(id) {
 		return false
 	}
-	mark := v.bookmark
+	mark, floating := v.bookmark, v.returnPicture != nil
 	v.clearNavigation()
-	v.restoreBookmark(mark)
+	if floating {
+		v.invalidate()
+	} else {
+		v.restoreBookmark(mark)
+	}
 	return true
+}
+
+// FloatPlayer keeps the visit but releases the main window's input and
+// presentation. Browsing must not suspend or retire this visit.
+func (v *Client) FloatPlayer(id NavigationID, restore func()) bool {
+	if !v.matches(id) || v.tab != playerTab || v.player == nil || v.player.Fullscreen() || restore == nil {
+		return false
+	}
+	v.restoreBookmark(v.bookmark)
+	v.player, v.returnPicture = nil, restore
+	return true
+}
+
+func (v *Client) RestorePlayer(id NavigationID, player *playerview.View) bool {
+	if !v.matches(id) || v.returnPicture == nil || player == nil {
+		return false
+	}
+	v.bookmark = v.browseBookmark()
+	v.returnPicture, v.player = nil, player
+	v.show(playerTab)
+	return true
+}
+
+func (v *Client) browseBookmark() returnBookmark {
+	route := v.tab
+	if route == accountTab {
+		route = v.accountOrigin
+	}
+	mark := returnBookmark{route: route, scope: v.scope}
+	switch route {
+	case feedTab:
+		mark.grid = v.feed.Bookmark()
+	case followingTab, cloudTab, laterTab, favoritesTab:
+		mark.grid = v.library.Bookmark()
+	case creatorTab:
+		mark.creator = v.creator
+		mark.grid = v.creator.view.Bookmark()
+	}
+	return mark
 }
 
 func (v *Client) restoreBookmark(mark returnBookmark) {
@@ -251,7 +298,7 @@ func (v *Client) temporary(pane TemporaryPane) {
 }
 
 func (v *Client) browse(route clientRoute) {
-	if v.navigation != (NavigationID{}) {
+	if v.returnPicture == nil && v.navigation != (NavigationID{}) {
 		id := v.navigation
 		if v.Leave == nil {
 			return

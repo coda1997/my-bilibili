@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/account"
 	catalogapi "my-bilibili/internal/adapters/bilibili/catalog"
 	"my-bilibili/internal/adapters/bilibili/fakebili"
@@ -130,6 +131,116 @@ func TestFakeBiliCloudHistoryPlayback(t *testing.T) {
 
 func TestFakeBiliCloudResumeWaitsForPendingReport(t *testing.T) {
 	checkCloudResumeAfterReport(t, false)
+}
+
+func pictureHistoryAfterReport(t *testing.T) (*clientApplication, *gui.Tester, *coreEngine) {
+	t.Helper()
+	server := offlineServer(t)
+	a := offlineClient(t, server)
+	a.newPictureWindow = func(*pictureVisit) pictureWindow { return &testPictureWindow{} }
+	c, g := a.core, a.core.group
+	ui := gui.NewTester(a.testView, 1120, 760)
+	t.Cleanup(ui.Close)
+	engine := playOffline(t, c, offlineVideo)
+	a.syncViews()
+	ui.Frame()
+	a.beginPicture(g.video, time.Now())
+	a.advancePicture(time.Now())
+	if a.picture == nil || a.picture.window == nil {
+		t.Fatal("missing floating window")
+	}
+	a.shell.ShowHistory()
+	waitCore(t, c, func() bool {
+		a.syncLibrary(g)
+		return g.library.page != nil
+	})
+	state := browse.State{Section: catalog.CloudHistory, Page: g.library.page}
+	if err := a.libraryAction(state, browse.Action{LoadMore: true}); err != nil {
+		t.Fatal(err)
+	}
+	waitCore(t, c, func() bool {
+		a.syncLibrary(g)
+		return g.library.appended
+	})
+	l := &g.library
+	rows, generation := len(l.page.Videos), l.generation
+	started, release := make(chan struct{}, 1), make(chan struct{})
+	server.SetFault(fakebili.HistoryReport, fakebili.Fault{Started: started, Block: release})
+	engine.state.Position = 13 * time.Second
+	if err := g.video.session.Pause(); err != nil {
+		t.Fatal(err)
+	}
+	waitCore(t, c, func() bool { return channelDone(started) })
+	a.syncLibrary(g)
+	ui.Frame()
+	close(release)
+	if _, ok := ui.Find("B 站历史列表"); !ok {
+		t.Fatal("pending heartbeat replaced the visible history list with a skeleton")
+	}
+	waitCore(t, c, func() bool { return !g.cloud.writing.Load() })
+	a.syncLibrary(g)
+	if l.page == nil || len(l.page.Videos) != rows || l.generation != generation || l.pending != nil || l.page.Next.Section != 0 {
+		t.Fatal("report discarded accumulated rows, moved the scroll generation or retained an old cursor")
+	}
+	ui.Frame()
+	return a, ui, engine
+}
+
+func TestPictureCloseKeepsHistoryViewportUntilReentry(t *testing.T) {
+	a, ui, _ := pictureHistoryAfterReport(t)
+	g := a.core.group
+	l := &g.library
+	list, ok := ui.Find("B 站历史列表")
+	if !ok {
+		t.Fatal("history list missing")
+	}
+	ui.Scroll(list.Center(), 0, 6000)
+	ui.Frame()
+	page, generation := l.page, l.generation
+	label := "更多 · " + page.Videos[len(page.Videos)-2].Title
+	before, ok := ui.Find(label)
+	if !ok || !list.Contains(before.Center()) {
+		t.Fatal("appended history row is not in view", label, before)
+	}
+	a.picture.view.ClosePicture()
+	a.syncViews()
+	ui.Frame()
+	if a.picture != nil || a.shell.LibrarySection() != catalog.CloudHistory || l.page != page || l.generation != generation || l.pending != nil {
+		t.Fatal("closing the panel reloaded the current history page")
+	}
+	if after, ok := ui.Find(label); !ok || after != before {
+		t.Fatal("closing the panel moved the visible row", before, after)
+	}
+	a.shell.ShowCatalog()
+	a.shell.ShowHistory()
+	waitCore(t, a.core, func() bool {
+		a.syncViews()
+		return l.pending == nil && l.page != nil && l.page != page
+	})
+	if l.appended || l.page.Videos[0].Position != 13*time.Second {
+		t.Fatal("re-entering history did not load the updated first page")
+	}
+}
+
+func TestPictureHistoryPreservesVisiblePagesUntilRefresh(t *testing.T) {
+	a, _, engine := pictureHistoryAfterReport(t)
+	c, g := a.core, a.core.group
+	l := &g.library
+	state := browse.State{Section: catalog.CloudHistory, Page: l.page}
+	if err := a.libraryAction(state, browse.Action{Refresh: true}); err != nil {
+		t.Fatal(err)
+	}
+	waitCore(t, c, func() bool {
+		a.syncLibrary(g)
+		return l.pending == nil && l.page != nil && l.page != state.Page
+	})
+	if l.page.Videos[0].ID != offlineVideo || l.page.Videos[0].Position != 13*time.Second {
+		t.Fatal("explicit refresh did not read the confirmed server position")
+	}
+	state.Page = l.page
+	if err := a.libraryAction(state, browse.Action{Video: offlineVideo}); err != nil || a.picture != nil || g.video.session.Engine() != engine {
+		t.Fatal("selecting the floating video from history restarted playback", err)
+	}
 }
 
 func TestFakeBiliHistoryPauseSettlesBeforeControllerPoll(t *testing.T) {

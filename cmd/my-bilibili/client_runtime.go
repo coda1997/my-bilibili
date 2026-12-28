@@ -41,6 +41,9 @@ type clientApplication struct {
 	mounted                        *clientVideo
 	scope                          *clientScope
 	suspension                     *clientSuspension
+	picture                        *pictureVisit
+	newPictureWindow               func(*pictureVisit) pictureWindow
+	nativeFullscreen               bool
 	finalJoin                      <-chan struct{}
 	closeQueued, closed, minimized bool
 	closeError                     error
@@ -88,6 +91,7 @@ func runClient(resources string, options clientOptions) error {
 		a.wireShell()
 		a.shell.UseBrandAccent = useBrandAccent
 		if backend.verify == nil {
+			a.newPictureWindow = a.openPictureWindow
 			a.shell.VideoLink = func(id catalog.VideoID, open bool) error {
 				link, err := catalog.VideoURL(id, 1)
 				if core.closing || err != nil {
@@ -110,8 +114,8 @@ func runClient(resources string, options clientOptions) error {
 		if runtime.GOOS == "darwin" && backend.verify == nil {
 			a.installMenu()
 		}
-		a.window.OnEnterFullScreen(a.refresh)
-		a.window.OnLeaveFullScreen(a.refresh)
+		a.window.OnEnterFullScreen(func() { a.fullscreenChanged(true) })
+		a.window.OnLeaveFullScreen(func() { a.fullscreenChanged(false) })
 		a.window.OnClose(func(e *mygo.CloseEvent) {
 			if !a.closeQueued {
 				e.PreventDefault()
@@ -120,6 +124,7 @@ func runClient(resources string, options clientOptions) error {
 		})
 		a.window.OnClosed(func() {
 			a.closed = true
+			a.dropPicture()
 			if a.verifier != nil {
 				a.report = a.verifier.Report(a.verificationSnapshot())
 				a.reported = true
@@ -221,6 +226,7 @@ func (a *clientApplication) requestClose() {
 	if a.closed {
 		return
 	}
+	a.dropPicture()
 	a.core.RequestClose()
 	a.wake()
 	a.syncViews()
@@ -252,6 +258,7 @@ func (a *clientApplication) tick() {
 	a.core.Tick()
 	a.syncViews()
 	a.advanceSuspension(now)
+	a.advancePicture(now)
 	if a.verifier != nil {
 		a.verifier.Tick(now)
 	}
@@ -293,6 +300,9 @@ func (a *clientApplication) finishClose() {
 }
 
 func (a *clientApplication) syncViews() {
+	if p := a.picture; p != nil && !a.core.accepts(p.video.navigation) {
+		a.dropPicture()
+	}
 	g := a.core.group
 	if a.core.closing || g == nil || g.retiring || g.scope.State().Closed {
 		a.shell.SetLibrary(browse.State{})
@@ -369,6 +379,9 @@ func (a *clientApplication) syncViews() {
 				a.window.SetFullScreen(enabled)
 			}
 		}
+		if a.newPictureWindow != nil {
+			v.player.PictureInPicture = func() { a.beginPicture(v, time.Now()) }
+		}
 		v.player.RetryDanmaku = a.core.RetryDanmaku
 		v.player.OpenCreator = a.shell.OpenCreator
 		v.player.Panel = a.watchPanel(g, v)
@@ -387,6 +400,9 @@ func (a *clientApplication) render() {
 	if _, native := a.core.config.opener.(mpv.Opener); native {
 		hidden := gui.Current().WindowHidden()
 		a.core.firstPicture = func(engine playback.Engine) bool {
+			if p := a.picture; p != nil && p.window != nil {
+				return mpv.PreparePicture(engine, p.window.IsVisible())
+			}
 			return mpv.PreparePicture(engine, !hidden.Peek())
 		}
 	}

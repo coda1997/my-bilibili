@@ -38,20 +38,12 @@ func (v *Client) SetCreator(visit *CreatorVisit, state browse.CreatorState) {
 }
 
 func (v *Client) ShowCreator(mid int64, reopenPlayer func() error) {
-	visit := &CreatorVisit{MID: mid, origin: returnBookmark{route: v.tab, scope: v.scope}, reopenPlayer: reopenPlayer}
-	switch v.tab {
-	case playerTab:
+	visit := &CreatorVisit{MID: mid, origin: v.browseBookmark(), reopenPlayer: reopenPlayer}
+	if v.tab == playerTab {
 		visit.origin = v.bookmark
 		v.pendingCreator = visit
 		v.temporary(CreatorPane)
 		return
-	case feedTab:
-		visit.origin.grid = v.feed.Bookmark()
-	case followingTab, cloudTab, laterTab, favoritesTab:
-		visit.origin.grid = v.library.Bookmark()
-	case creatorTab:
-		visit.origin.creator = v.creator
-		visit.origin.grid = v.creator.view.Bookmark()
 	}
 	v.show(creatorTab)
 	v.creator = visit
