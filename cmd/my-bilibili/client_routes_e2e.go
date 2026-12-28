@@ -158,6 +158,11 @@ func (s *syntheticClientRoutes) RoundTrip(req *http.Request) (*http.Response, er
 		favorite := s.containsVideo(11, aid) || s.containsVideo(12, aid)
 		s.mu.Unlock()
 		return syntheticEnvelope(map[string]any{"like": false, "coin": 0, "favorite": favorite})
+	case "/x/v2/history/shadow":
+		if (s.scene != signedInRecommendations && s.scene != "browse") || req.Header.Get("Cookie") != syntheticClientCookie || req.URL.RawQuery != "" {
+			return nil, catalog.Invalid
+		}
+		return syntheticEnvelope(false)
 	case "/x/polymer/web-dynamic/v1/feed/all", "/x/web-interface/history/cursor", "/x/v2/history/toview", "/x/v3/fav/folder/created/list-all", "/x/v3/fav/resource/list":
 		browseHistory := s.scene == "browse" && req.URL.Path == "/x/web-interface/history/cursor"
 		if (s.scene != signedInRecommendations && !browseHistory) || req.Header.Get("Cookie") != syntheticClientCookie {

@@ -112,6 +112,13 @@ func routeRequest(route Route, input url.Values, json bool) (requestSpec, error)
 			constants["business"] = "archive"
 			valid = decimal(r.params.Get("max"), false, 63) && decimal(r.params.Get("view_at"), false, 63)
 		}
+	case HistoryShadow:
+		r.path = "/x/v2/history/shadow"
+	case HistorySearch:
+		r.path = "/x/web-interface/history/search"
+		allowed = []string{"keyword", "pn", "ps", "business"}
+		constants["ps"], constants["business"] = "20", "archive"
+		valid = queryValue(r.params.Get("keyword")) && decimal(r.params.Get("pn"), false, 31)
 	case WatchLater:
 		r.path, r.limit = "/x/v2/history/toview", 8<<20
 	case FavoriteFolders:
@@ -124,9 +131,14 @@ func routeRequest(route Route, input url.Values, json bool) (requestSpec, error)
 		}
 	case FavoriteVideos:
 		r.path = "/x/v3/fav/resource/list"
-		allowed = []string{"media_id", "pn", "ps", "order", "platform"}
-		constants["ps"], constants["order"], constants["platform"] = "20", "mtime", "web"
-		valid = decimal(r.params.Get("media_id"), false, 63) && decimal(r.params.Get("pn"), false, 31)
+		allowed = []string{"media_id", "pn", "ps", "order", "platform", "keyword"}
+		constants["ps"], constants["platform"] = "20", "web"
+		if !r.params.Has("order") {
+			r.params.Set("order", "mtime")
+		}
+		order := r.params.Get("order")
+		valid = decimal(r.params.Get("media_id"), false, 63) && decimal(r.params.Get("pn"), false, 31) &&
+			(order == "mtime" || order == "view" || order == "pubtime") && (!r.params.Has("keyword") || queryValue(r.params.Get("keyword")))
 	case Recommendations:
 		r.path, r.needs = "/x/web-interface/wbi/index/top/feed/rcmd", wbiPreparation
 		allowed = []string{"fresh_type", "version", "ps", "fresh_idx", "fresh_idx_1h"}

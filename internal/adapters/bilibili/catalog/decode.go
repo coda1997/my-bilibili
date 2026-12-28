@@ -67,7 +67,10 @@ func plain(raw json.RawMessage, minimum, maximum int, multiline, highlight bool)
 	if highlight {
 		value = stripHighlights(value)
 	}
-	value = html.UnescapeString(value)
+	return boundedText(html.UnescapeString(value), minimum, maximum, multiline)
+}
+
+func boundedText(value string, minimum, maximum int, multiline bool) (string, bool) {
 	if multiline {
 		// The description is rendered as plain text. Preserve its words while
 		// converting ordinary line formatting into spaces; other controls fail.

@@ -44,7 +44,7 @@ func (a *clientApplication) startEngagement(g *clientScope, v *clientVideo, vide
 	if !a.libraryEligible(g) || g.scope.ExpireIfNeeded() {
 		return catalog.LoginRequired
 	}
-	if g.engaging != nil || change.Action == catalog.Triple && g.saving != nil {
+	if g.engaging != nil || change.Action == catalog.Triple && (g.saving != nil || g.library.writing()) {
 		return catalog.Unavailable
 	}
 	state := &v.player.Engagement

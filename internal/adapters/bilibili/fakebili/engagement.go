@@ -44,7 +44,7 @@ func (u *user) engage(w http.ResponseWriter, path string, q, form url.Values) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	state := &u.engagement[id]
-	favorite := slices.Contains(u.favorites, id)
+	favorite := slices.ContainsFunc(u.folders, func(f *folder) bool { return slices.Contains(f.items, id) })
 	switch path {
 	case Relation:
 		reply(w, 0, object{"like": state.liked, "coin": state.coins, "favorite": favorite})
@@ -89,7 +89,7 @@ func (u *user) engage(w http.ResponseWriter, path string, q, form url.Values) {
 		count := 2 - state.coins
 		state.liked, state.coins = true, 2
 		if !favorite {
-			u.favorites = slices.Insert(u.favorites, 0, id)
+			u.folders[0].items = slices.Insert(u.folders[0].items, 0, id)
 		}
 		reply(w, 0, object{"like": true, "coin": count > 0, "multiply": count, "fav": true})
 	}

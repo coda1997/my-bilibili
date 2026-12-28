@@ -123,6 +123,8 @@ func decodeResponse(body []byte, route Route) (envelope, error) {
 		if !bytes.HasPrefix(data, []byte("[")) {
 			return result, catalog.InvalidResponse
 		}
+	} else if route == HistoryShadow && (bytes.Equal(data, []byte("true")) || bytes.Equal(data, []byte("false"))) {
+		// The history switch is a scalar, unlike other signed-in reads.
 	} else if len(data) > 0 && !bytes.Equal(data, []byte("null")) {
 		if result.data, ok = object(data); !ok {
 			return result, catalog.InvalidResponse

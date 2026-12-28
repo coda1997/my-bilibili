@@ -61,6 +61,44 @@ func TestRefreshLibraryFoldersAfterRenameOrRemoval(t *testing.T) {
 	}
 }
 
+func TestDeleteRechecksDefaultAndUnknownFolderMetadata(t *testing.T) {
+	var folder string
+	svc := transport.New(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method != http.MethodGet {
+			t.Fatal("attempted to delete protected folder")
+		}
+		if req.URL.Path == "/x/web-interface/nav" {
+			return response(envelope(map[string]any{"mid": 77, "isLogin": true})), nil
+		}
+		return response([]byte(`{"code":0,"data":{"list":[{"id":1,"attr":0,"title":"First"},` + folder + `]}}`)), nil
+	}))
+	t.Cleanup(func() { svc.Close(); <-svc.Done() })
+	material := account.NewMaterial([]byte(`{"version":1,"scope":"bilibili.com/","cookies":[{"name":"SESSDATA","value":"SYNTHETIC_SESSION","expires":0},{"name":"bili_jct","value":"SYNTHETIC_FORM","expires":0}]}`))
+	if err := svc.Activate(1, material); err != nil {
+		t.Fatal(err)
+	}
+	scope, err := svc.Bind()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := New(scope, nil)
+	t.Cleanup(c.Close)
+	for _, row := range []string{
+		`{"id":2,"attr":2,"title":"Default"}`,
+		`{"id":2,"attr":0,"title":"默认收藏夹"}`,
+		`{"id":2,"attr":0,"is_default":true,"title":"System"}`,
+		`{"id":2,"title":"Unknown"}`,
+		`{"id":2,"attr":16,"title":"Reserved"}`,
+	} {
+		folder = row
+		for _, id := range []int64{1, 2, 3} {
+			if err := c.ChangeLibrary(t.Context(), domain.LibraryChange{Kind: domain.DeleteFolder, Folder: id}); err != domain.Invalid {
+				t.Fatal(id, row, err)
+			}
+		}
+	}
+}
+
 func TestSavedMembershipRequiresUnambiguousResults(t *testing.T) {
 	var payload string
 	svc := transport.New(roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -138,6 +176,15 @@ func TestWatchLaterWaitsForMembershipWithoutRepeatingWrite(t *testing.T) {
 	}
 	c := New(scope, nil)
 	t.Cleanup(c.Close)
+	t.Run("cleanup", func(t *testing.T) {
+		staleReads, previouslySaved = 1, true
+		if err := c.ChangeLibrary(t.Context(), domain.LibraryChange{Kind: domain.ClearWatchLater}); err != nil || posts != 1 || reads != 2 {
+			t.Fatalf("clear: %v, %d writes, %d reads", err, posts, reads)
+		}
+		if index, _ := c.watchSnapshot(); index != nil {
+			t.Fatal("cleanup cached a stale response")
+		}
+	})
 	for _, tc := range []struct {
 		add              bool
 		stale, wantReads int

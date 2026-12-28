@@ -1,10 +1,26 @@
 package desktop
 
 import (
+	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/internal/account"
 	"my-bilibili/internal/catalog"
+	"my-bilibili/internal/desktop/components/feedback"
 	"my-bilibili/internal/desktop/pages/browse"
 )
+
+func (v *Client) LibraryChangeFinished(section catalog.LibrarySection, kind catalog.LibraryOperation, code catalog.Code) {
+	if marks := v.save.marks[section]; marks != nil && (section == catalog.WatchLater || kind == catalog.RemoveFavorites || kind == catalog.DeleteFolder) {
+		marks.Set(make(map[catalog.VideoID]bool))
+	}
+	if v.context == nil || v.LibrarySection() != section {
+		return
+	}
+	message := "已提交更改，正在刷新"
+	if code != catalog.None {
+		message = "更改未确认，请核对列表。" + feedback.ContentMessage(code)
+	}
+	v.context.AddToast(gui.Toast{ID: "toast-library", Title: message})
+}
 
 func (v *Client) LibrarySection() catalog.LibrarySection {
 	switch v.tab {
