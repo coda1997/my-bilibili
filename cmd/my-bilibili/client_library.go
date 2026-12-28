@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"my-bilibili/internal/account"
@@ -12,7 +13,7 @@ import (
 
 const libraryLimit = 500
 
-// Keep one accumulated snapshot per section, but only one reader across the scope.
+// Keep one accumulated snapshot per section and one library worker per scope.
 type clientLibrary struct {
 	libraryPosition
 	positions map[catalog.LibrarySection]libraryPosition
@@ -49,6 +50,7 @@ const (
 	libraryReplace libraryMode = iota
 	libraryAppend
 	libraryReload
+	libraryWrite
 )
 
 type libraryRead struct {
@@ -58,6 +60,20 @@ type libraryRead struct {
 	cancel  context.CancelFunc
 	done    chan struct{}
 	mode    libraryMode
+	change  catalog.LibraryOperation
+}
+
+func (l *clientLibrary) writing() bool {
+	return l.pending != nil && l.pending.mode == libraryWrite
+}
+
+func (l *clientLibrary) cancelRead() {
+	if !l.writing() {
+		if l.pending != nil && l.pending.mode == libraryReload {
+			l.reload = true
+		}
+		l.cancel()
+	}
 }
 
 func (l *clientLibrary) cancel() {
@@ -105,7 +121,7 @@ func (a *clientApplication) syncLibrary(g *clientScope) {
 	// A pending report may change both the resume target and the page order.
 	// Wait for the worker without blocking navigation or using local progress.
 	if section == catalog.CloudHistory && g.cloud != nil && g.cloud.writing.Load() {
-		l.cancel()
+		l.cancelRead()
 		a.shell.SetLibrary(browse.State{Section: section, Loading: true})
 		return
 	}
@@ -113,18 +129,22 @@ func (a *clientApplication) syncLibrary(g *clientScope) {
 		// A report can move an archive across pages, invalidating old cursors.
 		delete(l.positions, catalog.CloudHistory)
 		if l.section == catalog.CloudHistory {
-			l.cancel()
+			l.cancelRead()
 			l.libraryPosition = libraryPosition{}
 		}
 	}
 	if section == 0 || l.section != section {
-		l.cancel()
+		l.cancelRead()
 	}
 	if r := l.pending; r != nil && l.joined() {
 		l.pending = nil
 		if r.cancel != nil {
 			r.cancel()
-			if r.code != catalog.None {
+			if r.mode == libraryWrite {
+				// A lost receipt may still have changed the list. Retry reads only.
+				a.shell.LibraryChangeFinished(r.request.Section, r.change, r.code)
+				l.invalidateSaved(r.request.Section, 0)
+			} else if r.code != catalog.None {
 				l.failed = r
 			} else {
 				l.accept(r)
@@ -169,6 +189,9 @@ func (a *clientApplication) syncLibrary(g *clientScope) {
 
 func (l *clientLibrary) firstRequest() catalog.LibraryRequest {
 	req := catalog.LibraryRequest{Section: l.section}
+	if l.page != nil {
+		req.LibraryFilter = l.page.LibraryFilter
+	}
 	if l.section == catalog.Favorites && l.page != nil && l.page.Folder != 0 {
 		req.Folder, req.ReloadFolders = l.page.Folder, true
 	}
@@ -186,6 +209,12 @@ func (l *clientLibrary) load(g *clientScope, req catalog.LibraryRequest, mode li
 			r.code = catalog.FailureCode(err)
 			return
 		}
+		if req.Section == catalog.CloudHistory && mode != libraryAppend {
+			page.HistoryPaused, err = g.catalog.HistoryPaused(ctx)
+			if err != nil {
+				page.HistoryStatusError = catalog.FailureCode(err)
+			}
+		}
 		r.page = page
 	}()
 }
@@ -199,6 +228,7 @@ func (l *clientLibrary) accept(r *libraryRead) {
 	l.appended = r.mode == libraryAppend && l.page != nil && l.page.Folder == page.Folder
 	if l.appended {
 		previous = l.page.Videos
+		page.HistoryPaused, page.HistoryStatusError = l.page.HistoryPaused, l.page.HistoryStatusError
 	} else if r.mode != libraryReload || l.page == nil || l.page.Folder != page.Folder {
 		l.generation++
 	}
@@ -245,11 +275,37 @@ func (a *clientApplication) libraryAction(state browse.State, action browse.Acti
 	}
 	l := &g.library
 	if l.section != state.Section || l.page != state.Page ||
-		l.pending != nil && (action.Video == "" || l.pending.mode != libraryAppend || l.pending.cancel == nil) {
+		l.pending != nil && (action.Video == "" || action.Change.Kind != 0 || action.Filter != nil || l.pending.mode != libraryAppend || l.pending.cancel == nil) {
 		return catalog.Canceled
 	}
 	page := l.page
 	switch {
+	case action.Change.Kind != 0:
+		change := action.Change
+		if change.Section() != l.section || !page.Allows(change) || l.failed != nil && l.failed.mode != libraryAppend {
+			return catalog.Invalid
+		}
+		if g.saving != nil || g.engaging != nil && g.engaging.change.Action == catalog.Triple {
+			return catalog.Unavailable
+		}
+		change.Archives = slices.Clone(change.Archives)
+		g.saved, g.savedTarget = nil, nil
+		ctx, cancel := context.WithCancel(g.scope.Context())
+		r := &libraryRead{request: l.firstRequest(), mode: libraryWrite, change: change.Kind, done: make(chan struct{}), cancel: cancel}
+		l.pending = r
+		go func() {
+			defer close(r.done)
+			if err := g.catalog.ChangeLibrary(ctx, change); err != nil {
+				r.code = catalog.FailureCode(err)
+			}
+		}()
+	case action.Filter != nil && page != nil:
+		if !action.Filter.Valid(l.section) {
+			return catalog.Invalid
+		}
+		req := l.firstRequest()
+		req.LibraryFilter = *action.Filter
+		l.load(g, req, libraryReplace)
 	case action.Video != "" && page != nil:
 		for _, v := range page.Videos {
 			if v.ID == action.Video {
@@ -264,7 +320,8 @@ func (a *clientApplication) libraryAction(state browse.State, action browse.Acti
 	case action.Folder != 0 && page != nil && l.section == catalog.Favorites:
 		for _, folder := range page.Folders {
 			if folder.ID == action.Folder {
-				l.load(g, catalog.LibraryRequest{Section: catalog.Favorites, Folder: folder.ID}, libraryReplace)
+				l.load(g, catalog.LibraryRequest{Section: catalog.Favorites, Folder: folder.ID, ReloadFolders: true}, libraryReplace)
+				a.wake()
 				a.syncLibrary(g)
 				return nil
 			}
@@ -279,6 +336,7 @@ func (a *clientApplication) libraryAction(state browse.State, action browse.Acti
 	default:
 		return catalog.Invalid
 	}
+	a.wake()
 	a.syncLibrary(g)
 	return nil
 }

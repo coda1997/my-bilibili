@@ -24,9 +24,16 @@ func (c *Client) Library(parent context.Context, req domain.LibraryRequest) (dom
 	}
 	ctx, finish := c.operation(parent)
 	defer finish()
+	if !req.LibraryFilter.Valid(req.Section) || req.Page < 0 || req.Folder < 0 {
+		return page, domain.Invalid
+	}
+	page.LibraryFilter = req.LibraryFilter
 	var route transport.Route
 	var watchRevision uint64
 	params := url.Values{}
+	if req.Keyword != "" {
+		params.Set("keyword", req.Keyword)
+	}
 	switch req.Section {
 	case domain.Following:
 		route = transport.Following
@@ -35,7 +42,14 @@ func (c *Client) Library(parent context.Context, req domain.LibraryRequest) (dom
 		}
 	case domain.CloudHistory:
 		route = transport.CloudHistory
-		if req.Max != 0 || req.ViewAt != 0 {
+		if req.Keyword != "" {
+			if req.Max != 0 || req.ViewAt != 0 {
+				return page, domain.Invalid
+			}
+			route = transport.HistorySearch
+			req.Page = max(1, req.Page)
+			params.Set("pn", strconv.Itoa(req.Page))
+		} else if req.Max != 0 || req.ViewAt != 0 {
 			params.Set("max", strconv.FormatInt(req.Max, 10))
 			params.Set("view_at", strconv.FormatInt(req.ViewAt, 10))
 		}
@@ -68,6 +82,7 @@ func (c *Client) Library(parent context.Context, req domain.LibraryRequest) (dom
 		req.Page = max(1, req.Page)
 		params.Set("media_id", strconv.FormatInt(req.Folder, 10))
 		params.Set("pn", strconv.Itoa(req.Page))
+		params.Set("order", [...]string{"mtime", "view", "pubtime"}[req.Order])
 	default:
 		return page, domain.Invalid
 	}
@@ -76,6 +91,18 @@ func (c *Client) Library(parent context.Context, req domain.LibraryRequest) (dom
 		return domain.LibraryPage{}, err
 	}
 	data, _ := dataObject(body)
+	if req.Section == domain.Favorites {
+		info, _ := object(data["info"])
+		for i, f := range page.Folders {
+			if f.ID == req.Folder && info["intro"] != nil {
+				intro, ok := folderText(info["intro"], true)
+				if !ok {
+					return domain.LibraryPage{}, domain.InvalidResponse
+				}
+				page.Folders[i].Intro = intro
+			}
+		}
+	}
 	rows, next, err := libraryRows(data, req)
 	if err != nil {
 		return domain.LibraryPage{}, err
@@ -157,6 +184,18 @@ func (c *Client) accountMID(ctx context.Context) (int64, error) {
 	return mid, nil
 }
 
+// Folder names and descriptions are editable plain text, not search HTML.
+func folderText(raw json.RawMessage, intro bool) (string, bool) {
+	value, ok := text(raw)
+	if !ok {
+		return "", false
+	}
+	if intro {
+		return boundedText(value, 0, 2048, true)
+	}
+	return boundedText(value, 1, 256, false)
+}
+
 func (c *Client) favoriteFolders(ctx context.Context, aid int64) ([]domain.Destination, error) {
 	mid, err := c.accountMID(ctx)
 	if err != nil {
@@ -184,12 +223,26 @@ func (c *Client) favoriteFolders(ctx context.Context, aid int64) ([]domain.Desti
 	for _, raw := range rows {
 		row, _ := object(raw)
 		id, _ := number(row["id"])
-		title, ok := plain(row["title"], 1, 256, false, false)
+		title, ok := folderText(row["title"], false)
 		if id <= 0 || !ok || seen[id] {
 			return nil, domain.InvalidResponse
 		}
 		seen[id] = true
-		target := domain.Destination{Folder: domain.Folder{ID: id, Title: title}}
+		attr, known := number(row["attr"])
+		// The default is listed first. Never allow deletion based on a
+		// missing attribute, an unfamiliar flag or the display name alone.
+		custom := len(folders) > 0 && known && (attr == 0 || attr == 1) && title != "默认收藏夹"
+		if flag, exists := row["is_default"]; exists {
+			custom = custom && (bytes.Equal(flag, []byte("false")) || bytes.Equal(flag, []byte("0")))
+		}
+		target := domain.Destination{Folder: domain.Folder{ID: id, Title: title, Custom: custom, Private: attr&1 != 0}}
+		if row["intro"] != nil {
+			intro, valid := folderText(row["intro"], true)
+			if !valid {
+				return nil, domain.InvalidResponse
+			}
+			target.Intro = intro
+		}
 		if aid > 0 {
 			flag, valid := number(row["fav_state"])
 			if !valid || flag < 0 || flag > 1 {
@@ -234,6 +287,9 @@ func libraryRows(data map[string]json.RawMessage, req domain.LibraryRequest) ([]
 		if req.Section == domain.Favorites {
 			info, _ := object(data["info"])
 			count, known = number(info["media_count"])
+		} else if req.Section == domain.CloudHistory && req.Keyword != "" {
+			page, _ := object(data["page"])
+			count, known = number(page["total"])
 		}
 		if known && count == 0 {
 			return nil, next, nil
@@ -242,7 +298,14 @@ func libraryRows(data map[string]json.RawMessage, req domain.LibraryRequest) ([]
 	if !ok || len(rows) > 1000 {
 		return nil, next, domain.InvalidResponse
 	}
-	if req.Section == domain.CloudHistory && len(rows) > 0 {
+	if req.Section == domain.CloudHistory && req.Keyword != "" {
+		page, _ := object(data["page"])
+		total, known := number(page["total"])
+		if more || known && total > int64(req.Page)*20 || !known && len(rows) == 20 {
+			next = req
+			next.Page++
+		}
+	} else if req.Section == domain.CloudHistory && len(rows) > 0 {
 		cursor, _ := object(data["cursor"])
 		id, _ := number(cursor["max"])
 		at, _ := number(cursor["view_at"])
@@ -303,10 +366,12 @@ func libraryVideo(section domain.LibrarySection, row map[string]json.RawMessage)
 	case domain.CloudHistory:
 		history, _ := object(row["history"])
 		bv, name, face = history["bvid"], row["author_name"], row["author_face"]
+		video.ArchiveID, _ = number(history["oid"])
 		video.CreatorID, _ = number(row["author_mid"])
 		video.PartTitle, _ = plain(history["part"], 1, 512, false, false)
 		video.WatchedAt, _ = number(row["view_at"])
 	case domain.Favorites:
+		video.ArchiveID, _ = number(row["id"])
 		upper, _ := object(row["upper"])
 		name, face = upper["name"], upper["face"]
 		video.CreatorID, _ = number(upper["mid"])

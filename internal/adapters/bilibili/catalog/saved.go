@@ -98,30 +98,39 @@ func (c *Client) ChangeSaved(parent context.Context, item domain.SavedItem, fold
 	if err != nil {
 		return domain.SavedItem{}, err
 	}
-	// Watch later can briefly return the previous list after acknowledging
-	// the change. Only re-read a known stale value, within the same deadline.
+	var actual domain.SavedItem
+	err = confirmSaved(ctx, func() (bool, error) {
+		snapshot, err := c.readMembership(ctx, item)
+		if err != nil {
+			return false, err
+		}
+		confirmed, ok := snapshot.Destination(folder)
+		if ok && confirmed.Saved == save {
+			actual = snapshot
+			return true, nil
+		}
+		if !ok || item.Section != domain.WatchLater {
+			return false, domain.Unavailable
+		}
+		return false, nil
+	})
+	return actual, err
+}
+
+// Watch Later can briefly return the previous list after acknowledging a
+// change. Re-read only known stale values, within the original deadline.
+func confirmSaved(ctx context.Context, read func() (bool, error)) error {
 	for _, delay := range []time.Duration{0, 350 * time.Millisecond, time.Second} {
 		if delay > 0 {
 			select {
 			case <-ctx.Done():
-				return domain.SavedItem{}, contextCode(ctx.Err())
+				return contextCode(ctx.Err())
 			case <-time.After(delay):
 			}
 		}
-		actual, err := c.readMembership(ctx, item)
-		if err != nil {
-			return domain.SavedItem{}, err
-		}
-		confirmed, ok := actual.Destination(folder)
-		if !ok {
-			break
-		}
-		if confirmed.Saved == save {
-			return actual, nil
-		}
-		if item.Section != domain.WatchLater {
-			break
+		if ok, err := read(); ok || err != nil {
+			return err
 		}
 	}
-	return domain.SavedItem{}, domain.Unavailable
+	return domain.Unavailable
 }

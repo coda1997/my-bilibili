@@ -22,7 +22,7 @@ func (a *clientApplication) saveAction(target *desktop.SaveTarget, from *desktop
 	if target == nil || !a.libraryEligible(g) || g.scope.State().Revision != target.Scope || g.scope.ExpireIfNeeded() {
 		return catalog.Canceled
 	}
-	if g.saving != nil || g.engaging != nil && g.engaging.change.Action == catalog.Triple {
+	if g.saving != nil || g.library.writing() || g.engaging != nil && g.engaging.change.Action == catalog.Triple {
 		return catalog.Unavailable
 	}
 	var destination catalog.Destination
@@ -105,7 +105,7 @@ func (l *clientLibrary) invalidateSaved(section catalog.LibrarySection, folder i
 	if l.section == section && (folder == 0 || l.pending != nil || l.page == nil || l.page.Folder == folder) {
 		// An interrupted request may have reached the server. Retire any older
 		// list read, but retain the selected folder when returning from playback.
-		l.cancel()
+		l.cancelRead()
 		l.reload = true
 	}
 }

@@ -252,6 +252,7 @@ func TestLongFolderNameAvailableInHeaderAndMenu(t *testing.T) {
 	if trigger.Description != name || !trigger.Bounds.Intersect(rect(t, h.harness, "刷新")).Empty() {
 		t.Fatalf("folder description=%q trigger=%v refresh=%v", trigger.Description, trigger.Bounds, rect(t, h.harness, "刷新"))
 	}
+
 	click(t, h.harness, "切换收藏夹")
 	option := access(t, h.harness, name)
 	if !option.Selected || option.Offscreen || option.Bounds.X+option.Bounds.W > 800 {
@@ -261,6 +262,113 @@ func TestLongFolderNameAvailableInHeaderAndMenu(t *testing.T) {
 	h.ui.Advance(time.Second)
 	if _, ok := h.ui.AccessByRole(gui.RoleTooltip, name); !ok {
 		t.Fatal("cannot inspect the full folder name")
+	}
+}
+
+func TestLibraryDestructiveControlsRequireFreshConfirmation(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	var changes []catalog.LibraryChange
+	h.client.LibraryAction = func(_ browse.State, a browse.Action) error { changes = append(changes, a.Change); return nil }
+	for _, tc := range []struct {
+		tab           clientRoute
+		open, confirm string
+		kind          catalog.LibraryOperation
+	}{
+		{cloudTab, "清空历史", "确认清空", catalog.ClearHistory},
+		{laterTab, "清空稍后再看", "确认清空", catalog.ClearWatchLater},
+		{laterTab, "清除已观看", "确认", catalog.RemoveWatched},
+		{favoritesTab, "删除收藏夹", "确认删除", catalog.DeleteFolder},
+	} {
+		h.client.show(tc.tab)
+		state := browse.State{Section: h.client.LibrarySection(), Page: &catalog.LibraryPage{}}
+		if tc.tab == favoritesTab {
+			state.Page.Folders = []catalog.Folder{{ID: 1, Title: "默认收藏夹"}, {ID: 2, Title: "旅行", Custom: true}}
+			state.Page.Folder = 1
+			h.client.SetLibrary(state)
+			h.ui.Frame()
+			click(t, h.harness, "管理")
+			if !access(t, h.harness, "删除收藏夹").Disabled {
+				t.Fatal("default folder is deletable")
+			}
+			h.ui.Key(0, gui.KeyEscape)
+			state.Page = &catalog.LibraryPage{Folder: 2, Folders: state.Page.Folders}
+		}
+		h.client.SetLibrary(state)
+		h.ui.Frame()
+		open := func() {
+			if tc.tab == favoritesTab {
+				click(t, h.harness, "管理")
+			}
+			click(t, h.harness, tc.open)
+			h.ui.Frame()
+			if !h.ui.Focused("取消") || len(changes) != 0 {
+				t.Fatal("unsafe default action", tc.open, changes)
+			}
+		}
+		open()
+		click(t, h.harness, "取消")
+		open()
+		click(t, h.harness, tc.confirm)
+		if len(changes) != 1 || changes[0].Kind != tc.kind || changes[0].Folder != state.Page.Folder {
+			t.Fatal(tc.open, changes)
+		}
+		changes = nil
+	}
+	click(t, h.harness, "管理")
+	click(t, h.harness, "删除收藏夹")
+	h.client.SetScope(2)
+	h.ui.Frame()
+	if _, ok := h.ui.Find("确认删除"); ok || len(changes) != 0 {
+		t.Fatal("old account retained a destructive dialog")
+	}
+}
+
+func TestLibraryFolderToolsAndBatchSelection(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	var change catalog.LibraryChange
+	h.client.LibraryAction = func(_ browse.State, a browse.Action) error { change = a.Change; return nil }
+	h.client.show(favoritesTab)
+	p := &catalog.LibraryPage{Folder: 2, Folders: []catalog.Folder{{ID: 1, Title: "默认收藏夹"}, {ID: 2, Title: "旅行", Custom: true}}, LibraryFilter: catalog.LibraryFilter{Keyword: "推荐"}}
+	for i, v := range liveGridCards(1) {
+		p.Videos = append(p.Videos, catalog.LibraryVideo{Summary: v, ArchiveID: int64(100 + i)})
+	}
+	h.client.SetLibrary(browse.State{Section: catalog.Favorites, Page: p, Covers: shellCovers{}})
+	for _, width := range []int{800, 1120} {
+		h.ui.Resize(float32(width), 600)
+		h.ui.Frame()
+		var prev gui.Rect
+		for _, label := range []string{"切换收藏夹", "夹内搜索", "夹内搜索并筛选", "清除筛选", "最近收藏", "管理", "刷新"} {
+			r := rect(t, h.harness, label)
+			if r.X+r.W > float32(width) || !prev.Intersect(r).Empty() {
+				t.Fatal("overlapping tools", width, label, prev, r)
+			}
+			prev = r
+		}
+	}
+	click(t, h.harness, "管理")
+	click(t, h.harness, "新建收藏夹")
+	if !access(t, h.harness, "保存").Disabled {
+		t.Fatal("accepted empty name")
+	}
+	click(t, h.harness, "收藏夹名称")
+	h.ui.Type("周末")
+	click(t, h.harness, "简介（选填）")
+	h.ui.Type("稍后出发")
+	click(t, h.harness, "设为私密（仅自己可见）")
+	click(t, h.harness, "保存")
+	if change.Kind != catalog.CreateFolder || change.Title != "周末" || change.Intro != "稍后出发" || !change.Private {
+		t.Fatal(change)
+	}
+	click(t, h.harness, "管理")
+	click(t, h.harness, "批量移出")
+	if !access(t, h.harness, "确认移出").Disabled {
+		t.Fatal("accepted empty selection")
+	}
+	click(t, h.harness, "推荐 01")
+	click(t, h.harness, "推荐 03")
+	click(t, h.harness, "确认移出")
+	if change.Kind != catalog.RemoveFavorites || change.Folder != 2 || !slices.Equal(change.Archives, []int64{100, 102}) {
+		t.Fatal(change)
 	}
 }
 

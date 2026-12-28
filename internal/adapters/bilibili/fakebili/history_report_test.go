@@ -56,7 +56,7 @@ func TestReportHistoryUpdatesOnlyBoundAccount(t *testing.T) {
 func TestReportHistoryRejectsWrongCSRF(t *testing.T) {
 	s := server(t)
 	_, api := bind(t, rewrite(func(req *http.Request) (*http.Response, error) {
-		if req.URL.Path == fakebili.HistoryReport {
+		if req.URL.Path == fakebili.HistoryReport || req.URL.Path == fakebili.HistoryClear {
 			if err := req.ParseForm(); err != nil {
 				t.Fatal(err)
 			}
@@ -69,6 +69,9 @@ func TestReportHistoryRejectsWrongCSRF(t *testing.T) {
 	}), true)
 	if err := api.ReportHistory(t.Context(), 1, 101, 3); err != catalog.ServiceUnavailable {
 		t.Fatal(err)
+	}
+	if err := api.ChangeLibrary(t.Context(), catalog.LibraryChange{Kind: catalog.ClearHistory}); err != catalog.ServiceUnavailable {
+		t.Fatal("wrong CSRF allowed history cleanup", err)
 	}
 	page, err := api.Library(t.Context(), catalog.LibraryRequest{Section: catalog.CloudHistory})
 	if err != nil || len(page.Videos) == 0 || page.Videos[0].Part != "102" {

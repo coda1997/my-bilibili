@@ -11,11 +11,197 @@ import (
 
 	gui "github.com/egoist/mygo/ui"
 	"my-bilibili/cmd/my-bilibili/internal/liveverify"
+	"my-bilibili/internal/account"
 	"my-bilibili/internal/adapters/bilibili/fakebili"
 	"my-bilibili/internal/catalog"
 	accountview "my-bilibili/internal/desktop/pages/account"
+	"my-bilibili/internal/desktop/pages/browse"
 	"my-bilibili/internal/playback"
 )
+
+func TestFakeBiliLibraryManagement(t *testing.T) {
+	s := offlineServer(t)
+	a := offlineClient(t, s)
+	ui := gui.NewTester(a.testView, 1120, 760)
+	defer ui.Close()
+	click := func(label string) {
+		t.Helper()
+		if err := ui.Click(label); err != nil {
+			t.Fatal(label, err, ui.Texts())
+		}
+		ui.Frame()
+	}
+	l := &a.core.group.library
+	wait := func() *catalog.LibraryPage {
+		t.Helper()
+		waitCore(t, a.core, func() bool {
+			a.syncViews()
+			ui.Frame()
+			if l.failed != nil {
+				t.Fatal(l.failed.code)
+			}
+			return l.page != nil && l.pending == nil
+		})
+		return l.page
+	}
+	click("历史")
+	original := wait()
+	click("记录中 · 暂停")
+	if !wait().HistoryPaused {
+		t.Fatal("pause did not persist")
+	}
+	click("已暂停 · 恢复")
+	if wait().HistoryPaused {
+		t.Fatal("resume did not persist")
+	}
+	click("搜索历史")
+	ui.Type("Offline 22")
+	ui.Key(0, gui.KeyEnter)
+	if p := wait(); len(p.Videos) != 1 || p.Videos[0].ArchiveID != 22 {
+		t.Fatal(p.Keyword, len(p.Videos))
+	}
+	click("更多 · Offline 22")
+	click("删除这条历史")
+	if l.pending != nil || !ui.Focused("取消") {
+		t.Fatal("deletion before confirmation")
+	}
+	click("确认删除")
+	if p := wait(); len(p.Videos) != 0 || p.Keyword != "Offline 22" {
+		t.Fatal("filter lost on delete")
+	}
+	click("清除筛选")
+	if len(wait().Videos) != 20 {
+		t.Fatal("history did not reset to first page")
+	}
+	if err := a.libraryAction(browse.State{Section: catalog.CloudHistory, Page: original}, browse.Action{Change: catalog.LibraryChange{Kind: catalog.ClearHistory}}); err != catalog.Canceled {
+		t.Fatal("stale clear", err)
+	}
+	click("清空历史")
+	click("确认清空")
+	if len(wait().Videos) != 0 {
+		t.Fatal("history not cleared")
+	}
+	click("我的收藏")
+	wait()
+	click("管理")
+	click("新建收藏夹")
+	click("收藏夹名称")
+	ui.Type("周末")
+	click("保存")
+	if p := wait(); len(p.Folders) != 2 || !p.Folders[1].Custom {
+		t.Fatal("folder not created", p.Folders)
+	}
+	click("最近收藏")
+	click("最新发布")
+	if p := wait(); p.Order != catalog.NewlyPublished || p.Videos[0].ArchiveID != 22 {
+		t.Fatal("sort not applied")
+	}
+	click("更多 · Offline 22")
+	click("复制到其他收藏夹")
+	click("周末")
+	wait()
+	click("切换收藏夹")
+	click("周末")
+	if p := wait(); len(p.Videos) != 1 || p.Videos[0].ArchiveID != 22 {
+		t.Fatal("copy target")
+	}
+	click("管理")
+	click("删除收藏夹")
+	click("确认删除")
+	if p := wait(); len(p.Folders) != 1 || p.SelectedFolder().Custom {
+		t.Fatal("did not select default")
+	}
+	if err := a.core.group.scope.SetSaved(t.Context(), catalog.WatchLater, 1, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	click("稍后再看")
+	if len(wait().Videos) != 1 {
+		t.Fatal("watch later not seeded")
+	}
+	click("清空稍后再看")
+	click("确认清空")
+	if len(wait().Videos) != 0 {
+		t.Fatal("watch later not cleared")
+	}
+}
+
+func TestFakeBiliHistoryStatusAndFilterRecovery(t *testing.T) {
+	s := offlineServer(t)
+	s.SetFault(fakebili.HistoryShadow, fakebili.Fault{Malformed: true})
+	a := offlineClient(t, s)
+	ui := gui.NewTester(a.testView, 800, 600)
+	defer ui.Close()
+	l := &a.core.group.library
+	wait := func() {
+		t.Helper()
+		waitCore(t, a.core, func() bool { a.syncViews(); ui.Frame(); return l.page != nil && l.pending == nil })
+	}
+	a.shell.ShowHistory()
+	wait()
+	if !ui.HasText("记录状态未知") || len(l.page.Videos) == 0 || l.page.Allows(catalog.LibraryChange{Kind: catalog.PauseHistory}) {
+		t.Fatal("unverified toggle exposed")
+	}
+	s.SetFault(fakebili.HistoryShadow, fakebili.Fault{})
+	filter := catalog.LibraryFilter{Keyword: "Offline 22"}
+	if err := a.libraryAction(browse.State{Section: catalog.CloudHistory, Page: l.page}, browse.Action{Filter: &filter}); err != nil {
+		t.Fatal(err)
+	}
+	wait()
+	s.SetFault(fakebili.HistorySearch, fakebili.Fault{Status: 503})
+	if err := ui.Click("刷新"); err != nil {
+		t.Fatal(err)
+	}
+	wait()
+	if button, ok := ui.AccessNamed("清空历史"); l.failed == nil || !ok || !button.Disabled {
+		t.Fatal("stale snapshot allowed a destructive operation")
+	}
+	if err := ui.Click("清除筛选"); err != nil {
+		t.Fatal(err)
+	}
+	wait()
+	if l.failed != nil || l.page.Keyword != "" || len(l.page.Videos) != 20 {
+		t.Fatal("could not leave failed search")
+	}
+}
+
+func TestFakeBiliManagementSwitchJoinsWrite(t *testing.T) {
+	s := offlineServer(t)
+	a := offlineClient(t, s)
+	c := a.core
+	old := c.group
+	a.shell.ShowHistory()
+	waitCore(t, c, func() bool { a.syncLibrary(old); return old.library.page != nil })
+	started, canceled := make(chan struct{}, 1), make(chan struct{}, 1)
+	s.SetFault(fakebili.HistoryClear, fakebili.Fault{Started: started, Canceled: canceled, Block: make(chan struct{})})
+	state := browse.State{Section: catalog.CloudHistory, Page: old.library.page}
+	clear := browse.Action{Change: catalog.LibraryChange{Kind: catalog.ClearHistory}}
+	if err := a.libraryAction(state, clear); err != nil {
+		t.Fatal(err)
+	}
+	waitCore(t, c, func() bool { return channelDone(started) })
+	op := old.library.pending
+	if err := a.libraryAction(state, clear); err != catalog.Canceled {
+		t.Fatal("duplicate write", err)
+	}
+	if err := (clientAccountController{c}).Logout(); err != nil {
+		t.Fatal(err)
+	}
+	waitCore(t, c, func() bool {
+		return c.account.Snapshot().Phase == account.SignedOut && c.group != nil && c.group != old && channelDone(canceled)
+	})
+	if !channelDone(op.done) || op.code != catalog.Canceled {
+		t.Fatal("retired write still active")
+	}
+	signInOffline(t, c)
+	a.syncViews()
+	if err := a.libraryAction(state, clear); err != catalog.Canceled {
+		t.Fatal("old snapshot accepted", err)
+	}
+	p, err := c.group.catalog.Library(t.Context(), catalog.LibraryRequest{Section: catalog.CloudHistory})
+	if err != nil || len(p.Videos) != 20 {
+		t.Fatal("replacement account changed", err)
+	}
+}
 
 func TestFakeBiliLibraryAppendErrorRequiresManualRetry(t *testing.T) {
 	server := offlineServer(t)

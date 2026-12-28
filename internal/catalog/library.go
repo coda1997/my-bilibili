@@ -13,7 +13,8 @@ const (
 )
 
 type LibraryRequest struct {
-	Section       LibrarySection
+	Section LibrarySection
+	LibraryFilter
 	Page          int
 	Folder        int64
 	ReloadFolders bool
@@ -22,11 +23,14 @@ type LibraryRequest struct {
 }
 
 type Folder struct {
-	ID    int64
-	Title string
+	ID              int64
+	Title           string
+	Intro           string
+	Private, Custom bool
 }
 
 type LibraryVideo struct {
+	ArchiveID int64
 	PartTitle string
 	WatchedAt int64
 	Summary
@@ -37,10 +41,13 @@ type LibraryVideo struct {
 
 // A zero Next ends pagination. Only the account owning the page may use it.
 type LibraryPage struct {
-	Videos  []LibraryVideo
-	Folders []Folder
-	Folder  int64
-	Next    LibraryRequest
+	LibraryFilter
+	HistoryPaused      bool
+	HistoryStatusError Code
+	Videos             []LibraryVideo
+	Folders            []Folder
+	Folder             int64
+	Next               LibraryRequest
 }
 
 // SavedItem is a snapshot of one video's membership in one collection.
