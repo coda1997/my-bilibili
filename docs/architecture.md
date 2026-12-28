@@ -195,7 +195,8 @@ controller's paused position sample. The history page waits for queued reports
 before offering resume and refreshes the server rows after a successful report.
 While browsing history alongside the floating player, a report preserves
 visible rows and scroll position but retires their pagination cursor until
-refresh or re-entry. Selecting the playing video returns to the same session.
+refresh or re-entry, even if the panel closes. Selecting the playing video
+returns to the same session.
 Guest, fixture and read-only verification clients do not enable reporting.
 
 The [home feed](../cmd/my-bilibili/client_feed.go) admits a signed-in request

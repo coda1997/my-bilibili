@@ -119,10 +119,9 @@ func (a *clientApplication) syncLibrary(g *clientScope) {
 		a.shell.SetLibrary(browse.State{})
 		return
 	}
-	// A pending report may change both the resume target and the page order.
-	// Wait for the worker without blocking navigation or using local progress.
-	readingHistory := section == catalog.CloudHistory && l.section == section && l.page != nil && !l.hidden &&
-		a.picture != nil && a.picture.window != nil && !a.picture.closed
+	// Closing the panel can queue a final report without leaving history.
+	// The visible snapshot belongs to the browsing visit, not the panel.
+	readingHistory := section == catalog.CloudHistory && l.section == section && l.page != nil && !l.hidden
 	if section == catalog.CloudHistory && g.cloud != nil && g.cloud.writing.Load() {
 		if readingHistory {
 			a.shell.SetLibrary(browse.State{Section: section, Page: l.page, Generation: l.generation, Capped: l.capped, Loading: true, Covers: scopeCoverView{g}})
@@ -146,7 +145,9 @@ func (a *clientApplication) syncLibrary(g *clientScope) {
 					snapshot.Next = catalog.LibraryRequest{}
 					l.page = &snapshot
 				}
-				l.failed = nil
+				if l.failed != nil && l.failed.mode == libraryAppend {
+					l.failed = nil
+				}
 			}
 		}
 	}
