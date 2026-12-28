@@ -18,12 +18,12 @@ const (
 )
 
 var (
-	Selection         = style.LightDark(style.Hex("#e6e6e9"), style.Hex("#57575d"))
-	SelectedInk       = style.LightDark(style.Hex("#b82254"), style.Hex("#ff9abe"))
+	Selection         = style.LightDark(style.Hex("#e1e1e5"), style.Hex("#505055"))
+	SelectedInk       = style.LightDark(style.Hex("#a3194e"), style.Hex("#ffb6ce"))
 	OverlayHover      = style.Hex("#ac2554")
 	OverlayPressed    = style.Hex("#861b42")
-	Rail              = style.LightDark(style.Hex("#efeff2"), style.Hex("#2b2b2e"))
-	RailSelection     = style.LightDark(style.RGBA(0, 0, 0, .065), style.RGBA(255, 255, 255, .14))
+	Rail              = style.LightDark(style.Hex("#f1f1f3"), style.Hex("#28282a"))
+	RailSelection     = style.LightDark(style.RGBA(0, 0, 0, .085), style.RGBA(255, 255, 255, .16))
 	White             = style.RGB(255, 255, 255)
 	Media             = style.RGB(10, 10, 14)
 	MediaMuted        = style.RGB(187, 196, 210)
@@ -34,7 +34,7 @@ var (
 func FollowAppearance(c *gui.Context, useBrand func() bool) {
 	light := gui.LightTheme().WithAccent(style.Hex("#c62560"))
 	dark := gui.DarkTheme().WithAccent(style.Hex("#ff81a9"))
-	light.TextMuted, dark.TextMuted = style.Hex("#66676f"), style.Hex("#b1b2ba")
+	light.TextMuted, dark.TextMuted = style.Hex("#606066"), style.Hex("#bababf")
 	dark.Background = style.Hex("#1c1c1e")
 	gui.Effect(func() {
 		prefs := c.Preferences()
@@ -52,11 +52,11 @@ func MediaTheme(c *gui.Context) func() *gui.Theme {
 }
 
 var (
-	LargeTitle   = style.Of(style.FontSize(23), style.FontWeight(style.Bold))
+	LargeTitle   = style.Of(style.FontSize(22), style.FontWeight(style.Bold))
 	Title        = style.Of(style.FontSize(17), style.FontWeight(style.Semibold))
 	PageTitle    = style.Of(Title, style.FontWeight(style.Bold))
 	Section      = style.Of(style.FontSize(15), style.FontWeight(style.Semibold))
-	Headline     = style.Of(style.FontSize(14), style.FontWeight(style.Semibold))
+	Headline     = style.Of(style.FontSize(13), style.FontWeight(style.Bold))
 	Body         = style.FontSize(13)
 	Emphasis     = style.Of(Body, style.FontWeight(style.Medium))
 	Secondary    = style.Of(Body, style.TextColor(style.Palette.TextMuted))
@@ -64,6 +64,6 @@ var (
 	Footnote     = style.FontSize(11)
 	Status       = style.FontSize(15)
 	Reading      = style.FontSize(14)
-	SidebarLabel = style.FontSize(13.5)
+	SidebarLabel = style.FontSize(13)
 	Paragraph    = style.Of(Reading, style.FixedLineHeight(21))
 )

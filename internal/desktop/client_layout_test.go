@@ -337,6 +337,28 @@ func TestWatchColumnsHoldAcrossSmallResizes(t *testing.T) {
 	}
 }
 
+func TestScrollEdgeFollowsViewport(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	defer h.ui.Close()
+	h.client.SetRecommendations(liveGridCards(1), shellCovers{}, nil)
+	h.ui.SetDark(false)
+	h.ui.Frame()
+	grid := rect(t, h.harness, "推荐视频列表")
+	// Sample inside the empty leading margin, outside every thumbnail.
+	edge := func() uint8 { return h.ui.Image().RGBAAt(int(grid.X+5), int(grid.Y)).R }
+	top := edge()
+	h.ui.Scroll(grid.Center(), 0, 90)
+	h.ui.Frame()
+	if edge() >= top {
+		t.Fatal("scrolled content has no leading separator")
+	}
+	h.ui.Scroll(grid.Center(), 0, -90)
+	h.ui.Frame()
+	if edge() != top || rect(t, h.harness, "推荐视频列表") != grid {
+		t.Fatal("separator persisted at rest or changed the viewport")
+	}
+}
+
 func TestVirtualFeedBoundsDemandAndKeepsDeepAnchor(t *testing.T) {
 	h := newClientHarness(t, 1120, 600)
 	defer h.ui.Close()

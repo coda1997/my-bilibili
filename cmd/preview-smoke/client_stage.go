@@ -25,7 +25,7 @@ func (c *client) clientStart(ctx context.Context) (clientObserved, error) {
 	return c.clientUntil(ctx, 10*time.Second, clientRestoredAccount)
 }
 
-func (c *client) clientOpen(ctx context.Context, entry string, part int) (clientObserved, error) {
+func (c *client) clientOpen(ctx context.Context, entry string, part, quality int) (clientObserved, error) {
 	before, err := c.clientSnapshot(ctx)
 	if err != nil {
 		return before, err
@@ -39,7 +39,7 @@ func (c *client) clientOpen(ctx context.Context, entry string, part int) (client
 	opened, err := c.clientUntil(ctx, 10*time.Second, func(o clientObserved) bool {
 		return clientPlaying(o) && o.Navigation > before.Navigation && o.Visit > before.Visit &&
 			o.Parts == 2 && o.PlaybackPart == part && o.SelectedPart == part &&
-			o.Qualities == 2 && o.PlaybackQuality == 1 && o.SelectedQuality == 1 &&
+			o.Qualities == 2 && o.PlaybackQuality == quality && o.SelectedQuality == quality &&
 			!o.Resolving && o.SourceActive == 0 && o.SourceCalls >= before.SourceCalls+2
 	})
 	if err != nil {
@@ -255,7 +255,7 @@ func (c *client) clientSearchScene(ctx context.Context, _ *ownedProcess, dir str
 		return err
 	}
 	r.passClient("client-empty-search", "valid empty first page remains distinct from the prior service failure", o)
-	o, err = c.clientOpen(ctx, "https://www.bilibili.com/video/BV0000000001?p=2", 2)
+	o, err = c.clientOpen(ctx, "https://www.bilibili.com/video/BV0000000001?p=2", 2, 1)
 	if err != nil {
 		return err
 	}
@@ -270,7 +270,7 @@ func (c *client) clientPlaybackScene(ctx context.Context, _ *ownedProcess, dir s
 	if _, err := c.clientStart(ctx); err != nil {
 		return err
 	}
-	if _, err := c.clientOpen(ctx, "BV0000000001", 1); err != nil {
+	if _, err := c.clientOpen(ctx, "BV0000000001", 1, 1); err != nil {
 		return err
 	}
 	if _, err := c.clientPause(ctx); err != nil {
@@ -311,7 +311,8 @@ func (c *client) clientPlaybackScene(ctx context.Context, _ *ownedProcess, dir s
 	}
 	r.passClient("client-explicit-part-starts-at-zero", "explicit second-part intent creates a fresh visit/generation near zero, then pauses", o)
 	previousNavigation := o.Navigation
-	o, err = c.clientOpen(ctx, "BV0000000002", 1)
+	// The quality chosen above carries across videos in this client.
+	o, err = c.clientOpen(ctx, "BV0000000002", 1, 2)
 	if err != nil {
 		return err
 	}
@@ -321,7 +322,7 @@ func (c *client) clientPlaybackScene(ctx context.Context, _ *ownedProcess, dir s
 	if _, err = c.picture(ctx, dir, "client-second-video.png"); err != nil {
 		return err
 	}
-	r.passClient("client-cross-video-native-replacement", "new navigation accepted only after outgoing ownership retirement; fresh current-engine picture", o)
+	r.passClient("client-cross-video-native-replacement", "new navigation accepted only after outgoing ownership retirement; fresh current-engine picture with the second quality retained", o)
 	return nil
 }
 
@@ -329,7 +330,7 @@ func (c *client) clientSegmentScene(ctx context.Context, _ *ownedProcess, _ stri
 	if _, err := c.clientStart(ctx); err != nil {
 		return err
 	}
-	if _, err := c.clientOpen(ctx, "BV0000000001", 1); err != nil {
+	if _, err := c.clientOpen(ctx, "BV0000000001", 1, 1); err != nil {
 		return err
 	}
 	if _, err := c.clientSeek(ctx, 5*time.Second); err != nil {
@@ -348,18 +349,20 @@ func (c *client) clientSegmentScene(ctx context.Context, _ *ownedProcess, _ stri
 		return errors.New("synthetic catalog duration replaced actual native duration")
 	}
 	r.passClient("client-segment-current-window", "actual native5s, current segment1 and five original current-segment entries; visible prepared overlay", before)
-	if _, err = c.clientSeek(ctx, 18*time.Second); err != nil {
+	// The 4s and 5s comments now travel for 16s. At 23s only the
+	// 18s comment should be visible, even with the next segment cached.
+	if _, err = c.clientSeek(ctx, 23*time.Second); err != nil {
 		return err
 	}
 	o, err := c.clientUntil(ctx, 10*time.Second, func(o clientObserved) bool {
 		return clientReady(o) && o.Segment == 1 && o.CachedSegments == 2 && o.CachedEntries == 6 && o.CachedTextBytes > before.CachedTextBytes &&
 			o.DanmakuRevision > before.DanmakuRevision && o.DanmakuGeneration == before.Playback.Generation &&
-			o.DanmakuActiveRequests == 0 && o.DanmakuError == catalog.None && o.APIActive == 0 && o.APIRequests == before.APIRequests+1 && o.VisibleComments <= 1
+			o.DanmakuActiveRequests == 0 && o.DanmakuError == catalog.None && o.APIActive == 0 && o.APIRequests == before.APIRequests+1 && o.VisibleComments == 1
 	})
 	if err != nil {
 		return err
 	}
-	r.passClient("client-segment-next-prefetch", "actual native18s remains segment1; next segment accepted into second slot, with no future361s text shown", o)
+	r.passClient("client-segment-next-prefetch", "native 23s remains in segment 1 with the next segment cached and one visible comment", o)
 	prefetch := o
 	if _, err = c.clientSeek(ctx, 5*time.Second); err != nil {
 		return err
@@ -383,7 +386,7 @@ func (c *client) clientSegmentScene(ctx context.Context, _ *ownedProcess, _ stri
 		return err
 	}
 	r.passClient("client-quality-reuses-current-segment", "same-part quality changes native presentation generation while retaining accepted segment cache", o)
-	r.Checks = append(r.Checks, check{Scenario: r.Scenario, Name: "native-current-segment-1-to-2", Result: "not-tested", Detail: "existing native fixture is30s; this scene proves5s/18s/5s cache-window epochs, while controlled decoder/loader tests cover absolute times beyond360s"})
+	r.Checks = append(r.Checks, check{Scenario: r.Scenario, Name: "native-current-segment-1-to-2", Result: "not-tested", Detail: "existing native fixture is30s; this scene proves5s/23s/5s cache-window epochs, while controlled decoder/loader tests cover absolute times beyond360s"})
 	return nil
 }
 
@@ -401,7 +404,7 @@ func (c *client) clientAccountScene(ctx context.Context, _ *ownedProcess, expiry
 	if _, err := c.clientStart(ctx); err != nil {
 		return err
 	}
-	before, err := c.clientOpen(ctx, "BV0000000001", 1)
+	before, err := c.clientOpen(ctx, "BV0000000001", 1, 1)
 	if err != nil {
 		return err
 	}

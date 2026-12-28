@@ -262,6 +262,9 @@ func (v *Client) CommitSuspend(id NavigationID, pane TemporaryPane) bool {
 	}
 	v.suspendFailed = false
 	v.show(target)
+	if pane == HistoryPane {
+		v.focusRoute = true
+	}
 	return true
 }
 

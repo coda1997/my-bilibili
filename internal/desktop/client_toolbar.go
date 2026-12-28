@@ -28,7 +28,7 @@ func (v *Client) toolbar() gui.Element {
 	const buttonGap = basic.ControlGap
 	state := v.presentation
 	c := gui.Current()
-	bar := gui.Row().Key("client-toolbar").Role(gui.RoleGroup).Label("视频工具栏").Style(style.Width(style.Fill), style.Height(ToolbarHeight), style.Align(style.Center)).DragWindow()
+	bar := basic.WindowToolbar("视频工具栏").Key("client-toolbar").Style(style.Width(style.Fill), style.Height(ToolbarHeight), style.Align(style.Center)).DragWindow()
 	bar.Children(func() {
 		var sidebar gui.Element
 		gui.Box().Style(basic.SidebarBackground(c), style.Height(ToolbarHeight), style.Align(style.Start), style.Justify(style.Center), style.Dynamic(func() style.Attr {
@@ -39,7 +39,7 @@ func (v *Client) toolbar() gui.Element {
 			}
 			return style.Of(inset, style.Width(w))
 		})).Children(func() {
-			sidebar = basic.IconButton("client-toggle-sidebar", "切换侧栏", basic.PanelIcon).KeepFocus().AccessSelected(func() bool { return sidebarWidth(state.Get().pane, c.Size().Get().Width) > 0 }).OnClick(v.toggleSidebar)
+			sidebar = basic.ToolbarButton("client-toggle-sidebar", "切换侧栏", basic.PanelIcon).KeepFocus().AccessSelected(func() bool { return sidebarWidth(state.Get().pane, c.Size().Get().Width) > 0 }).OnClick(v.toggleSidebar)
 		})
 		gui.Row().Style(style.Height(ToolbarHeight), style.Grow(1), style.PaddingRight(18), style.Gap(buttonGap), basic.ContentBackground, style.Align(style.Center), style.Dynamic(func() style.Attr {
 			pane := state.Get().pane
@@ -56,14 +56,14 @@ func (v *Client) toolbar() gui.Element {
 				return NavigationID{}
 			}, func(id NavigationID) {
 				if id != (NavigationID{}) {
-					basic.IconButton("client-back", "返回", basic.BackIcon).Disabled(func() bool { return state.Get().backDisabled }).OnClick(func() { v.leavePlayer(id) })
+					basic.ToolbarButton("client-back", "返回", basic.BackIcon).Disabled(func() bool { return state.Get().backDisabled }).OnClick(func() { v.leavePlayer(id) })
 					gui.Show(func() bool { return !state.Get().pane.playerSidebar }, func() {
-						basic.IconButton("client-history", "历史", basic.HistoryIcon).OnClick(func() { v.temporary(HistoryPane) })
+						basic.ToolbarButton("client-history", "历史", basic.HistoryIcon).OnClick(func() { v.navigateTo(cloudTab) })
 					})
 				}
 			})
 			gui.Show(func() bool { return state.Get().pane.tab == creatorTab }, func() {
-				basic.IconButton("creator-back", "返回", basic.BackIcon).Disabled(func() bool {
+				basic.ToolbarButton("creator-back", "返回", basic.BackIcon).Disabled(func() bool {
 					return state.Get().Closing || state.Get().Switching
 				}).OnClick(v.backCreator)
 			})
@@ -135,7 +135,8 @@ func (v *Client) accountButton(compact bool) {
 		}
 		return "账号 · " + accountLabel(s.ClientStatus)
 	}
-	button := basic.Action(basic.AccountAction).Key("client-account").Label("账号").Tooltip(label).AccessSelected(func() bool { return state.Get().pane.tab == accountTab })
+	selected := func() bool { return state.Get().pane.tab == accountTab }
+	button := basic.Action(basic.AccountAction).Key("client-account").Label("账号").Tooltip(label).AccessSelected(selected).Style(basic.Selectable(selected))
 	gui.Watch(func() clientRoute { return state.Get().pane.tab }, func(tab, _ clientRoute) {
 		if v.focusAccount && tab != accountTab && compact == (sidebarWidth(state.Peek().pane, gui.Current().Size().Peek().Width) == 0) {
 			v.focusAccount = false
@@ -178,10 +179,9 @@ func (v *Client) accountButton(compact bool) {
 	button.OnClick(func() {
 		if v.tab == accountTab {
 			v.DismissAccount()
-		} else {
-			v.temporary(AccountPane)
+			return
 		}
-		v.invalidate()
+		v.navigateTo(accountTab)
 	})
 }
 
@@ -190,34 +190,30 @@ func (v *Client) sidebar(pane clientPane, height float32) {
 	width := sidebarWidth(pane, c.Size().Peek().Width)
 	sidebar := gui.Column().Key("client-sidebar").Style(style.Width(width), style.Height(height), style.Padding(5, 10, 8, 10), style.Gap(2))
 	sidebar.Children(func() {
-		item := func(key, label string, icon *gui.SVG, tab clientRoute, action func()) {
-			selected := tab == pane.tab
-			button := navigation.Destination(key, label, icon, width-20, selected).Disabled(pane.closing)
-			if selected && v.focusRoute {
-				v.focusRoute = false
-				button.AutoFocus()
+		basic.SidebarTabs("侧栏").Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
+			item := func(key, label string, icon *gui.SVG, tab clientRoute) {
+				selected := tab == pane.tab
+				button := navigation.Destination(key, label, icon, width-20, selected).Disabled(pane.closing)
+				if selected && v.focusRoute {
+					v.focusRoute = false
+					button.AutoFocus()
+				}
+				button.OnClick(func() { v.navigateTo(tab) })
 			}
-			button.OnClick(func() { action(); v.invalidate() })
-		}
-		if pane.recommendations {
-			item("client-recommendations", "推荐", basic.TVMark, feedTab, func() { v.browse(feedTab) })
-		}
-		item("client-catalog", "视频搜索", basic.SearchIcon, catalogTab, func() {
-			v.ShowCatalog()
-			if v.tab == catalogTab {
-				// The click and the replacement sidebar both restore focus during layout.
-				v.focusField = true
+			if pane.recommendations {
+				item("client-recommendations", "推荐", basic.TVMark, feedTab)
+			}
+			item("client-catalog", "视频搜索", basic.SearchIcon, catalogTab)
+			if v.LibraryAction != nil {
+				item("client-following", libraryTitle(followingTab), basic.FollowingIcon, followingTab)
+			}
+			basic.Text("我的").Style(basic.Caption, style.Padding(16, 12, 4, 12), basic.SecondaryInk)
+			item("client-history", "历史", basic.HistoryIcon, cloudTab)
+			if v.LibraryAction != nil {
+				item("client-later", libraryTitle(laterTab), basic.LaterIcon, laterTab)
+				item("client-favorites", libraryTitle(favoritesTab), basic.FavoriteIcon, favoritesTab)
 			}
 		})
-		if v.LibraryAction != nil {
-			item("client-following", libraryTitle(followingTab), basic.FollowingIcon, followingTab, func() { v.browse(followingTab) })
-		}
-		basic.Text("我的").Style(basic.Caption, style.Padding(16, 12, 4, 12), basic.SecondaryInk)
-		item("client-history", "历史", basic.HistoryIcon, cloudTab, func() { v.temporary(HistoryPane) })
-		if v.LibraryAction != nil {
-			item("client-later", libraryTitle(laterTab), basic.LaterIcon, laterTab, func() { v.browse(laterTab) })
-			item("client-favorites", libraryTitle(favoritesTab), basic.FavoriteIcon, favoritesTab, func() { v.browse(favoritesTab) })
-		}
 		basic.Spacer()
 		v.accountButton(false)
 	})

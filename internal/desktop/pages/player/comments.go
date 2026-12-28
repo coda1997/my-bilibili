@@ -68,7 +68,7 @@ func (p *WatchPanel) discussion(width, height float32) {
 	var input *gui.TextInputElement
 	sortButtons := make(map[catalog.CommentSort]gui.Element)
 	sorter := func() {
-		basic.ToolbarGroup().Label("评论排序").Children(func() {
+		basic.ContentTabs("评论排序").Children(func() {
 			for _, option := range []struct {
 				name string
 				sort catalog.CommentSort
@@ -274,6 +274,7 @@ func (p *WatchPanel) comments(comments []catalog.Comment, width, height float32,
 		list.ScrollTo(min(p.commentAnchor, len(comments)-1), style.Start)
 	}
 	list.TrackScroll(p.commentScroll)
+	basic.ScrollEdge(list.Element, p.commentScroll)
 	gui.Watch(p.commentScroll.Y, func(_, _ float32) {
 		first, last := list.Visible()
 		if first >= last {

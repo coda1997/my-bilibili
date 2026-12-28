@@ -9,6 +9,118 @@ import (
 	"my-bilibili/internal/catalog"
 )
 
+func TestMenuNavigationAndDuration(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	defer h.ui.Close()
+	cards := liveGridCards(1)
+	cards[0].Duration = 15 * time.Minute
+	h.client.SetRecommendations(cards, shellCovers{}, nil)
+	h.ui.Frame()
+	h.client.Perform(DurationMedium)
+	h.ui.Frame()
+	if !h.ui.HasText("10–30 分钟") || !slices.Equal(h.client.VisibleCoverIDs(), []string{"1"}) {
+		t.Fatal("menu duration and compact toolbar diverged")
+	}
+	h.ui.Resize(1120, 760)
+	click(t, h.harness, "全部")
+	if !h.client.CommandState(DurationAll).Checked || h.client.CommandState(DurationMedium).Checked {
+		t.Fatal("menu did not follow the expanded toolbar")
+	}
+	h.client.Perform(Sidebar)
+	h.ui.Advance(200 * time.Millisecond)
+	h.client.Perform(GoCatalog)
+	h.ui.Frame()
+	if !h.ui.Focused(toolbarLabel) || h.client.CommandState(GoFeed).Enabled || h.client.CommandState(DurationAll).Enabled {
+		t.Fatal("navigation should respect the active editor")
+	}
+	h.ui.Key(0, gui.KeyEscape)
+	h.client.Perform(GoFeed)
+	h.ui.Frame()
+	if !h.client.RecommendationsVisible() || !h.ui.Focused("切换侧栏") {
+		t.Fatal("hidden sidebar lost its focus fallback")
+	}
+}
+
+func TestHistoryMenuFocusAfterPause(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	defer h.ui.Close()
+	var pending NavigationID
+	h.client.Suspend = func(id NavigationID, pane TemporaryPane) {
+		if pane == HistoryPane {
+			pending = id
+		}
+	}
+	id := h.openPlayer(h.view)
+	h.client.Perform(GoHistory)
+	h.ui.Frame()
+	if pending != id || !h.client.PlayerVisible() || !h.client.CommitSuspend(id, HistoryPane) {
+		t.Fatal("history bypassed pause confirmation")
+	}
+	h.ui.Frame()
+	if !h.ui.Focused("历史") || !h.client.CommandState(GoHistory).Checked {
+		t.Fatal("history lost focus after delayed pause")
+	}
+	h.client.Perform(Back)
+	h.ui.Frame()
+	if !h.client.PlayerVisible() {
+		t.Fatal("Back lost the suspended player")
+	}
+}
+
+func TestFindReplacesExistingQuery(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	defer h.ui.Close()
+	h.client.query.Set("上次搜索 🎬")
+	h.ui.Frame()
+	h.ui.Key(gui.Super, gui.KeyF)
+	h.ui.Type("旅行")
+	h.ui.Frame()
+	if got := h.client.query.Peek(); got != "旅行" || len(h.search.calls) != 0 {
+		t.Fatalf("Find and type: query %q, calls %v", got, h.search.calls)
+	}
+}
+
+func TestSidebarKeyboardNavigation(t *testing.T) {
+	h := newClientHarness(t, 800, 600)
+	defer h.ui.Close()
+	h.client.SetRecommendations(liveGridCards(1), shellCovers{}, nil)
+	h.ui.Frame()
+	if err := h.ui.Focus("推荐"); err != nil {
+		t.Fatal(err)
+	}
+	h.ui.Key(0, gui.KeyDown)
+	if !h.ui.Focused("视频搜索") || !h.client.RecommendationsVisible() {
+		t.Fatal("Down should move focus to search without leaving recommendations")
+	}
+	h.ui.Key(0, gui.KeyDown)
+	h.ui.Key(0, gui.KeySpace)
+	h.ui.Frame()
+	if !h.ui.Focused("历史") || !access(t, h.harness, "历史").Selected {
+		t.Fatal("keyboard activation lost the selected destination")
+	}
+	h.ui.Key(0, gui.KeyUp)
+	h.ui.Key(0, gui.KeySpace)
+	h.ui.Frame()
+	if !h.ui.Focused(toolbarLabel) {
+		t.Fatal("activating search did not enter the editor")
+	}
+}
+
+func TestToolbarAndSidebarAccessibility(t *testing.T) {
+	h := newClientHarness(t, 1120, 760)
+	defer h.ui.Close()
+	if toolbar, ok := h.ui.AccessByRole(gui.RoleToolbar, "视频工具栏"); !ok || !toolbar.Horizontal {
+		t.Error("missing horizontal toolbar")
+	}
+	if tabs, ok := h.ui.AccessByRole(gui.RoleTabList, "侧栏"); !ok || !tabs.Vertical {
+		t.Error("missing vertical sidebar navigation")
+	}
+	click(t, h.harness, "账号")
+	if width := rect(t, h.harness, "开始扫码登录").W; width > 240 {
+		t.Errorf("login button stretched to %g pt", width)
+	}
+}
+
 func TestToolbarSearchFocusWidth(t *testing.T) {
 	h := newClientHarness(t, 1120, 760)
 	defer h.ui.Close()

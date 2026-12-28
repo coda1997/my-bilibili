@@ -270,7 +270,8 @@ func (g *Feed) controls(frame feedPresentation, closing bool) {
 		if frame.filter != 0 && !frame.hasVideos {
 			caption = "换一批看看"
 		}
-		button := basic.Action(basic.ToolbarAction).Label(caption).Key(fmt.Sprintf("client-feed-refresh-%d-%d", frame.scope, frame.revision)).Tooltip(caption).Disabled(closing || frame.pending || !frame.canRefresh)
+		key := fmt.Sprintf("client-feed-refresh-%d-%d", frame.scope, frame.revision)
+		button := basic.ToolbarActionButton(key, caption).Disabled(closing || frame.pending || !frame.canRefresh)
 		button.Children(func() {
 			if frame.pending && !frame.loadingMore && frame.hasVideos {
 				basic.Spinner().Label("正在更换推荐视频").Style(style.Size(14))
@@ -300,6 +301,14 @@ func (g *Feed) controls(frame feedPresentation, closing bool) {
 	}
 }
 
+func (g *Feed) DurationFilter() int { return g.filter }
+
+func (g *Feed) SetDurationFilter(index int) {
+	if index >= 0 && index < navigation.DurationCount && g.CanChangeLayout() {
+		g.selectDuration(g.snapshot(), index)
+	}
+}
+
 func (g *Feed) selectDuration(frame feedPresentation, index int) {
 	if frame.batch != g.batch || index == g.filter {
 		return
@@ -319,7 +328,7 @@ func (g *Feed) filters(frame feedPresentation, closing, compact bool) {
 		navigation.DurationFilters(frame.filter, closing, choose)
 		basic.Spacer()
 	}
-	basic.ToolbarGroup().Children(func() {
+	basic.ToolbarGroup().Label("显示方式").Children(func() {
 		for i, option := range []struct {
 			label string
 			icon  *gui.SVG

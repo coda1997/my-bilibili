@@ -347,11 +347,6 @@ func (v *Client) Render(status func() ClientStatus) {
 						v.renderPane(context, body.clientPane, width, body.height, func() bool {
 							return !context.FocusTakesText() && !toolbar.FocusWithin() && !sidebar.FocusWithin() && (v.popup == nil || !v.popup.Peek())
 						})
-						if body.tab != playerTab {
-							gui.Show(func() bool { return !context.Preferences().ReduceTransparency }, func() {
-								basic.ScrollEdge(gui.Box().PassThrough(true).Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Width(width), style.Height(8)))
-							})
-						}
 					})
 				})
 			})

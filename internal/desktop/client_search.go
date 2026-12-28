@@ -19,6 +19,10 @@ func (v *Client) editQuery(query string) {
 	if v.query.Peek() != query {
 		v.searchInput.ReplaceText(0, math.MaxInt, query)
 	}
+	v.selectQuery()
+}
+
+func (v *Client) selectQuery() {
 	v.searchInput.Focus()
 	v.searchInput.SetTextSelection(0, math.MaxInt)
 }

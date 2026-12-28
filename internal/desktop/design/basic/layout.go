@@ -32,6 +32,8 @@ var (
 	GroupPanel           = style.Of(style.Radius(13), SubtleBackground)
 )
 
+func SetShowBorders(on bool) { f.SetShowBorders(on) }
+
 func FollowAppearance(c *gui.Context, brand func() bool) { f.FollowAppearance(c, brand) }
 
 func Surface(el gui.Element, kind f.Surface) gui.Element { return f.Apply(el, kind) }
@@ -52,7 +54,7 @@ func MediaControls(visible *gui.Signal[bool], build func(bar gui.Element)) {
 
 func SidebarBackground(c *gui.Context) style.Attr { return f.SidebarBackground(c) }
 
-func ScrollEdge(el gui.Element) { f.ScrollEdge(el) }
+func ScrollEdge(el gui.Element, scroll *gui.ScrollState) { f.ScrollEdge(el, scroll) }
 
 func Row() gui.Element { return gui.Row().Style(style.Align(style.Center), style.Gap(ControlGap)) }
 
@@ -60,6 +62,20 @@ func Column() gui.Element { return gui.Column().Style(style.Gap(ControlGap)) }
 
 func Spacer() gui.Element { return gui.Box().Style(style.Grow(1)) }
 
-func ToolbarGroup() gui.Element {
-	return Surface(gui.Row().FocusGroup(gui.Horizontal).Style(style.Height(f.GroupHeight), style.Padding(3), style.Align(style.Center), style.Shrink(0)), Toolbar)
+func WindowToolbar(label string) gui.Element {
+	return gui.Row().Role(gui.RoleToolbar).Orientation(gui.Horizontal).Label(label)
+}
+
+func SidebarTabs(label string) gui.Element {
+	return gui.Column().Role(gui.RoleTabList).Orientation(gui.Vertical).FocusGroup(gui.Vertical).Label(label)
+}
+
+func segments() gui.Element {
+	return gui.Row().Orientation(gui.Horizontal).FocusGroup(gui.Horizontal).Style(style.Height(f.GroupHeight), style.Padding(3), style.Align(style.Center), style.Shrink(0))
+}
+
+func ToolbarGroup() gui.Element { return Surface(segments(), Toolbar) }
+
+func ContentTabs(label string) gui.Element {
+	return segments().Role(gui.RoleTabList).Label(label).Style(style.Radius(f.GroupHeight/2), SubtleBackground)
 }

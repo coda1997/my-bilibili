@@ -43,7 +43,7 @@ func OnFieldEscape(input *gui.TextInputElement, escape func()) {
 }
 
 func fieldStyle() style.Attr {
-	return style.Of(style.Radius(f.GroupHeight/2), style.Height(f.GroupHeight), Body, SubtleBackground, PrimaryInk, style.BorderWidth(1), style.BorderColor(style.Palette.Border))
+	return style.Of(style.Radius(f.GroupHeight/2), style.Height(f.GroupHeight), Body, SubtleBackground, PrimaryInk, style.BorderWidth(1), style.Dynamic(f.FieldBorder))
 }
 
 type SearchOptions struct {
@@ -69,7 +69,7 @@ func SearchField(value *gui.Signal[string], options SearchOptions) *gui.TextInpu
 			if input.Focused() {
 				return style.BorderColor(style.Palette.Accent)
 			}
-			return style.BorderColor(style.Palette.Border)
+			return f.FieldBorder()
 		})).Draw(func(p *gui.Painter, r gui.Rect) {
 			if input.FocusVisible() {
 				p.FocusRing(r, f.GroupHeight/2)
@@ -89,7 +89,9 @@ func SearchField(value *gui.Signal[string], options SearchOptions) *gui.TextInpu
 			}
 			gui.For(suggestions, func(s string) string { return s }, func(q string) {
 				option := combo.Item(q).Label(q).Tooltip(q).Style(f.Highlight, style.Height(30), style.Radius(f.ItemRadius), style.Align(style.Center), style.PaddingX(9), style.Checked(style.Background(f.Selection)))
-				option.Children(func() { Text(q).Style(style.SingleLine(true), style.MaxWidth(148)) })
+				option.Children(func() {
+					Text(q).Style(style.SingleLine(true), style.Dynamic(func() style.Attr { return style.MaxWidth(options.Width() - 28) }))
+				})
 				option.OnClick(options.Submit)
 			})
 		}, gui.Placement{Align: style.Center, Offset: 4})

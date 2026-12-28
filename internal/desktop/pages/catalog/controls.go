@@ -33,7 +33,7 @@ func (v *View) searchControls(status *gui.Signal[searchStatus], width float32) {
 	gui.DynamicOn(func() catalog.SearchOptions { return status.Get().options }, func(current catalog.SearchOptions) {
 		choose := func(options catalog.SearchOptions) { v.changeOptions(status, options) }
 		gui.Row().Style(style.Width(width), style.Wrap(true), style.Gap(8), style.Align(style.Center)).Children(func() {
-			basic.ToolbarGroup().Children(func() {
+			basic.ContentTabs("搜索范围").Children(func() {
 				for i, label := range []string{"视频", "UP 主"} {
 					users := i == 1
 					navigation.Tab(label, 56, func() bool { return current.Creators == users }).OnClick(func() {
@@ -94,10 +94,10 @@ func sortPicker(width float32, current catalog.SearchOptions, choose func(catalo
 		}
 	}
 	if width >= 850 || current.Creators && width >= 420 {
-		basic.ToolbarGroup().Children(func() {
+		basic.ContentTabs("排序方式").Children(func() {
 			for _, choice := range choices {
 				selected := current.Order == choice.order
-				navigation.Choice(choice.label, func() bool { return selected }).Style(style.PaddingX(8)).
+				navigation.Choice(choice.label, func() bool { return selected }).Role(gui.RoleTab).Style(style.PaddingX(8)).
 					OnClick(func() { sortBy(choice.order) })
 			}
 		})

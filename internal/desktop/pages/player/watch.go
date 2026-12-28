@@ -128,7 +128,10 @@ func (layout watchLayout) render(width, height float32, trailing bool) gui.Eleme
 			page = gui.ScrollView().Key("client-player-pane").Style(style.Width(width), style.Height(remaining), style.Padding(14, 20), style.Gap(10), reveal)
 			page.Children(func() {
 				layout.info(content)
-				layout.panel(content, max(200, remaining-28))
+				// Keep the inset above the tabs smaller than the 10 pt gap
+				// so the last line of the description clears the video.
+				const topInset, bottomInset = 8, 14
+				layout.panel(content, max(200, remaining-topInset-bottomInset))
 			})
 		})
 		return page
@@ -216,6 +219,7 @@ func (v *View) realPage(width, height float32, trailing bool) {
 	if v.Panel != nil {
 		v.Panel.page = page
 		page.TrackScroll(v.Panel.pageScroll)
+		basic.ScrollEdge(page, v.Panel.pageScroll)
 		panel := v.Panel
 		if panel.Restore.Focus != "" {
 			gui.Watch(panel.pageScroll.Y, func(y, _ float32) {
@@ -298,7 +302,7 @@ func (v *View) watchPanel(width, height float32) {
 		result   *WatchResult
 	}
 	gui.Column().Style(style.Width(width), style.Height(height), style.Gap(14)).Children(func() {
-		basic.ToolbarGroup().Label("视频侧栏").Children(func() {
+		basic.ContentTabs("视频侧栏").Children(func() {
 			for i, name := range []string{"相关推荐", "评论"} {
 				comments := i == 1
 				selected := func() bool { return current.Get().comments == comments }
@@ -340,6 +344,7 @@ func (v *View) watchPanel(width, height float32) {
 					p.relatedScroll = gui.NewScrollState()
 				}
 				p.list.TrackScroll(p.relatedScroll)
+				basic.ScrollEdge(p.list, p.relatedScroll)
 			}
 			p.list.Children(func() {
 				result := state.result

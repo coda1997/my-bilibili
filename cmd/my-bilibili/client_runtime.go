@@ -15,6 +15,7 @@ import (
 	"my-bilibili/internal/app"
 	"my-bilibili/internal/catalog"
 	"my-bilibili/internal/desktop"
+	"my-bilibili/internal/desktop/design/basic"
 	accountview "my-bilibili/internal/desktop/pages/account"
 	"my-bilibili/internal/desktop/pages/browse"
 	"my-bilibili/internal/playback"
@@ -90,6 +91,7 @@ func runClient(resources string, options clientOptions) error {
 		}
 		a.wireShell()
 		a.shell.UseBrandAccent = useBrandAccent
+		basic.SetShowBorders(showBorders())
 		if backend.verify == nil {
 			a.newPictureWindow = a.openPictureWindow
 			a.shell.VideoLink = func(id catalog.VideoID, open bool) error {
@@ -251,6 +253,7 @@ func (a *clientApplication) tick() {
 		return
 	}
 	now := time.Now()
+	basic.SetShowBorders(showBorders())
 	if a.backend.tick != nil {
 		a.backend.tick(a, now)
 	}
