@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -25,9 +26,11 @@ func (u *user) reportHistory(w http.ResponseWriter, form url.Values) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	i := slices.IndexFunc(u.history, func(v visit) bool { return v.aid == aid })
-	copy(u.history[1:i+1], u.history[:i])
-	u.history[0] = visit{aid: aid, page: page, progress: progress, at: int(time.Now().Unix())}
+	if !u.paused {
+		u.progress[aid] = progress
+		u.history = slices.DeleteFunc(u.history, func(v visit) bool { return v.aid == aid })
+		u.history = slices.Insert(u.history, 0, visit{aid: aid, page: page, progress: progress, at: int(time.Now().Unix())})
+	}
 	reply(w, 0, nil)
 }
 
@@ -38,16 +41,36 @@ func (u *user) cloudHistory(w http.ResponseWriter, q url.Values) {
 	}
 	start := 0
 	if len(q) != 2 {
-		last := u.history[pageSize-1]
-		if len(q) != 5 || q.Get("business") != "archive" || number(q.Get("max")) != last.aid || number(q.Get("view_at")) != last.at {
+		i := slices.IndexFunc(u.history, func(v visit) bool { return v.aid == number(q.Get("max")) && v.at == number(q.Get("view_at")) })
+		if len(q) != 5 || q.Get("business") != "archive" || i < 0 {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		start = pageSize
+		start = i + 1
 	}
 	end := min(start+pageSize, len(u.history))
-	var rows []object
-	for _, v := range u.history[start:end] {
+	cursor := object{"max": 0, "view_at": 0}
+	if end < len(u.history) {
+		last := u.history[end-1]
+		cursor = object{"max": last.aid, "view_at": last.at, "business": "archive"}
+	}
+	reply(w, 0, object{"list": visits(u.history[start:end]), "cursor": cursor})
+}
+
+func (u *user) historySearch(w http.ResponseWriter, q url.Values) {
+	var matches []visit
+	for _, v := range u.history {
+		if strings.Contains(strings.ToLower(title(v.aid)), strings.ToLower(q.Get("keyword"))) {
+			matches = append(matches, v)
+		}
+	}
+	first := min((number(q.Get("pn"))-1)*pageSize, len(matches))
+	reply(w, 0, object{"list": visits(matches[first:min(first+pageSize, len(matches))]), "page": object{"total": len(matches)}})
+}
+
+func visits(history []visit) []object {
+	rows := []object{}
+	for _, v := range history {
 		part := []string{"Pink signal", "Blue signal"}[v.page-1]
 		rows = append(rows, object{
 			"history": object{"business": "archive", "oid": v.aid, "bvid": bvid(v.aid), "cid": v.aid*100 + v.page, "page": v.page, "part": part},
@@ -55,10 +78,5 @@ func (u *user) cloudHistory(w http.ResponseWriter, q url.Values) {
 			"duration": 30, "view_at": v.at, "progress": v.progress,
 		})
 	}
-	cursor := object{"max": 0, "view_at": 0}
-	if end < len(u.history) {
-		last := u.history[end-1]
-		cursor = object{"max": last.aid, "view_at": last.at, "business": "archive"}
-	}
-	reply(w, 0, object{"list": rows, "cursor": cursor})
+	return rows
 }

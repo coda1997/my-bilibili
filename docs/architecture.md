@@ -215,6 +215,18 @@ page and scroll position per section. Returning after two minutes revalidates
 the page in place. Changes invalidate the affected list, including changes
 whose server receipt was lost.
 
+History search uses page numbers instead of the unfiltered cursor. Folder
+search and sorting travel with each continuation. The history switch is a
+separate signed-in read: an unknown value disables toggling, not browsing.
+The [library worker](../cmd/my-bilibili/client_library.go) checks edits
+against the displayed snapshot. Submitted edits outlive tab changes, but
+sign-out or close cancels and joins them. The adapter rechecks folder IDs
+against the account's created folders before writing. The first folder,
+default and unknown attributes are not eligible for deletion. Cleanup,
+folder deletion and history deletion require confirmation. Only reads can
+be retried; Watch Later cleanup checks for delayed propagation before
+reloading the list. The fixed read-only verifier never invokes these edits.
+
 The [save dialog](../internal/desktop/saved.go) reads folder membership on open.
 Watch later can reuse a complete index for 20 seconds. The adapter invalidates
 it before and after writing. A scope can reuse up to 32 validated detail records

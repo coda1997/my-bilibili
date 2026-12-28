@@ -353,7 +353,7 @@ func checkVisualLandmarks(t *testing.T, ui *gui.Tester, page string, size image.
 	case "empty":
 		require("「旅行」", "没有找到相关视频。", "修改关键词")
 	case "history":
-		require("历史记录", "B 站历史 · 只读", "B 站历史列表", "刷新")
+		require("历史记录", "记录中 · 暂停", "清空历史", "B 站历史列表", "刷新")
 		if row, ok := ui.AccessNamed(visualCardLabel(visualCards()[0])); !ok || row.Description != "继续播放 · 00:17 / 00:30" {
 			t.Errorf("missing cloud progress in accessible description: %q", row.Description)
 		}

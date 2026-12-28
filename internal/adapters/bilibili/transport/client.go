@@ -45,6 +45,8 @@ const (
 	LibraryAccount
 	Following
 	CloudHistory
+	HistorySearch
+	HistoryShadow
 	WatchLater
 	FavoriteFolders
 	FavoriteVideos

@@ -37,13 +37,26 @@ const (
 	CommentAdd      = Comments + "/add"
 	Following       = "/x/polymer/web-dynamic/v1/feed/all"
 	CloudHistory    = "/x/web-interface/history/cursor"
+	HistorySearch   = "/x/web-interface/history/search"
+	HistoryShadow   = "/x/v2/history/shadow"
+	HistorySet      = HistoryShadow + "/set"
+	HistoryDelete   = "/x/v2/history/delete"
+	HistoryClear    = "/x/v2/history/clear"
 	HistoryReport   = "/x/v2/history/report"
 	WatchLater      = "/x/v2/history/toview"
 	WatchAdd        = WatchLater + "/add"
 	WatchDelete     = WatchLater + "/del"
+	WatchClear      = WatchLater + "/clear"
 	FavoriteFolders = "/x/v3/fav/folder/created/list-all"
 	FavoriteVideos  = "/x/v3/fav/resource/list"
 	FavoriteDeal    = "/x/v3/fav/resource/deal"
+	FolderAdd       = "/x/v3/fav/folder/add"
+	FolderEdit      = "/x/v3/fav/folder/edit"
+	FolderDelete    = "/x/v3/fav/folder/del"
+	FavoriteMove    = "/x/v3/fav/resource/move"
+	FavoriteCopy    = "/x/v3/fav/resource/copy"
+	FavoriteRemove  = "/x/v3/fav/resource/batch-del"
+	FavoriteClean   = "/x/v3/fav/resource/clean"
 )
 
 // Fault applies to requests entering a path until replaced with Fault{}.
@@ -206,7 +219,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	method := http.MethodGet
 	switch path {
-	case FavoriteDeal, WatchAdd, WatchDelete, HistoryReport, Like, Coin, Triple, CommentLike, CommentAdd, ModifyRelation:
+	case FavoriteDeal, WatchAdd, WatchDelete, WatchClear, HistoryReport, Like, Coin, Triple, CommentLike, CommentAdd, ModifyRelation,
+		HistorySet, HistoryDelete, HistoryClear, FolderAdd, FolderEdit, FolderDelete, FavoriteMove, FavoriteCopy, FavoriteRemove, FavoriteClean:
 		method = http.MethodPost
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
@@ -240,9 +254,15 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if method == http.MethodPost {
 		if len(q) != 0 || r.Header.Get("Content-Type") != "application/x-www-form-urlencoded" ||
-			r.Header.Get("Origin") != "https://www.bilibili.com" || r.ParseForm() != nil || !single(r.PostForm) {
+			r.Header.Get("Origin") != "https://www.bilibili.com" || r.ParseForm() != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
+		}
+		for key, values := range r.PostForm {
+			if len(values) != 1 || values[0] == "" && !(key == "intro" && (path == FolderAdd || path == FolderEdit)) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 		}
 	}
 	if s.intercepted(w, r) {
@@ -262,7 +282,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		u.space(w, path, q, r.PostForm)
 	case Comments, CommentReplies, CommentLike, CommentAdd:
 		s.serveComments(w, path, q, r.PostForm, u)
-	case Following, CloudHistory, HistoryReport, WatchLater, FavoriteFolders, FavoriteVideos, WatchAdd, WatchDelete, FavoriteDeal:
+	case Following, CloudHistory, HistoryReport, WatchLater, FavoriteFolders, FavoriteVideos, WatchAdd, WatchDelete, WatchClear, FavoriteDeal,
+		HistorySearch, HistoryShadow, HistorySet, HistoryDelete, HistoryClear, FolderAdd, FolderEdit, FolderDelete, FavoriteMove, FavoriteCopy, FavoriteRemove, FavoriteClean:
 		if u == nil {
 			reply(w, -101, nil)
 			return

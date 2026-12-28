@@ -25,6 +25,8 @@ type State struct {
 }
 
 type Action struct {
+	Change         catalog.LibraryChange
+	Filter         *catalog.LibraryFilter
 	Video          catalog.VideoID
 	Folder         int64
 	LoadMore       bool
@@ -115,13 +117,15 @@ func (l *Library) Render(width, height float32, closing bool, opts LibraryOption
 	more := page != nil && page.Next.Section != 0
 	list := state.Section == catalog.CloudHistory || state.Section == catalog.WatchLater
 	gui.Column().Style(style.Width(width), style.Height(height)).Children(func() {
-		const header = 44
-		gui.Row().Style(style.Width(width), style.Height(header), style.PaddingX(video.Padding), style.Align(style.Center), style.Gap(8)).Children(func() {
-			if state.Section == catalog.CloudHistory {
-				basic.Text(opts.Title + " · 只读").Style(basic.Secondary)
-			}
-			if page != nil && len(page.Folders) > 0 {
-				opts.folderMenu(state, width, busy)
+		header := float32(44)
+		manage := libraryControls{state: state, opts: &opts, busy: busy, dialog: gui.NewSignal[*libraryDialog](nil)}
+		if page != nil && (state.Section == catalog.Favorites || state.Section == catalog.CloudHistory) && width < 560 {
+			header += 44
+			gui.Row().Style(style.Width(width), style.Height(44), style.Align(style.Center), style.PaddingX(video.Padding), style.Gap(8)).Children(func() { manage.search(width - 130) })
+		}
+		gui.Row().Style(style.Width(width), style.Height(44), style.PaddingX(video.Padding), style.Align(style.Center), style.Gap(8)).Children(func() {
+			if page != nil {
+				manage.header(width, header == 44)
 			}
 			basic.Spacer()
 			if state.Loading {
@@ -133,6 +137,9 @@ func (l *Library) Render(width, height float32, closing bool, opts LibraryOption
 			}
 			basic.IconButton("library-refresh", "刷新", basic.RefreshIcon).Disabled(busy).OnClick(func() { opts.Do(state, Action{Refresh: true}) })
 		})
+		if page != nil {
+			manage.dialogs()
+		}
 		remaining := height - header
 		if state.Error != catalog.None && !state.Loading {
 			remaining -= 44
@@ -147,6 +154,8 @@ func (l *Library) Render(width, height float32, closing bool, opts LibraryOption
 				feedback.Skeleton(width, remaining, list)
 			case state.Error != catalog.None:
 				return
+			case page != nil && page.Keyword != "":
+				feedback.Centered(width, remaining, basic.SearchIcon, "没有找到匹配的视频")
 			case state.Section == catalog.Favorites && page != nil && page.Folder != 0:
 				feedback.Centered(width, remaining, basic.FavoriteIcon, "这个收藏夹里还没有视频")
 			case state.Section == catalog.Favorites:
@@ -164,8 +173,10 @@ func (l *Library) Render(width, height float32, closing bool, opts LibraryOption
 		}
 		g := &l.grid
 		g.list = list
-		if closing || state.Loading || state.Section == catalog.CloudHistory {
+		if closing || state.Loading {
 			opts.Actions = nil
+		} else if state.Section == catalog.CloudHistory || state.Section == catalog.Favorites {
+			manage.cardMenu()
 		}
 		if list {
 			opts.progressAt = func(i int) video.Progress { return libraryProgress(videos[i]) }
@@ -230,7 +241,7 @@ func (opts LibraryOptions) folderMenu(state State, width float32, busy bool) {
 	opts.TrackPopup(open)
 	button := basic.Action(basic.Pill).Key("library-folders").Label("切换收藏夹").Tooltip(title).HasPopup(gui.PopupMenu).Disabled(busy)
 	button.Children(func() {
-		basic.Text(title).Style(style.SingleLine(true), style.MaxWidth(width-300), basic.Headline)
+		basic.Text(title).Style(style.SingleLine(true), style.MaxWidth(max(48, width-510)), basic.Headline)
 		basic.Icon(basic.DownIcon, 14, basic.SecondaryInk)
 	})
 	button.OnClick(func() { open.Set(!open.Peek()) })
