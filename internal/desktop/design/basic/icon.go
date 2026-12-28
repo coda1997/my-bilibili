@@ -42,11 +42,14 @@ var (
 	VolumeIcon    = glyph("M3 9H7L12 4V20L7 15H3Z M16 9Q19 12 16 15 M19 6Q25 12 19 18")
 	MuteIcon      = glyph("M3 9H7L12 4V20L7 15H3Z M16 10 21 15 M21 10 16 15")
 	TheaterIcon   = glyph("M2 6H22V18H2Z")
+	PictureIcon   = glyph("M2 4H22V20H2Z M12 11H19V17H12Z M5 7L9 11 M5 11H9V7")
+	RestoreIcon   = glyph("M2 4H22V20H2Z M12 11H19V17H12Z M5 7L9 11 M5 11V7H9")
 	ExpandIcon    = glyph("M3 9V3H9 M15 3H21V9 M21 15V21H15 M9 21H3V15")
 	ShrinkIcon    = glyph("M3 9H9V3 M15 3V9H21 M21 15H15V21 M9 21V15H3")
 )
 
 var DismissToastIcon = glyph("M6 6 18 18 M6 18 18 6")
+var DanmakuOffIcon = glyph("M3 3L21 21 M7 4H19Q22 4 22 7V16 M16 19H11L7 22V19H5Q2 19 2 16V7 M13 9H18 M6 14H10")
 
 func Icon[V gui.SVGValue](symbol V, size float32, tone style.Attr) gui.Element {
 	return gui.Icon(symbol).Style(style.Size(size), tone)

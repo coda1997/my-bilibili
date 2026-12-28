@@ -110,6 +110,7 @@ func visualFixture(t *testing.T, page string, size image.Point) *gui.Tester {
 		c.status.Profile.Name = "Test UP 01"
 		click(t, c.harness, "账号")
 	case "player":
+		c.view.PictureInPicture = func() { t.Fatal("paint opened a floating window") }
 		c.view.Panel = &playerview.WatchPanel{Result: &playerview.WatchResult{}}
 		c.openPlayer(c.view)
 	case "comments":

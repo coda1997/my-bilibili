@@ -160,6 +160,17 @@ state through signals. Navigation and input can refresh a view before the next
 tick. Painting the window does not advance the session or start network work.
 The standalone fixture player owns its own timer instead of using this pump.
 
+Picture-in-picture moves the current visit's render target, not the engine.
+The main window still pumps playback, history and timed comments while it
+shows the browsing route. The floating window mounts its own controls and
+receives presentation updates in its MyGo context. The client waits for
+native fullscreen exit before opening it. A per-window token guards queued
+callbacks even across repeated transfers of one visit. Returning destroys
+only the panel; closing it ends the visit without navigating the browser.
+New video admission, scope retirement and application close invalidate the
+panel. Automatic part changes stay in the panel, but a related video cannot
+take over the browsing window at EOF.
+
 An [account scope](../cmd/my-bilibili/client_scope.go) owns the browser,
 recommendation feed, [library](../cmd/my-bilibili/client_library.go) and
 [cover worker](../cmd/my-bilibili/client_cover.go).
@@ -182,6 +193,9 @@ scope. Reports are best effort, never persisted for retry. Opening history
 from a playing video waits for both native pause confirmation and the
 controller's paused position sample. The history page waits for queued reports
 before offering resume and refreshes the server rows after a successful report.
+While browsing history alongside the floating player, a report preserves
+visible rows and scroll position but retires their pagination cursor until
+refresh or re-entry. Selecting the playing video returns to the same session.
 Guest, fixture and read-only verification clients do not enable reporting.
 
 The [home feed](../cmd/my-bilibili/client_feed.go) admits a signed-in request

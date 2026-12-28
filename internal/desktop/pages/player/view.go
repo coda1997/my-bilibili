@@ -33,6 +33,8 @@ type View struct {
 	Cover                func(*gui.Context, string)
 	Fullscreen           func() bool
 	SetFullscreen        func(bool)
+	PictureInPicture     func()
+	ClosePicture         func()
 	Now                  func() time.Time
 	DoubleClickInterval  time.Duration
 	RealContent          bool
@@ -207,6 +209,9 @@ func (v *View) ToggleDanmaku() {
 }
 
 func (v *View) overlayVisible(s app.State) bool {
+	if v.ClosePicture != nil {
+		return v.mount.hovered || v.seek.pressed || v.volume.pressed
+	}
 	if v.RealContent && s.PlaybackPart == "" && (s.DetailPhase == app.DetailInitial || s.DetailPhase == app.DetailLoading) {
 		return false
 	}
@@ -316,7 +321,11 @@ func (v *View) shortcuts(enabled func() bool) {
 		})
 	}
 	bind(gui.KeyEscape, func(app.State) {
-		if v.menuOpen() {
+		if v.ClosePicture != nil {
+			if !mount.window.ShortcutRepeated() {
+				v.PictureInPicture()
+			}
+		} else if v.menuOpen() {
 			v.setMenu(nil)
 			v.active()
 		} else if v.Fullscreen() {
@@ -329,23 +338,34 @@ func (v *View) shortcuts(enabled func() bool) {
 			}
 		}
 	})
-	if v.RealContent {
-		bind(gui.KeyT, func(app.State) {
-			if !mount.window.ShortcutRepeated() {
-				v.ToggleTheater()
+	if v.PictureInPicture != nil {
+		bind(gui.KeyP, func(state app.State) {
+			if !mount.window.ShortcutRepeated() && !v.BlocksCommands() && (v.ClosePicture != nil || CanFloat(state)) {
+				v.PictureInPicture()
 			}
 		})
+	}
+	if v.RealContent {
 		bind(gui.KeyD, func(app.State) {
 			if !mount.window.ShortcutRepeated() {
 				v.ToggleDanmaku()
 			}
 		})
 	}
-	bind(gui.KeyF, func(app.State) {
-		if !mount.window.ShortcutRepeated() {
-			v.fullscreen(!v.Fullscreen())
+	if v.ClosePicture == nil {
+		if v.RealContent {
+			bind(gui.KeyT, func(app.State) {
+				if !mount.window.ShortcutRepeated() {
+					v.ToggleTheater()
+				}
+			})
 		}
-	})
+		bind(gui.KeyF, func(app.State) {
+			if !mount.window.ShortcutRepeated() {
+				v.fullscreen(!v.Fullscreen())
+			}
+		})
+	}
 	bind(gui.KeySpace, func(state app.State) {
 		if !mount.window.ShortcutRepeated() && Usable(state) {
 			v.TogglePlayback()

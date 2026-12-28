@@ -22,6 +22,7 @@ type playerMount struct {
 	window        *gui.Context
 	current       *gui.Signal[playerPresentation]
 	visible       *gui.Signal[bool]
+	hovered       bool
 	videoPressed  *gui.Signal[bool]
 	controls      gui.Element
 	letterbox     float32
@@ -140,6 +141,11 @@ func (v *View) render(window *gui.Context, width, height float32, shortcuts func
 			v.mount = nil
 		}
 	})
+	if v.ClosePicture != nil {
+		v.player(width, height, false, false)
+		v.shortcuts(shortcuts)
+		return
+	}
 	if v.RealContent {
 		// A 32 pt dead band keeps small resize corrections in the same layout.
 		if !v.columnsKnown {
@@ -255,7 +261,7 @@ func (v *View) Refresh() {
 	mount.visible.Set(v.overlayVisible(state))
 	if v.Danmaku != nil && !state.Resuming {
 		var inset float32
-		if v.RealContent && (state.Playback.State == playback.Paused || state.Playback.State == playback.Ready) {
+		if v.RealContent && mount.visible.Peek() && (state.Playback.State == playback.Paused || state.Playback.State == playback.Ready) {
 			// The controls can wrap in a narrow window. Only reserve the part
 			// that overlaps the picture, leaving the black bars available.
 			if overlap := mount.controls.LayoutBounds().H + playerBarInset - mount.letterbox; overlap > 0 {
@@ -312,14 +318,18 @@ func (v *View) previewPage(width, height float32) {
 
 // Use the same display aspect as the renderer, including non-square pixels.
 // Until it arrives, use the playing quality even while a new choice resolves.
-func fittedVideoSize(state app.State, width, height float32) gui.Size {
-	w, h := float32(16), float32(9)
+func DisplayAspect(state app.State) float64 {
 	if s := state.Playback; s.DisplayWidth > 0 && s.DisplayHeight > 0 {
-		w, h = float32(s.DisplayWidth), float32(s.DisplayHeight)
+		return float64(s.DisplayWidth) / float64(s.DisplayHeight)
 	} else if q, ok := qualityByID(state, state.PlaybackQuality); ok && q.Width > 0 && q.Height > 0 {
-		w, h = float32(q.Width), float32(q.Height)
+		return float64(q.Width) / float64(q.Height)
 	}
-	return gui.Size{Width: min(width, height*w/h), Height: min(height, width*h/w)}
+	return 16.0 / 9
+}
+
+func fittedVideoSize(state app.State, width, height float32) gui.Size {
+	aspect := DisplayAspect(state)
+	return gui.Size{Width: min(width, float32(float64(height)*aspect)), Height: min(height, float32(float64(width)/aspect))}
 }
 
 func (v *View) player(width, height float32, fullscreen, partsMenu bool) {
@@ -339,7 +349,14 @@ func (v *View) player(width, height float32, fullscreen, partsMenu bool) {
 		}
 		video.Style(basic.TheaterFrame(viewport, origin, mount.progress))
 	}
-	v.videoInput(video)
+	if v.ClosePicture != nil {
+		video.DragWindow().OnHover(func(inside bool) {
+			mount.hovered = inside
+			mount.visible.Set(v.overlayVisible(mount.current.Peek().State))
+		})
+	} else {
+		v.videoInput(video)
+	}
 	video.Children(func() {
 		type surfaceKey struct {
 			generation uint64
@@ -383,6 +400,10 @@ func (v *View) player(width, height float32, fullscreen, partsMenu bool) {
 				})
 			})
 		})
+		if v.ClosePicture != nil {
+			v.pictureControls(width)
+			return
+		}
 		if v.RealContent && !v.presented {
 			opening := v.opening
 			if opening.Images == nil && v.Panel != nil {

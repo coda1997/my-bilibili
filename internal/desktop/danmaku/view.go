@@ -327,6 +327,10 @@ func (v *View) draw(frame preparedFrame) func(*gui.Painter, gui.Rect) {
 }
 
 func (v *View) Render(c *gui.Context, snapshot playback.Snapshot, width, height float32) {
+	if v.mount == nil || v.mount.window != c {
+		// Shaped text belongs to the presenting window's text system.
+		v.layouts = nil
+	}
 	mount := &overlayMount{window: c, sample: snapshot}
 	v.mount = mount
 	mount.frame = v.prepare(snapshot, width, height)

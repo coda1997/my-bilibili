@@ -114,6 +114,7 @@ func (a *clientApplication) wireShell() {
 		}
 	}
 	a.core.onOpen = func(id desktop.NavigationID) {
+		a.dropPicture()
 		a.suspension = nil
 		a.shell.SetScope(id.ScopeRevision)
 		if a.shell.AcceptOpenEntry(id, a.core.lastRequest.entry) && a.pump != nil {
@@ -132,6 +133,9 @@ func (c *clientCore) shellError() catalog.Code {
 }
 
 func (a *clientApplication) leave(id desktop.NavigationID) {
+	if p := a.picture; p != nil && p.video.navigation == id {
+		a.dropPicture()
+	}
 	if a.core.leave(id) {
 		a.suspension = nil
 		a.mounted = nil
