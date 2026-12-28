@@ -260,6 +260,7 @@ func (g *grid) renderGrid(label string, width, height float32, closing bool, opt
 		return fmt.Sprintf("第 %d 行", start/columns+1)
 	})
 	list.Key("client-recommendation-grid").Label(label).Style(style.Width(width), style.Height(height)).TrackScroll(g.scroll).TabStop(false)
+	basic.ScrollEdge(list.Element, g.scroll)
 	if g.focusFallback {
 		g.focusFallback = false
 		list.AutoFocus()

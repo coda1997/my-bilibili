@@ -25,7 +25,7 @@ func Action(name string, id int64, open func(int64) error, avatar bool, content 
 	}
 	failed := gui.NewSignal(false)
 	label := "查看" + name + "的投稿"
-	b := basic.Action(basic.Inline).Label(label).TabStop(!avatar).Tooltip(func() string {
+	b := basic.Action(basic.Inline).Style(style.MinWidth(28), style.MinHeight(20)).Label(label).TabStop(!avatar).Tooltip(func() string {
 		if failed.Get() {
 			return "打开失败，点击重试"
 		}

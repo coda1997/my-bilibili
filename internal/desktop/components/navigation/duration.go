@@ -16,6 +16,8 @@ var durations = [...]struct {
 	{"30 分钟以上", 30 * time.Minute, 0},
 }
 
+const DurationCount = len(durations)
+
 func DurationLabel(index int) string { return durations[index].label }
 
 func FilterDuration(cards []catalog.Summary, index int) []catalog.Summary {

@@ -7,7 +7,7 @@ import (
 )
 
 func DurationFilters(selected int, disabled bool, choose func(int)) {
-	basic.ToolbarGroup().Children(func() {
+	basic.ToolbarGroup().Label("视频时长").Children(func() {
 		for index, filter := range durations {
 			active := index == selected
 			button := Choice(filter.label, func() bool { return active }).Disabled(disabled).Style(style.PaddingX(10))
@@ -28,7 +28,7 @@ func DurationMenu(selected int, disabled bool, choose func(int)) {
 	button := basic.Action(basic.Pill).Key("duration-menu").Label(title).AccessSelected(selected != 0).Disabled(disabled).Style(style.Height(34))
 	button.Children(func() {
 		basic.Text(title)
-		basic.Text("⌄").Style(basic.Caption)
+		basic.Icon(basic.DownIcon, 14, basic.SecondaryInk)
 	})
 	basic.Menu(button, nil, func(m *gui.Menu) {
 		for i, filter := range durations {

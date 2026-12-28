@@ -224,6 +224,7 @@ func TestClientPaneTransitionsAreExplicitAndAccountHideErrorsStayVisible(t *test
 	h.client.ShowAccount()
 	h.ui.Frame()
 	h.client.ShowAccount()
+	h.client.Perform(GoAccount)
 	for range 3 {
 		h.ui.Frame()
 	}

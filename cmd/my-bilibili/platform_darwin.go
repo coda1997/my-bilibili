@@ -2,11 +2,33 @@ package main
 
 import (
 	"math"
+	"sync"
 	"time"
 
+	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 	"my-bilibili/internal/playback"
 )
+
+// AXShowBordersEnabled arrived in macOS 26.1. Resolve it once, keeping
+// the system framework loaded for the lifetime of the function pointer.
+var loadShowBorders = sync.OnceValue(func() func() bool {
+	unavailable := func() bool { return false }
+	handle, err := purego.Dlopen("/System/Library/Frameworks/Accessibility.framework/Accessibility", purego.RTLD_LAZY|purego.RTLD_LOCAL)
+	if err != nil {
+		return unavailable
+	}
+	symbol, err := purego.Dlsym(handle, "AXShowBordersEnabled")
+	if err != nil {
+		_ = purego.Dlclose(handle)
+		return unavailable
+	}
+	var read func() bool
+	purego.RegisterFunc(&read, symbol)
+	return read
+})
+
+func showBorders() bool { return loadShowBorders()() }
 
 func doubleClickInterval() (time.Duration, error) {
 	seconds := objc.Send[float64](objc.ID(objc.GetClass("NSEvent")), objc.RegisterName("doubleClickInterval"))

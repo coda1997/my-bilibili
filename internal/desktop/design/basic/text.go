@@ -8,12 +8,13 @@ import (
 
 // Typography roles are shared by static and reactive text and compound controls.
 var (
+	CenterText     = style.TextAlign(style.Center)
 	LargeTitle     = f.LargeTitle
 	Title          = f.Title
 	PageTitle      = f.PageTitle
 	Section        = f.Section
 	Headline       = f.Headline
-	VideoTitle     = style.Of(Headline, style.MaxLines(2))
+	VideoTitle     = style.Of(f.Reading, style.FontWeight(style.Semibold), style.MaxLines(2))
 	CompactTitle   = style.Of(VideoTitle, f.Body)
 	Body           = f.Body
 	Emphasis       = f.Emphasis

@@ -9,6 +9,40 @@ import (
 	"my-bilibili/internal/desktop/design/basic"
 )
 
+func TestControlBordersFollowPreferences(t *testing.T) {
+	defer basic.SetShowBorders(false)
+	ui := gui.NewTester(func() {
+		basic.FollowAppearance(gui.Current(), nil)
+		basic.Button("操作", basic.SecondaryAction).Style(style.Width(100))
+	}, 120, 60)
+	defer ui.Close()
+	ui.SetDark(false)
+	if err := ui.Focus("操作"); err != nil {
+		t.Fatal(err)
+	}
+	bounds, _ := ui.Find("操作")
+	edge := func() uint8 {
+		ui.Advance(250 * time.Millisecond)
+		if r, ok := ui.Find("操作"); !ok || r != bounds || !ui.Focused("操作") {
+			t.Fatalf("changing borders moved the button or focus: %v -> %v", bounds, r)
+		}
+		return ui.Image().RGBAAt(int(bounds.Center().X), int(bounds.Y)).R
+	}
+	initial := edge()
+	basic.SetShowBorders(true)
+	if shown := edge(); int(initial)-int(shown) < 60 {
+		t.Fatalf("Show Borders did not outline the control: %d -> %d", initial, shown)
+	}
+	basic.SetShowBorders(false)
+	if edge() != initial {
+		t.Fatal("control kept its outline after disabling Show Borders")
+	}
+	ui.SetPreferences(gui.Preferences{HighContrast: true})
+	if edge() >= initial {
+		t.Fatal("increased contrast did not strengthen the outline")
+	}
+}
+
 func TestLiveAppearance(t *testing.T) {
 	brand := gui.NewSignal(false)
 	var ctx *gui.Context

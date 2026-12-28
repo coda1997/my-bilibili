@@ -21,7 +21,60 @@ const (
 	Mute
 	Theater
 	Danmaku
+	GoFeed
+	GoCatalog
+	GoFollowing
+	GoHistory
+	GoLater
+	GoFavorites
+	GoAccount
+	DurationAll
+	DurationShort
+	DurationMedium
+	DurationLong
 )
+
+var destinations = map[Command]clientRoute{
+	GoFeed: feedTab, GoCatalog: catalogTab, GoFollowing: followingTab, GoHistory: cloudTab,
+	GoLater: laterTab, GoFavorites: favoritesTab, GoAccount: accountTab,
+}
+
+func (v *Client) destinationEnabled(tab clientRoute) bool {
+	switch tab {
+	case feedTab:
+		return v.feed.Available()
+	case catalogTab:
+		return v.Catalog != nil
+	case accountTab:
+		return v.Account != nil && v.tab != accountTab
+	case cloudTab:
+		return true
+	default:
+		return v.LibraryAction != nil
+	}
+}
+
+// Menu and sidebar navigation share the same suspend and return paths.
+func (v *Client) navigateTo(tab clientRoute) {
+	if v.tab == tab && tab != catalogTab {
+		return
+	}
+	switch tab {
+	case cloudTab:
+		v.temporary(HistoryPane)
+	case accountTab:
+		v.temporary(AccountPane)
+	case catalogTab:
+		v.ShowCatalog()
+		v.focusField = v.tab == catalogTab
+	default:
+		v.browse(tab)
+	}
+	if v.tab == tab && tab != catalogTab && tab != accountTab {
+		v.focusRoute = true
+	}
+	v.invalidate()
+}
 
 type CommandState struct{ Enabled, Checked bool }
 
@@ -48,7 +101,12 @@ func (v *Client) CommandState(command Command) CommandState {
 
 func (v *Client) commandState(command Command, frame clientPresentation, onPlayer bool) CommandState {
 	player := v.player
+	if tab, ok := destinations[command]; ok {
+		return CommandState{Enabled: !frame.pane.full && !frame.Switching && v.destinationEnabled(tab), Checked: v.tab == tab}
+	}
 	switch command {
+	case DurationAll, DurationShort, DurationMedium, DurationLong:
+		return CommandState{Enabled: v.tab == feedTab && v.feed.CanChangeLayout(), Checked: v.tab == feedTab && v.feed.DurationFilter() == int(command-DurationAll)}
 	case Back:
 		return CommandState{Enabled: !frame.pane.full && !frame.Switching && (v.tab == playerTab && !frame.backDisabled || v.tab == accountTab || v.tab == creatorTab || v.tab == cloudTab && player != nil && v.matches(v.navigation))}
 	case Sidebar:
@@ -83,9 +141,15 @@ func (v *Client) Perform(command Command) {
 	if !v.CommandState(command).Enabled {
 		return
 	}
+	if tab, ok := destinations[command]; ok {
+		v.navigateTo(tab)
+		return
+	}
 	switch command {
+	case DurationAll, DurationShort, DurationMedium, DurationLong:
+		v.feed.SetDurationFilter(int(command - DurationAll))
 	case Search:
-		v.searchInput.Focus()
+		v.selectQuery()
 	case Back:
 		switch v.tab {
 		case playerTab:

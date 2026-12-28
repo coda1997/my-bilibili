@@ -270,7 +270,7 @@ func (v *View) Render(c *gui.Context, width, height float32) {
 			})
 		}
 		gui.Show(func() bool { return status.Get().sourceError != "" && status.Get().page == 0 }, func() {
-			retry("重试搜索", style.Of(style.Width(content), style.Height(32)))
+			retry("重试搜索", style.Of(style.Width(112), style.Height(32)))
 		})
 		loadMore := func() {
 			s := status.Peek()
@@ -307,6 +307,7 @@ func (v *View) Render(c *gui.Context, width, height float32) {
 			}
 		}
 		list.TrackScroll(v.scroll)
+		basic.ScrollEdge(list.Element, v.scroll)
 		navigation.WakeOnScroll(v.scroll, v.Wake)
 		gui.Show(func() bool {
 			s := status.Get()

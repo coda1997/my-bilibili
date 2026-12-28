@@ -25,6 +25,46 @@ var (
 	floatingShadow    = style.Shadow(style.BoxShadow{Y: 5, Blur: 18, Color: style.RGBA(0, 0, 0, .15)})
 )
 
+// Show Borders is an app-wide system preference independent of Increase
+// Contrast. The client updates it on the UI thread with the other settings.
+var showBorders = gui.NewSignal(false)
+
+func SetShowBorders(on bool) { showBorders.Set(on) }
+
+func FieldBorder() style.Attr {
+	if showBorders.Get() {
+		return style.BorderColor(style.Palette.TextMuted)
+	}
+	return style.BorderColor(style.Palette.Border)
+}
+
+// A cover can fill the entire card width, above any inset shadow.
+func CardBorder(el gui.Element) {
+	c := gui.Current()
+	visible := gui.NewMemo(func() bool { return showBorders.Get() || c.Preferences().HighContrast })
+	gui.Watch(visible.Get, func(_, _ bool) { el.Repaint() })
+	el.DrawOver(func(p *gui.Painter, r gui.Rect) {
+		if visible.Peek() {
+			p.Border(r, style.Palette.TextMuted, 1, ItemRadius)
+		}
+	})
+}
+
+func ControlBorder(onMedia bool) style.Attr {
+	c := gui.Current()
+	return style.Dynamic(func() style.Attr {
+		if !showBorders.Get() && !c.Preferences().HighContrast {
+			return style.Attr{}
+		}
+		ink := style.Palette.TextMuted
+		if onMedia {
+			ink = White.Alpha(.75)
+		}
+		// Draw inside the existing radius without changing the hit area.
+		return style.Shadow(style.BoxShadow{Inset: true, Spread: 1, Color: ink})
+	})
+}
+
 func opaque(c *gui.Context) bool {
 	prefs := c.Preferences()
 	return prefs.ReduceTransparency || prefs.HighContrast
@@ -54,14 +94,16 @@ func Apply(el gui.Element, kind Surface) gui.Element {
 	case Sidebar:
 		return el.Style(SidebarBackground(c))
 	case Toolbar:
-		el.Style(style.Radius(GroupHeight/2), style.Background(style.Palette.Surface), style.Shadow(style.BoxShadow{Y: 1, Blur: 4, Color: style.RGBA(0, 0, 0, .10)}))
+		el.Style(style.Radius(GroupHeight/2), style.Background(style.Palette.Background),
+			style.Shadow(style.BoxShadow{Y: 1, Blur: 4, Color: style.RGBA(0, 0, 0, .12)},
+				style.BoxShadow{Inset: true, Spread: 1, Color: style.Palette.Text.Alpha(.08)}))
 		if c.NativeGlassSupported() {
 			el.NativeGlass(gui.NativeGlassSpec{})
 			backing(el, GroupHeight/2, style.Dynamic(func() style.Attr {
 				if opaque(c) {
 					return style.Background(style.Palette.Surface)
 				}
-				return style.Background(style.Palette.Background.Alpha(.88))
+				return style.Background(style.Palette.Background.Alpha(.66))
 			}))
 		}
 	case MediaOverlay, MediaPopover:
@@ -106,4 +148,15 @@ func backing(el gui.Element, radius float32, appearance style.Attr) {
 	})
 }
 
-func ScrollEdge(el gui.Element) { el.Material(glass.ScrollEdge{}) }
+// A titled toolbar has a hard edge only where content scrolls under it.
+// Paint inside the viewport so the separator never moves rows or hit targets.
+func ScrollEdge(el gui.Element, scroll *gui.ScrollState) {
+	scrolled := gui.NewMemo(func() bool { return scroll.Y() > 0 })
+	gui.Watch(scrolled.Get, func(_, _ bool) { el.Repaint() })
+	el.DrawOver(func(p *gui.Painter, r gui.Rect) {
+		if scrolled.Peek() {
+			r.H = 1
+			p.Fill(r, style.Palette.Border, 0)
+		}
+	})
+}

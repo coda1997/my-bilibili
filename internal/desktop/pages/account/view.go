@@ -233,7 +233,8 @@ func (v *View) Render() {
 }
 
 func (v *View) RenderSized(c *gui.Context, width float32) {
-	width = max(float32(1), width-48)
+	content := max(float32(1), width-48)
+	width = min(480, content)
 	v.context, v.width = c, width
 	current := gui.NewSignal(v.snapshot())
 	v.current = current
@@ -249,9 +250,15 @@ func (v *View) RenderSized(c *gui.Context, width float32) {
 		}
 	})
 	gui.Show(func() bool { return current.Get().visible }, func() {
-		gui.ScrollView().Key("login-scroll").Style(style.Size(style.Fill), style.Padding(24), style.Gap(16), basic.ContentBackground).Children(func() {
+		scroll := gui.NewScrollState()
+		page := gui.ScrollView().Key("login-scroll").TrackScroll(scroll)
+		basic.ScrollEdge(page, scroll)
+		page.Style(style.Size(style.Fill), style.Padding(24), style.Gap(16), style.Align(style.Center), basic.CenterText, basic.ContentBackground).Children(func() {
 			signedIn := func() bool { return current.Get().actions.Phase == domain.SignedIn }
-			gui.Column().Style(style.Width(width), style.Gap(8)).Children(func() {
+			gui.Column().Style(style.Width(width), style.Gap(8), style.Align(style.Center)).Children(func() {
+				gui.Show(func() bool { return current.Get().actions.Phase == domain.SignedOut }, func() {
+					basic.Icon(basic.TVMark, 48, basic.BrandInk)
+				})
 				basic.Text(func() string {
 					if signedIn() && v.Identity != nil {
 						if name := v.Identity(); name != "" {
@@ -259,9 +266,9 @@ func (v *View) RenderSized(c *gui.Context, width float32) {
 						}
 					}
 					return "My Bilibili"
-				}).Style(style.Width(width), style.SingleLine(true), basic.LargeTitle).TooltipTruncated()
-				basic.Text(func() string { return current.Get().heading }).Key("login-status").Style(style.Width(width), basic.Title)
-				basic.Text(func() string { return current.Get().body }).Key("login-explanation").Style(style.Width(width), basic.Secondary)
+				}).Style(style.MaxWidth(width), style.SingleLine(true), basic.LargeTitle).TooltipTruncated()
+				basic.Text(func() string { return current.Get().heading }).Key("login-status").Style(style.MaxWidth(width), basic.Title)
+				basic.Text(func() string { return current.Get().body }).Key("login-explanation").Style(style.MaxWidth(width), basic.Secondary)
 				gui.Show(func() bool { return signedIn() && !current.Get().actions.confirmLogout }, func() {
 					basic.Button("完成", basic.Primary).Key("close-login").Style(style.Height(36), style.MinWidth(180)).OnClick(v.closePane)
 				})
@@ -287,11 +294,11 @@ func (v *View) RenderSized(c *gui.Context, width float32) {
 			gui.Show(func() bool { return current.Get().actionError != domain.None }, func() {
 				basic.Text(func() string { return safeError(current.Get().actionError) }).Key("login-action-error").Style(errorStyle)
 			})
-			gui.Column().Key("login-actions").Style(style.Width(width), style.Gap(10)).Children(func() {
+			gui.Column().Key("login-actions").Style(style.Width(width), style.Gap(10), style.Align(style.Center)).Children(func() {
 				gui.DynamicOn(func() actionState { return current.Get().actions }, func(state actionState) { v.actions(state, width) })
 			})
 			gui.Show(func() bool { return !signedIn() }, func() {
-				basic.Text("登录仅保存在这台 Mac 的钥匙串中。会话失效时需要重新登录。").Style(style.Width(width), basic.Secondary)
+				basic.Text("登录仅保存在这台 Mac 的钥匙串中。会话失效时需要重新登录。").Style(style.Width(content), basic.Secondary)
 			})
 		})
 	})
@@ -313,7 +320,11 @@ func (v *View) closePane() {
 }
 
 func (v *View) button(key, label string, disabled bool, fn func()) gui.Element {
-	return basic.Button(label, basic.SecondaryAction).Key(key).Style(style.Height(36), style.MinWidth(180)).Disabled(disabled).OnClick(func() {
+	return v.actionButton(key, label, basic.SecondaryAction, disabled, fn)
+}
+
+func (v *View) actionButton(key, label string, role basic.ButtonRole, disabled bool, fn func()) gui.Element {
+	return basic.Button(label, role).Key(key).Style(style.Height(36), style.MinWidth(180)).Disabled(disabled).OnClick(func() {
 		if v.visible {
 			fn()
 			v.Refresh()
@@ -333,7 +344,7 @@ func (v *View) actions(s actionState, width float32) {
 	}
 	switch s.Phase {
 	case domain.SignedOut:
-		act("begin-login", "开始扫码登录", v.controller.Begin)
+		v.actionButton("begin-login", "开始扫码登录", basic.Primary, s.Busy, func() { v.action(v.controller.Begin) })
 	case domain.Expired:
 		act("begin-login", "重新扫码登录", v.controller.Begin)
 	case domain.Failed:
