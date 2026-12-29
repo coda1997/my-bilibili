@@ -34,11 +34,19 @@ func (v *View) searchControls(status *gui.Signal[searchStatus], width float32) {
 		choose := func(options catalog.SearchOptions) { v.changeOptions(status, options) }
 		gui.Row().Style(style.Width(width), style.Wrap(true), style.Gap(8), style.Align(style.Center)).Children(func() {
 			basic.ContentTabs("搜索范围").Children(func() {
-				for i, label := range []string{"视频", "UP 主"} {
-					users := i == 1
-					navigation.Tab(label, 56, func() bool { return current.Creators == users }).OnClick(func() {
-						if current.Creators != users {
-							choose(catalog.SearchOptions{Creators: users})
+				scopes := []struct {
+					label   string
+					options catalog.SearchOptions
+				}{
+					{"视频", catalog.SearchOptions{}},
+					{"UP 主", catalog.SearchOptions{Creators: true}},
+					{"直播间", catalog.SearchOptions{Live: true}},
+				}
+				for _, scope := range scopes {
+					selected := current.Creators == scope.options.Creators && current.Live == scope.options.Live
+					navigation.Tab(scope.label, 60, func() bool { return selected }).OnClick(func() {
+						if !selected {
+							choose(scope.options)
 						}
 					})
 				}
@@ -56,6 +64,9 @@ func (v *View) searchControls(status *gui.Signal[searchStatus], width float32) {
 						choose(next)
 					})
 				}
+				return
+			}
+			if current.Live {
 				return
 			}
 			durations := []string{"全部时长", "10 分钟以下", "10–30 分钟", "30–60 分钟", "60 分钟以上"}
@@ -85,6 +96,8 @@ func sortPicker(width float32, current catalog.SearchOptions, choose func(catalo
 	}
 	if current.Creators {
 		choices = []sortChoice{{"默认排序", ""}, {"粉丝数", catalog.ByFans}, {"等级", catalog.ByLevel}}
+	} else if current.Live {
+		choices = []sortChoice{{"综合排序", ""}, {"人气直播", catalog.ByOnline}, {"最新开播", catalog.ByLiveTime}}
 	}
 	sortBy := func(order catalog.SearchOrder) {
 		if current.Order != order {
@@ -93,7 +106,7 @@ func sortPicker(width float32, current catalog.SearchOptions, choose func(catalo
 			choose(next)
 		}
 	}
-	if width >= 850 || current.Creators && width >= 420 {
+	if width >= 850 || (current.Creators || current.Live) && width >= 420 {
 		basic.ContentTabs("排序方式").Children(func() {
 			for _, choice := range choices {
 				selected := current.Order == choice.order

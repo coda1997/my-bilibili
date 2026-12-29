@@ -4,6 +4,7 @@ package catalogview
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/egoist/mygo/style"
@@ -57,11 +58,13 @@ type View struct {
 type searchRow struct {
 	video   catalog.Summary
 	creator catalog.Creator
+	live    catalog.LiveRoom
 }
 
 type rowID struct {
 	video   catalog.VideoID
 	creator int64
+	live    int64
 }
 
 type searchStatus struct {
@@ -154,12 +157,15 @@ func (v *View) snapshot() ([]searchRow, searchStatus) {
 	if state.Phase != catalog.SearchInitial {
 		v.options = state.Options
 	}
-	results := make([]searchRow, 0, len(state.Results)+len(state.Creators))
+	results := make([]searchRow, 0, len(state.Results)+len(state.Creators)+len(state.LiveRooms))
 	for _, video := range state.Results {
 		results = append(results, searchRow{video: video})
 	}
 	for _, creator := range state.Creators {
 		results = append(results, searchRow{creator: creator})
+	}
+	for _, room := range state.LiveRooms {
+		results = append(results, searchRow{live: room})
 	}
 	status := searchStatus{
 		query: state.Query, page: state.Page, count: len(results),
@@ -171,7 +177,7 @@ func (v *View) snapshot() ([]searchRow, searchStatus) {
 	}
 	switch state.Phase {
 	case catalog.SearchInitial:
-		status.message = "输入关键词搜索，或直接打开视频链接。"
+		status.message = "输入关键词搜索，或直接打开视频、直播链接。"
 	case catalog.SearchLoading:
 		status.loading = true
 		status.message = "正在搜索…"
@@ -187,6 +193,8 @@ func (v *View) snapshot() ([]searchRow, searchStatus) {
 			status.message = "已加载的页面中暂无结果。"
 		case v.options.Creators:
 			status.message = "没有找到相关 UP 主。"
+		case v.options.Live:
+			status.message = "没有找到相关直播间。"
 		case status.filtered():
 			status.message = "没有符合筛选条件的视频。"
 		default:
@@ -279,10 +287,12 @@ func (v *View) Render(c *gui.Context, width, height float32) {
 			}
 			v.action(v.controller.NextPage)
 		}
-		list := gui.List(rows, func(row searchRow) rowID { return rowID{row.video.ID, row.creator.ID} }, func(row searchRow, _ gui.ListRow) {
+		list := gui.List(rows, func(row searchRow) rowID { return rowID{row.video.ID, row.creator.ID, row.live.RoomID} }, func(row searchRow, _ gui.ListRow) {
 			if v.status == status && !v.hidden {
 				if row.creator.ID > 0 {
 					v.renderCreator(row.creator, content)
+				} else if row.live.RoomID > 0 {
+					v.renderLiveRoom(row.live, content)
 				} else {
 					v.renderRow(row.video, content)
 				}
@@ -291,13 +301,18 @@ func (v *View) Render(c *gui.Context, width, height float32) {
 			if row.creator.ID > 0 {
 				return row.creator.Name
 			}
+			if row.live.RoomID > 0 {
+				return row.live.Title
+			}
 			return row.video.Title
 		})
 		list.NearEnd(3).EndReached(func(int) { loadMore() })
 		list.Key("client-results").Label("搜索结果").Style(style.Width(content), style.Grow(1), style.Height(0)).TabStop(false)
 		v.list = list
 		if v.restore != "" {
-			index := slices.IndexFunc(results, func(row searchRow) bool { return row.video.ID == v.restore })
+			index := slices.IndexFunc(results, func(row searchRow) bool {
+				return row.video.ID == v.restore || row.live.RoomID > 0 && catalog.VideoID("live:"+strconv.FormatInt(row.live.RoomID, 10)) == v.restore
+			})
 			if index < 0 {
 				v.restore = ""
 				list.AutoFocus()
@@ -397,6 +412,56 @@ func (v *View) renderRow(value catalog.Summary, content float32) {
 	})
 }
 
+func (v *View) renderLiveRoom(room catalog.LiveRoom, content float32) {
+	thumb := min(float32(176), content*.4)
+	textWidth := max(content-thumb-28, 1)
+	roomKey := strconv.FormatInt(room.RoomID, 10)
+	videoID := catalog.VideoID("live:" + roomKey)
+	statusText := "未开播"
+	switch room.Status {
+	case catalog.LiveStreaming:
+		statusText = "直播中"
+	case catalog.LiveRound:
+		statusText = "轮播中"
+	}
+	button := basic.Action(basic.Card).Label("打开直播间").Key("search-live-"+roomKey).
+		Style(style.Width(content), style.MinHeight(86), style.Padding(7), style.Gap(14), style.Align(style.Center))
+	button.Description(room.Title + " · " + room.Creator + " · " + statusText)
+	var thumbnail gui.Element
+	button.Children(func() {
+		thumbnail = video.Cover(v.covers, room.CoverID, thumb, thumb*9/16).Children(func() {
+			basic.Text(statusText).Style(style.Position(style.Absolute), style.Top(6), style.Left(6), basic.Badge, basic.MediaCaption)
+		})
+		gui.Column().Style(style.Width(textWidth), style.Gap(6)).Children(func() {
+			video.Title(room.Title, textWidth)
+			images, _ := v.covers.(creator.Avatars)
+			creator.Byline(images, room.Creator, room.AvatarID, room.CreatorID, v.OpenCreator, textWidth, 24, 7, basic.Caption)
+			gui.Row().Style(style.Width(textWidth), style.Gap(10), style.Align(style.Center)).Children(func() {
+				if room.AreaName != "" {
+					basic.Text(room.AreaName).Style(basic.Caption)
+				}
+				if room.Online > 0 {
+					basic.Text(format.ShortCount(room.Online) + " 人气").Style(basic.Caption)
+				}
+				basic.Text("房间 " + roomKey).Style(basic.Caption)
+			})
+		})
+	})
+	if v.restore != "" && v.restore == videoID {
+		v.restore = ""
+		basic.RestoreFocus(button)
+	}
+	button.OnClick(func() {
+		summary := catalog.Summary{
+			ID: videoID, Title: room.Title, Creator: room.Creator, CreatorID: room.CreatorID,
+			CoverID: room.CoverID, AvatarID: room.AvatarID, Views: room.Online,
+		}
+		v.opening = video.FromCard(summary, v.covers, thumbnail)
+		v.action(func() error { return v.Open(catalog.Entry{Kind: catalog.LiveEntry, ID: roomKey}) })
+		v.opening = video.Opening{}
+	})
+}
+
 // VisibleCoverIDs reports the last actual viewport, excluding list overscan.
 // Root combines this copy with detail demand before updating the one presenter.
 func (v *View) VisibleCoverIDs() []string {
@@ -408,6 +473,9 @@ func (v *View) VisibleCoverIDs() []string {
 	first, last := v.list.Visible()
 	for index := max(first, 0); index < last && index < len(rows) && len(ids) < 20; index++ {
 		id := rows[index].video.CoverID
+		if id == "" {
+			id = rows[index].live.CoverID
+		}
 		if id != "" && !slices.Contains(ids, id) {
 			ids = append(ids, id)
 		}

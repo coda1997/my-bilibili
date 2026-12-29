@@ -99,3 +99,32 @@ func TestHTTPSPolicyRequiresControllerOptIn(t *testing.T) {
 		t.Fatal("private metadata reached opener")
 	}
 }
+
+func TestHTTPSPolicyLiveRules(t *testing.T) {
+	live := Input{
+		URL:     "https://cdn.example.test/live/index.m3u8?qn=10000",
+		Live:    true,
+		Format:  FormatHLS,
+		Headers: map[string]string{"Referer": PublicLiveReferer, "User-Agent": PublicUserAgent},
+	}
+	if err := (HTTPSPolicy{}).Validate(live); err != nil {
+		t.Fatalf("valid live HLS rejected: %v", err)
+	}
+	live.Format = FormatFLV
+	if err := (HTTPSPolicy{}).Validate(live); err != nil {
+		t.Fatalf("valid live FLV rejected: %v", err)
+	}
+	for _, mutate := range []func(*Input){
+		func(in *Input) { in.Headers["Referer"] = PublicReferer },
+		func(in *Input) { in.Headers["Cookie"] = "SESSDATA=x" },
+		func(in *Input) { in.AudioURL = "https://cdn.example.test/audio" },
+		func(in *Input) { in.Format = StreamFormat("rtmp") },
+	} {
+		bad := live
+		bad.Headers = maps.Clone(live.Headers)
+		mutate(&bad)
+		if err := (HTTPSPolicy{}).Validate(bad); err != Invalid {
+			t.Fatalf("invalid live input accepted: %+v", bad)
+		}
+	}
+}

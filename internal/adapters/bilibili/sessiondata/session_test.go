@@ -44,11 +44,20 @@ func TestApplyRejectsCredentialDestinationsBeforeMutation(t *testing.T) {
 	if err != nil {
 		t.Fatal("fixture decode failed")
 	}
-	for _, endpoint := range []string{"http://api.bilibili.com/", "https://www.bilibili.com/", "https://passport.bilibili.com/", "https://api.bilibili.com.invalid/", "https://api.bilibili.com:443/", "https://user:pass@api.bilibili.com/", "https://media.invalid/"} {
+	for _, endpoint := range []string{
+		"http://api.bilibili.com/", "https://www.bilibili.com/", "https://passport.bilibili.com/",
+		"https://api.bilibili.com.invalid/", "https://api.bilibili.com:443/", "https://user:pass@api.bilibili.com/",
+		"https://media.invalid/", "http://api.live.bilibili.com/", "https://live.bilibili.com/",
+		"https://api.live.bilibili.com:443/", "https://api.live.bilibili.com.invalid/", "https://user:pass@api.live.bilibili.com/",
+	} {
 		req, _ := http.NewRequest(http.MethodGet, endpoint, nil)
 		if decoded.Apply(req, now) != domain.Invalid || req.Header.Get("Cookie") != "" {
-			t.Fatal("credential destination guard failed")
+			t.Fatalf("credential destination guard failed for %q", endpoint)
 		}
+	}
+	liveReq, _ := http.NewRequest(http.MethodGet, "https://api.live.bilibili.com/xlive/web-ucenter/user/following", nil)
+	if decoded.Apply(liveReq, now) != nil || liveReq.Header.Get("Cookie") != "SESSDATA="+synthetic+"; bili_jct=SYNTHETIC_CSRF" {
+		t.Fatal("fixed live API origin was not accepted")
 	}
 	if decoded.Apply(nil, now) != domain.Invalid || decoded.Apply(&http.Request{}, now) != domain.Invalid {
 		t.Fatal("missing destination accepted")

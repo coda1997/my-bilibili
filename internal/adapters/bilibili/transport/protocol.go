@@ -153,7 +153,7 @@ func serviceCode(code int64) catalog.Code {
 		return catalog.VerificationRequired
 	case -403, 62004, 62012:
 		return catalog.Restricted
-	case -404, 62002:
+	case -404, 62002, 60004:
 		return catalog.Unavailable
 	default:
 		return catalog.ServiceUnavailable
@@ -181,6 +181,9 @@ func (s *Scope) acceptJSONResponse(ctx context.Context, route Route, body []byte
 		classify = recommendationServiceCode
 	}
 	if route != Nav && route != LibraryAccount {
+		if route == LiveRoomInfo && value.code == 1 {
+			return value, catalog.Unavailable
+		}
 		if code := classify(value.code); code != catalog.None {
 			if (route == Recommendations || route.scopedRead() || route == saveReceipt) && code == catalog.LoginRequired {
 				return value, s.expireSession(ctx)

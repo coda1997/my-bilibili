@@ -27,6 +27,7 @@ type sourceRequest struct {
 	purpose    sourcePurpose
 	part       catalog.PartID
 	quality    QualityID
+	line       LineID
 	ctx        context.Context
 }
 
@@ -51,12 +52,25 @@ func cloneVideo(video catalog.Video) catalog.Video {
 	parts := make([]catalog.Part, len(video.Parts))
 	copy(parts, video.Parts)
 	video.Parts = parts
+	if video.Live != nil {
+		live := *video.Live
+		video.Live = &live
+	}
 	return video
 }
 
 func cloneQualities(qualities []Quality) []Quality {
 	owned := make([]Quality, len(qualities))
 	copy(owned, qualities)
+	return owned
+}
+
+func cloneLines(lines []StreamLine) []StreamLine {
+	if len(lines) == 0 {
+		return nil
+	}
+	owned := make([]StreamLine, len(lines))
+	copy(owned, lines)
 	return owned
 }
 
@@ -72,6 +86,31 @@ func validateQualities(resolution Resolution) error {
 		}
 		seen[quality.ID] = true
 		chosen = chosen || quality == resolution.Quality
+	}
+	if !chosen {
+		return catalog.InvalidResponse
+	}
+	return nil
+}
+
+func validateLines(resolution Resolution) error {
+	if len(resolution.Lines) == 0 {
+		if resolution.Line.ID != "" {
+			return catalog.InvalidResponse
+		}
+		return nil
+	}
+	if len(resolution.Lines) > 16 {
+		return catalog.InvalidResponse
+	}
+	seen := make(map[LineID]bool, len(resolution.Lines))
+	chosen := false
+	for _, line := range resolution.Lines {
+		if line.ID == "" || len(line.ID) > 64 || seen[line.ID] {
+			return catalog.InvalidResponse
+		}
+		seen[line.ID] = true
+		chosen = chosen || line == resolution.Line
 	}
 	if !chosen {
 		return catalog.InvalidResponse
@@ -111,14 +150,15 @@ func runSource(ctx context.Context, source Source, requests <-chan sourceRequest
 			result.video, result.err = source.Detail(request.ctx)
 			result.video = cloneVideo(result.video)
 		} else {
-			result.resolution, result.err = source.Resolve(request.ctx, ResolveRequest{Part: request.part, Quality: request.quality})
+			result.resolution, result.err = source.Resolve(request.ctx, ResolveRequest{Part: request.part, Quality: request.quality, Line: request.line})
 			// Only a saved preference is advisory. Explicit switches and
 			// same-input refreshes must still resolve exactly.
 			if request.purpose == selectionRequest && request.quality != "" && errors.Is(result.err, catalog.QualityUnavailable) && sourceContextError(request.ctx) == nil {
-				result.resolution, result.err = source.Resolve(request.ctx, ResolveRequest{Part: request.part})
+				result.resolution, result.err = source.Resolve(request.ctx, ResolveRequest{Part: request.part, Line: request.line})
 			}
 			result.resolution.Input.Headers = maps.Clone(result.resolution.Input.Headers)
 			result.resolution.Qualities = cloneQualities(result.resolution.Qualities)
+			result.resolution.Lines = cloneLines(result.resolution.Lines)
 		}
 		select {
 		case <-ctx.Done():

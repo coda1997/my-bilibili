@@ -328,7 +328,7 @@ func checkVisualLandmarks(t *testing.T, ui *gui.Tester, page string, size image.
 			require("全部", "10 分钟内", "10–30 分钟", "30 分钟以上")
 		}
 	case "catalog":
-		require("搜索视频与 UP 主", "「旅行」", "视频", "UP 主", "全部时长", "全部分区", "综合排序", "播放视频", "加载下一页")
+		require("搜索视频、UP 主与直播", "「旅行」", "视频", "UP 主", "直播间", "全部时长", "全部分区", "综合排序", "播放视频", "加载下一页")
 		if size.X > 800 {
 			require("最多播放", "最新发布", "最多弹幕", "最多收藏")
 		}

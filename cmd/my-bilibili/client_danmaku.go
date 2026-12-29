@@ -8,8 +8,11 @@ import (
 )
 
 func (c *clientCore) bindSegments(v *clientVideo) {
+	if v == nil || v.live || v.overlay == nil {
+		return
+	}
 	s := v.session.State()
-	if s.DetailPhase != app.DetailReady || s.PlaybackPart == "" || s.Playback.Generation == 0 {
+	if s.Video.IsLive() || s.DetailPhase != app.DetailReady || s.PlaybackPart == "" || s.Playback.Generation == 0 {
 		return
 	}
 	if s.Playback.Generation != v.presentationGeneration {

@@ -60,6 +60,7 @@ func (v *Client) SetScope(revision uint64) {
 	v.paneEpoch++
 	v.feed.ResetScroll()
 	v.SetLibrary(browse.State{})
+	v.live.Reset()
 	if v.Catalog != nil {
 		v.Catalog.Hide()
 	}
@@ -79,6 +80,17 @@ func (v *Client) AcceptOpen(id NavigationID) bool {
 	return v.AcceptOpenEntry(id, catalog.Entry{})
 }
 
+func openingMatchesEntry(cardID catalog.VideoID, entry catalog.Entry) bool {
+	switch entry.Kind {
+	case catalog.BVEntry:
+		return string(cardID) == entry.ID
+	case catalog.LiveEntry:
+		return string(cardID) == "live:"+entry.ID
+	default:
+		return false
+	}
+}
+
 func (v *Client) AcceptOpenEntry(id NavigationID, entry catalog.Entry) bool {
 	if id.ScopeRevision == 0 || id.ScopeRevision != v.scope || id.Sequence <= v.sequence {
 		return false
@@ -93,6 +105,8 @@ func (v *Client) AcceptOpenEntry(id NavigationID, entry catalog.Entry) bool {
 	switch origin {
 	case feedTab:
 		mark.grid, opening = v.feed.Opening()
+	case liveTab:
+		mark.grid, opening = v.live.Opening()
 	case creatorTab:
 		mark.creator = v.creator
 		mark.grid, opening = v.creator.view.Opening()
@@ -115,7 +129,7 @@ func (v *Client) AcceptOpenEntry(id NavigationID, entry catalog.Entry) bool {
 	}
 	if v.canRetry && origin == playerTab && entry == v.entry && entry.ID != "" {
 		opening = video.Opening{Card: v.opening.Card, Images: v.opening.Images}
-	} else if entry.ID != "" && (entry.Kind != catalog.BVEntry || string(opening.Card.ID) != entry.ID) {
+	} else if entry.ID != "" && !openingMatchesEntry(opening.Card.ID, entry) {
 		opening = video.Opening{}
 	}
 	v.show(playerTab)
@@ -217,6 +231,8 @@ func (v *Client) browseBookmark() returnBookmark {
 	switch route {
 	case feedTab:
 		mark.grid = v.feed.Bookmark()
+	case liveTab:
+		mark.grid = v.live.Bookmark()
 	case followingTab, cloudTab, laterTab, favoritesTab:
 		mark.grid = v.library.Bookmark()
 	case creatorTab:
@@ -235,6 +251,9 @@ func (v *Client) restoreBookmark(mark returnBookmark) {
 		v.creator.view.Restore(mark.grid)
 	case feedTab:
 		v.feed.Restore(mark.grid)
+		v.focusRoute = !mark.field && mark.grid.Focus == ""
+	case liveTab:
+		v.live.Restore(mark.grid)
 		v.focusRoute = !mark.field && mark.grid.Focus == ""
 	case followingTab, cloudTab, laterTab, favoritesTab:
 		v.library.Restore(mark.grid)
@@ -325,14 +344,20 @@ func (v *Client) renderDetail(context *gui.Context, pane clientPane, width, heig
 		v.paintPlayer(context, pane.player, width, height, false, shortcuts)
 		return
 	}
+	live := v.entry.Kind == catalog.LiveEntry
 	text := "正在准备视频…"
+	retryLabel := "重试打开视频"
+	if live {
+		text = "正在准备直播间…"
+		retryLabel = "重试打开直播间"
+	}
 	if pane.openError != catalog.None {
 		text = feedback.ContentMessage(pane.openError)
 	}
-	playerview.OpeningPage(width, height, v.opening, func() {
+	status := func() {
 		basic.Text(text).Style(basic.Hint, basic.Status, style.MaxWidth(max(1, width-76)))
 		if pane.canRetry {
-			basic.Button("重试打开视频", basic.SecondaryAction).Key("client-retry-navigation").
+			basic.Button(retryLabel, basic.SecondaryAction).Key("client-retry-navigation").
 				Disabled(func() bool { return pane.closing || v.presentation.Get().Switching }).OnClick(func() {
 				if !v.matches(pane.navigation) || !v.canRetry || v.RetryOpen == nil {
 					return
@@ -344,5 +369,10 @@ func (v *Client) renderDetail(context *gui.Context, pane clientPane, width, heig
 				v.invalidate()
 			})
 		}
-	})
+	}
+	if live {
+		playerview.LiveOpeningPage(width, height, v.opening, status)
+		return
+	}
+	playerview.OpeningPage(width, height, v.opening, status)
 }

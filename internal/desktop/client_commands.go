@@ -2,6 +2,7 @@ package desktop
 
 import (
 	gui "github.com/egoist/mygo/ui"
+	"my-bilibili/internal/account"
 	"my-bilibili/internal/desktop/pages/browse"
 	playerview "my-bilibili/internal/desktop/pages/player"
 )
@@ -22,6 +23,7 @@ const (
 	Theater
 	Danmaku
 	GoFeed
+	GoLive
 	GoCatalog
 	GoFollowing
 	GoHistory
@@ -35,7 +37,7 @@ const (
 )
 
 var destinations = map[Command]clientRoute{
-	GoFeed: feedTab, GoCatalog: catalogTab, GoFollowing: followingTab, GoHistory: cloudTab,
+	GoFeed: feedTab, GoLive: liveTab, GoCatalog: catalogTab, GoFollowing: followingTab, GoHistory: cloudTab,
 	GoLater: laterTab, GoFavorites: favoritesTab, GoAccount: accountTab,
 }
 
@@ -43,6 +45,8 @@ func (v *Client) destinationEnabled(tab clientRoute) bool {
 	switch tab {
 	case feedTab:
 		return v.feed.Available()
+	case liveTab:
+		return v.LiveAction != nil
 	case catalogTab:
 		return v.Catalog != nil
 	case accountTab:
@@ -117,6 +121,17 @@ func (v *Client) commandState(command Command, frame clientPresentation, onPlaye
 		if v.tab == feedTab {
 			return CommandState{Enabled: v.feed.CanRefresh()}
 		}
+		if v.tab == liveTab {
+			section := v.live.Section()
+			eligible := section == browse.LiveRecommendSection || frame.AccountPhase == account.SignedIn
+			return CommandState{Enabled: v.LiveAction != nil && eligible && v.live.State().Section == section && !v.live.State().Loading && !v.live.State().LoadingMore}
+		}
+		if onPlayer {
+			state := player.Player.State()
+			if state.Video.IsLive() {
+				return CommandState{Enabled: !playerview.Closed(state) && state.ResolvingPart == ""}
+			}
+		}
 		section := v.LibrarySection()
 		return CommandState{Enabled: section != 0 && v.library.State().Section == section && !v.library.State().Loading && v.LibraryAction != nil}
 	}
@@ -132,7 +147,7 @@ func (v *Client) commandState(command Command, frame clientPresentation, onPlaye
 	case Theater:
 		return CommandState{Enabled: player.RealContent && !frame.pane.full && !playerview.Closed(state), Checked: player.Theater()}
 	case Danmaku:
-		return CommandState{Enabled: player.Danmaku != nil && !playerview.Closed(state), Checked: player.Danmaku != nil && player.Danmaku.Settings().Visible}
+		return CommandState{Enabled: !state.Video.IsLive() && player.Danmaku != nil && !playerview.Closed(state), Checked: !state.Video.IsLive() && player.Danmaku != nil && player.Danmaku.Settings().Visible}
 	}
 	return CommandState{}
 }
@@ -168,6 +183,10 @@ func (v *Client) Perform(command Command) {
 	case Refresh:
 		if v.tab == feedTab {
 			v.feed.Refresh()
+		} else if v.tab == liveTab {
+			_ = v.doLive(v.live.State(), browse.LiveAction{Section: v.live.Section(), Refresh: true})
+		} else if v.tab == playerTab && v.player != nil && v.player.Player.State().Video.IsLive() {
+			v.player.RefreshLive()
 		} else {
 			v.doLibrary(v.library.State(), browse.Action{Refresh: true})
 		}
@@ -189,6 +208,8 @@ func (v *Client) toggleSidebar() {
 	} else {
 		if v.tab == feedTab {
 			v.feed.PrepareReflow()
+		} else if v.tab == liveTab {
+			v.live.PrepareReflow()
 		}
 		v.sidebarHidden = !v.sidebarHidden
 	}

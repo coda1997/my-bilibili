@@ -47,6 +47,10 @@ func ContentMessage(code catalog.Code) string {
 		return "当前内容会话已关闭。"
 	case catalog.QualityUnavailable:
 		return "所选画质暂不可用。"
+	case catalog.LiveOfflineCode:
+		return "主播暂未开播。"
+	case catalog.LiveRoundCode:
+		return "当前为轮播状态，暂不支持轮播流。"
 	default:
 		return "当前内容暂不可用，请重试。"
 	}

@@ -166,6 +166,8 @@ func (c *Client) SearchWithOptions(parent context.Context, query string, page in
 		if options.Ascending {
 			params.Set("order_sort", "1")
 		}
+	} else if options.Live {
+		params.Set("search_type", "live_room")
 	} else {
 		params.Set("duration", strconv.Itoa(options.Duration))
 		params.Set("tids", strconv.Itoa(options.Category))
@@ -174,7 +176,7 @@ func (c *Client) SearchWithOptions(parent context.Context, query string, page in
 	if err != nil {
 		return domain.Page{}, err
 	}
-	result, locations, err := decodeSearch(body, page, options.Creators)
+	result, locations, err := decodeSearch(body, page, options)
 	if err != nil {
 		return domain.Page{}, err
 	}
@@ -184,6 +186,11 @@ func (c *Client) SearchWithOptions(parent context.Context, query string, page in
 	for i, location := range locations {
 		if options.Creators {
 			result.Creators[i].AvatarID = c.rememberAvatar(location.avatar)
+			continue
+		}
+		if options.Live {
+			result.LiveRooms[i].CoverID = c.rememberCover(location.cover)
+			result.LiveRooms[i].AvatarID = c.rememberAvatar(location.avatar)
 			continue
 		}
 		result.Videos[i].CoverID = c.rememberCover(location.cover)

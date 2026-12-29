@@ -40,6 +40,7 @@ const (
 	accountTab
 	feedTab
 	followingTab
+	liveTab
 	cloudTab
 	laterTab
 	favoritesTab
@@ -67,6 +68,8 @@ type Client struct {
 	RecommendationRouteChanged func(bool)
 	LibraryAction              func(browse.State, browse.Action) error
 	LibraryRouteChanged        func()
+	LiveAction                 func(browse.LiveState, browse.LiveAction) error
+	LiveRouteChanged           func()
 
 	tab, accountOrigin           clientRoute
 	player                       *playerview.View
@@ -99,6 +102,7 @@ type Client struct {
 	canRetry, suspendFailed bool
 	feed                    browse.Feed
 	library                 browse.Library
+	live                    browse.Live
 	creator, pendingCreator *CreatorVisit
 }
 
@@ -111,7 +115,7 @@ type clientPane struct {
 	account                              *accountview.View
 	openError                            catalog.Code
 	canRetry, closing, full, hideSidebar bool
-	recommendations, playerSidebar       bool
+	recommendations, live, playerSidebar bool
 }
 
 type clientPresentation struct {
@@ -139,6 +143,7 @@ func (v *Client) show(tab clientRoute) {
 	}
 	v.dismissSave()
 	previousSection := v.LibrarySection()
+	wasLive := v.tab == liveTab
 	if v.tab == playerTab {
 		v.detachPlayer()
 	}
@@ -149,6 +154,8 @@ func (v *Client) show(tab clientRoute) {
 		}
 	case feedTab:
 		v.feed.Hide()
+	case liveTab:
+		v.live.Hide()
 	case creatorTab:
 		v.creator.view.Hide()
 		if tab != accountTab {
@@ -174,6 +181,9 @@ func (v *Client) show(tab clientRoute) {
 	v.tab = tab
 	if previousSection != v.LibrarySection() && v.LibraryRouteChanged != nil {
 		v.LibraryRouteChanged()
+	}
+	if wasLive != (tab == liveTab) && v.LiveRouteChanged != nil {
+		v.LiveRouteChanged()
 	}
 	v.playerSidebar = false
 	v.paneEpoch++
@@ -205,7 +215,7 @@ func (v *Client) snapshot() clientPresentation {
 	pane := clientPane{
 		tab: v.tab, navigation: v.navigation, player: v.player, epoch: v.paneEpoch,
 		openError: v.openError, canRetry: v.canRetry && v.RetryOpen != nil,
-		closing: status.Closing, hideSidebar: v.sidebarHidden && v.tab != playerTab, playerSidebar: v.playerSidebar, recommendations: v.feed.Available(),
+		closing: status.Closing, hideSidebar: v.sidebarHidden && v.tab != playerTab, playerSidebar: v.playerSidebar, recommendations: v.feed.Available(), live: v.LiveAction != nil,
 	}
 	switch v.tab {
 	case accountTab:
@@ -378,6 +388,8 @@ func (v *Client) renderPane(context *gui.Context, pane clientPane, width, height
 		v.renderDetail(context, pane, width, height, shortcuts)
 	case feedTab:
 		v.feed.Render(width, height, pane.closing, v.cardOptions())
+	case liveTab:
+		v.renderLive(width, height, pane.closing)
 	case followingTab, laterTab, favoritesTab:
 		v.renderLibrary(width, height, pane.closing)
 	case creatorTab:

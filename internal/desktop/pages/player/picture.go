@@ -44,9 +44,19 @@ func (v *View) pictureControls(width float32) {
 	gui.Show(func() bool {
 		s := current.Get()
 		return s.Playback.State == playback.Failed || s.actionError != playback.NoError ||
-			s.contentError != catalog.None || s.SelectionError != catalog.None || s.ResumeError != catalog.None
+			s.contentError != catalog.None || s.SelectionError != catalog.None || s.ResumeError != catalog.None ||
+			s.Reconnecting || s.ReconnectExhausted
 	}, func() {
-		basic.Text("播放未完成，请回到主窗口处理").Style(style.Position(style.Absolute), style.Top(6), style.Left(10), basic.MediaError, basic.MediaErrorBackground)
+		basic.Text(func() string {
+			s := current.Get()
+			if s.Reconnecting {
+				return "直播连接中断，正在重连…"
+			}
+			if s.ReconnectExhausted {
+				return "直播连接已断开，请回到主窗口处理"
+			}
+			return "播放未完成，请回到主窗口处理"
+		}).Style(style.Position(style.Absolute), style.Top(6), style.Left(10), basic.MediaError, basic.MediaErrorBackground)
 	})
 	basic.MediaControls(mount.visible, func(bar gui.Element) {
 		mount.controls = bar
@@ -55,24 +65,31 @@ func (v *View) pictureControls(width float32) {
 		basic.Surface(bar, basic.MediaOverlay)
 		bar.Children(func() {
 			gui.DynamicOn(func() uint64 { return current.Get().Playback.Generation }, func(uint64) {
-				v.seekControl(width - 28)
-				gui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(2)).Children(func() {
-					v.playButton(disabled)
-					v.volumeControl(min(80, max(48, width-240)), disabled)
-					basic.Spacer()
-					if v.Danmaku != nil {
-						visible := func() bool { return current.Get().danmakuVisible }
-						v.transportIcon("danmaku-toggle", func() string { return "切换弹幕" }, func() *gui.SVG {
-							if visible() {
-								return basic.CommentIcon
-							}
-							return basic.DanmakuOffIcon
-						}).AccessSelected(visible).Tooltip("切换弹幕（D）").OnClick(v.ToggleDanmaku)
+				gui.DynamicOn(func() bool { return current.Get().Video.IsLive() }, func(live bool) {
+					if !live {
+						v.seekControl(width - 28)
 					}
-					v.transportIcon("picture-restore", func() string { return "回到主窗口" }, func() *gui.SVG { return basic.RestoreIcon }).
-						Tooltip("回到主窗口（P）").OnClick(v.PictureInPicture)
-					v.transportIcon("picture-close", func() string { return "关闭画中画" }, func() *gui.SVG { return basic.DismissToastIcon }).
-						Tooltip("关闭画中画并停止播放").OnClick(v.ClosePicture)
+					gui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(2)).Children(func() {
+						v.playButton(disabled)
+						if live {
+							basic.Text("直播").Style(basic.MediaCaption)
+						}
+						v.volumeControl(min(80, max(48, width-240)), disabled)
+						basic.Spacer()
+						if !live && v.Danmaku != nil {
+							visible := func() bool { return current.Get().danmakuVisible }
+							v.transportIcon("danmaku-toggle", func() string { return "切换弹幕" }, func() *gui.SVG {
+								if visible() {
+									return basic.CommentIcon
+								}
+								return basic.DanmakuOffIcon
+							}).AccessSelected(visible).Tooltip("切换弹幕（D）").OnClick(v.ToggleDanmaku)
+						}
+						v.transportIcon("picture-restore", func() string { return "回到主窗口" }, func() *gui.SVG { return basic.RestoreIcon }).
+							Tooltip("回到主窗口（P）").OnClick(v.PictureInPicture)
+						v.transportIcon("picture-close", func() string { return "关闭画中画" }, func() *gui.SVG { return basic.DismissToastIcon }).
+							Tooltip("关闭画中画并停止播放").OnClick(v.ClosePicture)
+					})
 				})
 			})
 		})

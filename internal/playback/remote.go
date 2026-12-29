@@ -7,9 +7,10 @@ import (
 	"strings"
 )
 
-// PublicReferer and PublicUserAgent are the only metadata sent with P0 media.
+// PublicReferer, PublicLiveReferer and PublicUserAgent are the only metadata sent with remote media.
 // Account and browser cookies belong to the fixed API transport, never here.
 const PublicReferer = "https://www.bilibili.com/"
+const PublicLiveReferer = "https://live.bilibili.com/"
 const PublicUserAgent = "my-bilibili-p0/1"
 
 // HTTPSPolicy explicitly opts into remote media. A nil policy at any playback
@@ -17,8 +18,13 @@ const PublicUserAgent = "my-bilibili-p0/1"
 type HTTPSPolicy struct{}
 
 func (HTTPSPolicy) Validate(in Input) error {
-	if in.FilePath != "" || !httpsMedia(in.URL) || in.AudioURL != "" && !httpsMedia(in.AudioURL) ||
-		len(in.Headers) != 2 || in.Headers["Referer"] != PublicReferer || in.Headers["User-Agent"] != PublicUserAgent {
+	expectedReferer := PublicReferer
+	if in.Live {
+		expectedReferer = PublicLiveReferer
+	}
+	if in.FilePath != "" || !in.Format.Valid() || !httpsMedia(in.URL) ||
+		in.Live && in.AudioURL != "" || in.AudioURL != "" && !httpsMedia(in.AudioURL) ||
+		len(in.Headers) != 2 || in.Headers["Referer"] != expectedReferer || in.Headers["User-Agent"] != PublicUserAgent {
 		return Invalid
 	}
 	return nil

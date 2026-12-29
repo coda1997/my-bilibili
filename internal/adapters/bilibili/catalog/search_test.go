@@ -34,7 +34,7 @@ func TestCreatorSearch(t *testing.T) {
 	for key, bad := range map[string]any{"type": "video", "mid": 0, "uname": "\n", "fans": -1, "videos": "12"} {
 		old := row[key]
 		row[key] = bad
-		if _, _, err := decodeSearch(envelope(data), 2, true); err != domain.InvalidResponse {
+		if _, _, err := decodeSearch(envelope(data), 2, domain.SearchOptions{Creators: true}); err != domain.InvalidResponse {
 			t.Errorf("accepted invalid %s: %v", key, err)
 		}
 		row[key] = old

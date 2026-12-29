@@ -45,6 +45,7 @@ func (a *clientApplication) installMenu() {
 		{Label: "前往", Submenu: []*mygo.MenuItem{
 			item(desktop.Back, "返回", "Cmd+[", false), mygo.Separator(),
 			item(desktop.GoFeed, "推荐", "", true),
+			item(desktop.GoLive, "直播", "", true),
 			item(desktop.GoCatalog, "视频搜索", "", true),
 			item(desktop.GoFollowing, "关注动态", "", true), mygo.Separator(),
 			item(desktop.GoHistory, "历史", "", true),

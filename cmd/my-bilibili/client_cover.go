@@ -58,6 +58,10 @@ func (a *clientApplication) coverDemand() {
 		a.core.clearCoverDemand()
 		return
 	}
+	if a.shell.LiveVisible() && !a.liveEligible(g, a.shell.LiveSection()) {
+		a.core.clearCoverDemand()
+		return
+	}
 	if g.feed != nil && a.shell.RecommendationsVisible() && !a.core.feedEligible() {
 		a.core.clearCoverDemand()
 		return

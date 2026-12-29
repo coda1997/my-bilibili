@@ -33,9 +33,13 @@ func (s *Session) Expired(now time.Time) bool {
 	return false
 }
 
-// Apply only attaches a valid credential to the fixed HTTPS service origin.
+func allowedHost(host string) bool {
+	return host == "api.bilibili.com" || host == "api.live.bilibili.com"
+}
+
+// Apply only attaches a valid credential to the fixed HTTPS service origins.
 func (s *Session) Apply(req *http.Request, now time.Time) error {
-	if s == nil || len(s.cookies) == 0 || req == nil || req.URL == nil || req.URL.Scheme != "https" || req.URL.Host != "api.bilibili.com" || req.URL.User != nil || req.URL.Opaque != "" {
+	if s == nil || len(s.cookies) == 0 || req == nil || req.URL == nil || req.URL.Scheme != "https" || !allowedHost(req.URL.Host) || req.URL.User != nil || req.URL.Opaque != "" {
 		return domain.Invalid
 	}
 	if s.Expired(now) {

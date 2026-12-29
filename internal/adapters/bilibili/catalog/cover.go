@@ -55,13 +55,19 @@ func validCoverURL(raw string) bool {
 	return !strings.Contains(u.Hostname(), ":")
 }
 
-// Detail and search also return HTTP or scheme-relative archive locations.
+// Detail and search also return HTTP or scheme-relative archive or live locations.
 // The general HTTPS check must only see the original input.
 func normalizeCoverURL(raw string) (string, bool) {
 	if strings.HasPrefix(raw, "//") {
-		return archiveCoverURL("https:" + raw)
+		if location, ok := archiveCoverURL("https:" + raw); ok {
+			return location, true
+		}
+		return liveCoverURL("https:" + raw)
 	}
 	if location, ok := archiveCoverURL(raw); ok {
+		return location, true
+	}
+	if location, ok := liveCoverURL(raw); ok {
 		return location, true
 	}
 	return raw, validCoverURL(raw)
@@ -71,6 +77,21 @@ func normalizeCoverURL(raw string) (string, bool) {
 // Reject queries, fragments and escapes before normalizing the URL.
 func archiveCoverURL(raw string) (string, bool) {
 	return publicImageURL(raw, "/bfs/archive/")
+}
+
+func liveCoverURL(raw string) (string, bool) {
+	for _, prefix := range []string{
+		"/bfs/live/new_room_cover/",
+		"/bfs/live/user_cover/",
+		"/bfs/live/room_cover/",
+		"/bfs/live/",
+		"/bfs/live-key-frame/",
+	} {
+		if location, ok := publicImageURL(raw, prefix); ok {
+			return location, true
+		}
+	}
+	return "", false
 }
 
 func publicImageURL(raw, prefix string) (string, bool) {
@@ -161,9 +182,11 @@ func (c *Client) Cover(parent context.Context, id string) (domain.Cover, error) 
 		return domain.Cover{}, domain.Unavailable
 	}
 	// Original artwork can exceed the decoder's pixel budget. Only request
-	// the CDN thumbnail for a validated public archive object.
+	// the CDN thumbnail for a validated public archive or live object.
 	if archive, ok := archiveCoverURL(location); ok {
 		location = archive + "@320w_180h_1c.jpg"
+	} else if live, ok := liveCoverURL(location); ok {
+		location = live + "@320w_180h_1c.jpg"
 	}
 	for {
 		c.mu.Lock()

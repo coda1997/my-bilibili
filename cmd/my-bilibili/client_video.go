@@ -30,6 +30,7 @@ type clientVideo struct {
 	session       *app.Session
 	player        *playerview.View
 	expectedAudio bool
+	live          bool
 	navigation    desktop.NavigationID
 	deadline      time.Time
 	ctx           context.Context
@@ -64,13 +65,17 @@ func (c *clientCore) Open(entry catalog.Entry, options app.Options) error {
 	if err != nil {
 		return catalog.FailureCode(err)
 	}
-	v := &clientVideo{deadline: deadline, overlay: danmakuview.New()}
+	live := entry.Kind == catalog.LiveEntry
+	v := &clientVideo{deadline: deadline, live: live}
+	if !live {
+		v.overlay = danmakuview.New()
+	}
 	v.ctx, v.cancel = context.WithCancel(g.scope.Context())
 	options.InputPolicy = c.config.policy
 	c.syncPreferences()
 	options.Settings = c.preferences.current.Playback
 	opener := observedOpener{delegate: c.config.opener, metrics: c.config.metrics, accepted: func(input playback.Input) {
-		v.expectedAudio = c.config.fixtureAudio || input.AudioURL != ""
+		v.expectedAudio = c.config.fixtureAudio || input.AudioURL != "" || input.Live
 	}}
 	controller := playback.NewWithPolicy(opener, nil, c.config.policy)
 	controller.SetStartupCheck(c.firstPicture)
@@ -81,14 +86,18 @@ func (c *clientCore) Open(entry catalog.Entry, options app.Options) error {
 	v.session, err = app.NewWithOptions(wrapped, controller, options)
 	if err != nil {
 		v.cancel()
-		v.overlay.Close()
+		if v.overlay != nil {
+			v.overlay.Close()
+		}
 		return catalog.FailureCode(err)
 	}
-	if err = v.overlay.Configure(c.preferences.current.Danmaku); err != nil {
-		v.cancel()
-		v.overlay.Close()
-		_ = v.session.Close()
-		return catalog.Unavailable
+	if v.overlay != nil {
+		if err = v.overlay.Configure(c.preferences.current.Danmaku); err != nil {
+			v.cancel()
+			v.overlay.Close()
+			_ = v.session.Close()
+			return catalog.Unavailable
+		}
 	}
 	v.player = &playerview.View{Player: v.session, Danmaku: v.overlay}
 	c.cancelPendingVideo()
@@ -170,12 +179,16 @@ func (c *clientCore) retireVideo(v *clientVideo) {
 	if v == nil || v.retiring {
 		return
 	}
-	if g := c.group; g != nil && g.video == v && g.cloud != nil && (!g.retiring || c.closing) {
-		g.cloud.finishVisit()
+	if !v.live {
+		if g := c.group; g != nil && g.video == v && g.cloud != nil && (!g.retiring || c.closing) {
+			g.cloud.finishVisit()
+		}
 	}
 	c.preferences.capture(v)
 	v.retiring = true
-	v.overlay.Close()
+	if v.overlay != nil {
+		v.overlay.Close()
+	}
 	if v.loader != nil {
 		v.loader.Close()
 	}

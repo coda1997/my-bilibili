@@ -201,6 +201,7 @@ func (b *Browser) work() {
 		page, err := b.source.SearchWithOptions(request.ctx, request.query, request.page, request.options)
 		page.Videos = copySummaries(page.Videos)
 		page.Creators = slices.Clone(page.Creators)
+		page.LiveRooms = slices.Clone(page.LiveRooms)
 		result := searchResult{request: request, page: page, err: err, consumed: make(chan struct{})}
 		select {
 		case <-b.ctx.Done():
@@ -219,12 +220,25 @@ func validPage(page Page, request searchRequest) bool {
 	if page.Number != request.page || page.TotalPages < 0 || page.TotalPages > math.MaxInt32 || page.TotalResults < 0 || page.TotalResults > math.MaxInt32 {
 		return false
 	}
-	if request.options.Creators && len(page.Videos) != 0 || !request.options.Creators && len(page.Creators) != 0 {
+	if request.options.Creators {
+		if len(page.Videos) != 0 || len(page.LiveRooms) != 0 {
+			return false
+		}
+	} else if request.options.Live {
+		if len(page.Videos) != 0 || len(page.Creators) != 0 {
+			return false
+		}
+	} else if len(page.Creators) != 0 || len(page.LiveRooms) != 0 {
 		return false
 	}
 	for _, creator := range page.Creators {
 		if creator.ID <= 0 || creator.Fans < 0 || creator.Videos < 0 || !boundedText(creator.Name, 1, 256) ||
 			!boundedText(creator.Bio, 0, 4096) || !boundedText(creator.Certification, 0, 512) || !plainText(creator.AvatarID) {
+			return false
+		}
+	}
+	for _, room := range page.LiveRooms {
+		if !ValidLiveRoom(room) {
 			return false
 		}
 	}
@@ -264,9 +278,10 @@ func (b *Browser) accept(result searchResult) {
 	}
 	b.state.Results = appendSearchRows(b.state.Results, result.page.Videos, func(v Summary) VideoID { return v.ID })
 	b.state.Creators = appendSearchRows(b.state.Creators, result.page.Creators, func(c Creator) int64 { return c.ID })
+	b.state.LiveRooms = appendSearchRows(b.state.LiveRooms, result.page.LiveRooms, func(r LiveRoom) int64 { return r.RoomID })
 	b.state.Page, b.state.TotalPages, b.state.TotalResults = result.page.Number, result.page.TotalPages, result.page.TotalResults
 	b.state.Phase, b.state.LoadingMore, b.state.Error = SearchReady, false, None
-	b.state.AtLimit = b.state.Page >= 50 || len(b.state.Results)+len(b.state.Creators) >= 1000
+	b.state.AtLimit = b.state.Page >= 50 || len(b.state.Results)+len(b.state.Creators)+len(b.state.LiveRooms) >= 1000
 	b.retire()
 }
 
@@ -318,6 +333,7 @@ func (b *Browser) State() SearchState {
 	state := b.state
 	state.Results = copySummaries(state.Results)
 	state.Creators = slices.Clone(state.Creators)
+	state.LiveRooms = slices.Clone(state.LiveRooms)
 	return state
 }
 func (b *Browser) Done() <-chan struct{} { return b.done }

@@ -281,19 +281,41 @@ func (e *engine) run(ctx context.Context, in playback.Input, path string, loader
 	defer func() { a.destroy(core); cores.Add(-1) }()
 	// No user config, scripts, companion media discovery, player IPC or native
 	// output window. Remote sessions require an explicit policy at both boundaries.
-	for _, option := range [][2]string{{"config", "no"}, {"load-scripts", "no"}, {"ytdl", "no"},
+	demuxerFormat := "mov"
+	accessRefs := "no"
+	switch in.Format {
+	case playback.FormatFLV:
+		demuxerFormat = "flv"
+	case playback.FormatHLS:
+		demuxerFormat = "hls"
+		accessRefs = "yes"
+	}
+	options := [][2]string{{"config", "no"}, {"load-scripts", "no"}, {"ytdl", "no"},
 		{"audio-file-auto", "no"}, {"sub-auto", "no"}, {"cover-art-auto", "no"},
 		{"autoload-files", "no"}, {"input-default-bindings", "no"}, {"input-vo-keyboard", "no"},
-		{"load-unsafe-playlists", "no"}, {"access-references", "no"}, {"demuxer-lavf-format", "mov"},
+		{"load-unsafe-playlists", "no"}, {"access-references", accessRefs}, {"demuxer-lavf-format", demuxerFormat},
 		{"terminal", "no"}, {"msg-level", "all=no"}, {"vo", "libmpv"}, {"hwdec", "auto"}, {"force-window", "no"},
 		{"pause", "yes"}, {"idle", "yes"}, {"keep-open", "yes"}, {"network-timeout", "3"},
-		{"osd-level", "0"}} {
+		{"osd-level", "0"}}
+	for _, option := range options {
 		result := a.option(core, option[0], option[1])
 		// In the pinned minimal build scripting is compiled out, so its disabling
 		// options do not exist. Only OPTION_NOT_FOUND for these two switches is
 		// equivalent to disabled; every other configuration error is fatal.
 		absentScript := result == -5 && (option[0] == "load-scripts" || option[0] == "ytdl")
 		if result < 0 && !absentScript {
+			e.fail(playback.Media)
+			return
+		}
+	}
+	if in.Format == playback.FormatHLS {
+		whitelist := "http,https,tls,tcp"
+		if usesHTTPS(in) {
+			whitelist = "https,tls,tcp"
+		}
+		// Pass key/value pairs as MPV_FORMAT_NODE_MAP so commas inside
+		// protocol_whitelist are not split by mpv's CLI keyvalue parser.
+		if a.stringMap(core, "demuxer-lavf-o", [][2]string{{"protocol_whitelist", whitelist}}) < 0 {
 			e.fail(playback.Media)
 			return
 		}
@@ -458,7 +480,7 @@ func (e *engine) run(ctx context.Context, in playback.Input, path string, loader
 			e.mu.Unlock()
 			return
 		}
-		if loaded && e.s.Duration > 0 && e.s.State != playback.Ended {
+		if loaded && (in.Live || e.s.Duration > 0) && e.s.State != playback.Ended {
 			e.s.State = playback.Playing
 			if paused {
 				e.s.State = playback.Ready

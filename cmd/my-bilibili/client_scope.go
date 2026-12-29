@@ -25,6 +25,7 @@ type clientScope struct {
 	catalog                 *catalogapi.Client
 	browser                 *catalog.Browser
 	library                 clientLibrary
+	live                    clientLive
 	creator                 clientCreator
 	cloud                   *cloudHistory
 	covers                  *covers.Presenter
@@ -128,6 +129,7 @@ func (c *clientCore) retireScope() {
 	}
 	g.retiring = true
 	g.library.clear()
+	g.live.clear()
 	g.cancelCreator()
 	if g.saving != nil {
 		g.saving.cancel()
@@ -160,7 +162,7 @@ func (c *clientCore) retireScope() {
 
 func scopeDone(g *clientScope) bool {
 	return g == nil || len(g.retiredReads) == 0 && (g.saving == nil || channelDone(g.saving.done)) &&
-		(g.engaging == nil || channelDone(g.engaging.done)) && g.library.joined() && (g.feed == nil || channelDone(g.feed.Done())) &&
+		(g.engaging == nil || channelDone(g.engaging.done)) && g.library.joined() && g.live.joined() && (g.feed == nil || channelDone(g.feed.Done())) &&
 		(g.browser == nil || channelDone(g.browser.Done())) &&
 		(g.covers == nil || channelDone(g.covers.Done())) && videoDone(g.video)
 }

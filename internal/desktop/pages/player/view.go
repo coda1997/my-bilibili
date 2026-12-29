@@ -58,6 +58,7 @@ type View struct {
 	partsOpen, speedOpen *gui.Signal[bool]
 	danmakuOpen          *gui.Signal[bool]
 	qualityOpen          *gui.Signal[bool]
+	lineOpen             *gui.Signal[bool]
 	modeOpen             *gui.Signal[bool]
 	qualityPart          catalog.PartID
 	resuming             bool
@@ -102,6 +103,7 @@ func (v *View) BlocksCommands() bool {
 
 func (v *View) TogglePlayback() { v.action(v.Player.Toggle) }
 func (v *View) ToggleMute()     { v.action(v.Player.ToggleMute) }
+func (v *View) RefreshLive()    { v.action(v.Player.RefreshLive) }
 
 type sliderState struct {
 	value   *gui.Signal[float64]
@@ -138,14 +140,14 @@ func (v *View) clearClick() {
 }
 
 func (v *View) menuOpen() bool {
-	return v.partsOpen.Peek() || v.speedOpen.Peek() || v.danmakuOpen.Peek() || v.qualityOpen.Peek() || v.modeOpen.Peek() || v.engagementDialog.Peek() != 0
+	return v.partsOpen.Peek() || v.speedOpen.Peek() || v.danmakuOpen.Peek() || v.qualityOpen.Peek() || v.lineOpen.Peek() || v.modeOpen.Peek() || v.engagementDialog.Peek() != 0
 }
 
 func (v *View) setMenu(open *gui.Signal[bool]) {
 	if v.engagementDialog != nil {
 		v.engagementDialog.Set(0)
 	}
-	for _, menu := range []*gui.Signal[bool]{v.partsOpen, v.speedOpen, v.danmakuOpen, v.qualityOpen, v.modeOpen} {
+	for _, menu := range []*gui.Signal[bool]{v.partsOpen, v.speedOpen, v.danmakuOpen, v.qualityOpen, v.lineOpen, v.modeOpen} {
 		if menu != nil {
 			menu.Set(menu == open)
 		}
@@ -215,8 +217,10 @@ func (v *View) overlayVisible(s app.State) bool {
 	if v.RealContent && s.PlaybackPart == "" && (s.DetailPhase == app.DetailInitial || s.DetailPhase == app.DetailLoading) {
 		return false
 	}
+	liveStopped := s.Video.IsLive() && s.DetailPhase == app.DetailReady && s.Video.Live != nil && s.Video.Live.Status != catalog.LiveStreaming
 	return s.Closing || s.ResolvingPart != "" || s.Resuming || s.ResumeError != catalog.None ||
 		s.SelectionError != catalog.None || s.PlaybackRetryError != catalog.None ||
+		s.Reconnecting || s.ReconnectExhausted || liveStopped ||
 		v.lastError != playback.NoError || v.lastContentError != catalog.None ||
 		s.Playback.State != playback.Playing || v.controlsHeld || v.seek.pressed || v.volume.pressed ||
 		v.menuOpen() || v.now().Sub(v.lastActivity) < overlayDelay
@@ -346,8 +350,8 @@ func (v *View) shortcuts(enabled func() bool) {
 		})
 	}
 	if v.RealContent {
-		bind(gui.KeyD, func(app.State) {
-			if !mount.window.ShortcutRepeated() {
+		bind(gui.KeyD, func(state app.State) {
+			if !mount.window.ShortcutRepeated() && !state.Video.IsLive() {
 				v.ToggleDanmaku()
 			}
 		})
@@ -410,11 +414,17 @@ func Usable(s app.State) bool {
 	return partsReady(s) && (s.ResolvingPart != "" || s.Playback.State != playback.Idle)
 }
 func seekable(s app.State) bool {
-	return partsReady(s) && !s.Resuming && s.Playback.Duration > 0 && (s.Playback.State == playback.Ready || s.Playback.State == playback.Paused || s.Playback.State == playback.Playing || s.AwaitingNextVideo)
+	return partsReady(s) && !s.Video.IsLive() && !s.Resuming && s.Playback.Duration > 0 && (s.Playback.State == playback.Ready || s.Playback.State == playback.Paused || s.Playback.State == playback.Playing || s.AwaitingNextVideo)
 }
 
 func qualityReady(s app.State) bool {
 	return partsReady(s) && s.PlaybackPart != "" && len(s.Qualities) > 0 &&
+		s.SelectedPart == s.PlaybackPart && (s.ResolvingPart == "" || s.ResolvingPart == s.PlaybackPart) &&
+		s.Playback.State != playback.Ended
+}
+
+func lineReady(s app.State) bool {
+	return s.Video.IsLive() && partsReady(s) && s.PlaybackPart != "" && len(s.Lines) > 0 &&
 		s.SelectedPart == s.PlaybackPart && (s.ResolvingPart == "" || s.ResolvingPart == s.PlaybackPart) &&
 		s.Playback.State != playback.Ended
 }
