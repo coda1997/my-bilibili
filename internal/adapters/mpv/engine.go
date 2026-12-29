@@ -297,13 +297,6 @@ func (e *engine) run(ctx context.Context, in playback.Input, path string, loader
 		{"terminal", "no"}, {"msg-level", "all=no"}, {"vo", "libmpv"}, {"hwdec", "auto"}, {"force-window", "no"},
 		{"pause", "yes"}, {"idle", "yes"}, {"keep-open", "yes"}, {"network-timeout", "3"},
 		{"osd-level", "0"}}
-	if in.Format == playback.FormatHLS {
-		whitelist := "http,https,tls,tcp"
-		if usesHTTPS(in) {
-			whitelist = "https,tls,tcp"
-		}
-		options = append(options, [2]string{"demuxer-lavf-o", "protocol_whitelist=" + whitelist})
-	}
 	for _, option := range options {
 		result := a.option(core, option[0], option[1])
 		// In the pinned minimal build scripting is compiled out, so its disabling
@@ -311,6 +304,18 @@ func (e *engine) run(ctx context.Context, in playback.Input, path string, loader
 		// equivalent to disabled; every other configuration error is fatal.
 		absentScript := result == -5 && (option[0] == "load-scripts" || option[0] == "ytdl")
 		if result < 0 && !absentScript {
+			e.fail(playback.Media)
+			return
+		}
+	}
+	if in.Format == playback.FormatHLS {
+		whitelist := "http,https,tls,tcp"
+		if usesHTTPS(in) {
+			whitelist = "https,tls,tcp"
+		}
+		// Pass key/value pairs as MPV_FORMAT_NODE_MAP so commas inside
+		// protocol_whitelist are not split by mpv's CLI keyvalue parser.
+		if a.stringMap(core, "demuxer-lavf-o", [][2]string{{"protocol_whitelist", whitelist}}) < 0 {
 			e.fail(playback.Media)
 			return
 		}

@@ -122,6 +122,19 @@ func (s *Session) tickLiveReconnect() {
 	}, true, 0, false)
 }
 
+func (s *Session) stopLivePlayback() {
+	s.clearReconnect()
+	s.selectionError, s.selectionRetry = catalog.None, ""
+	s.playbackRetryError = catalog.None
+	s.playback = ""
+	s.hasInput = false
+	s.qualities, s.lines = nil, nil
+	s.selectedQuality, s.playbackQuality = "", ""
+	s.selectedLine, s.playbackLine = "", ""
+	s.intent, s.retryIntent, s.initializing = false, false, false
+	s.controller.Stop()
+}
+
 func (s *Session) handleLiveStatusError(code catalog.Code) bool {
 	if !s.video.IsLive() {
 		return false
@@ -134,13 +147,6 @@ func (s *Session) handleLiveStatusError(code catalog.Code) bool {
 	default:
 		return false
 	}
-	s.clearReconnect()
-	s.selectionError, s.selectionRetry = catalog.None, ""
-	s.playbackRetryError = catalog.None
-	s.hasInput = false
-	s.intent, s.retryIntent, s.initializing = false, false, false
-	if s.controller.Engine() != nil {
-		_ = s.controller.Close()
-	}
+	s.stopLivePlayback()
 	return true
 }

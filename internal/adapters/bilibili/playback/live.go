@@ -324,6 +324,10 @@ func decodeLiveMedia(body []byte, requestedQuality app.QualityID, requestedLine 
 			candidates[j], candidates[j-1] = candidates[j-1], candidates[j]
 		}
 	}
+	const maxLiveLines = 16
+	if len(candidates) > maxLiveLines {
+		candidates = candidates[:maxLiveLines]
+	}
 	// Re-number line IDs and labels cleanly in priority order.
 	hlsCount, flvCount := 0, 0
 	lines := make([]app.StreamLine, len(candidates))

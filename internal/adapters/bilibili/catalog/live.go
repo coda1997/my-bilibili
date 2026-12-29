@@ -8,12 +8,15 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"my-bilibili/internal/adapters/bilibili/transport"
 	domain "my-bilibili/internal/catalog"
 )
 
 var _ domain.LiveSource = (*Client)(nil)
+
+var liveAnchorTimeout = 2 * time.Second
 
 func decodeLiveStatus(raw json.RawMessage) (domain.LiveStatus, bool) {
 	v, ok := number(raw)
@@ -308,14 +311,27 @@ func (c *Client) LiveRoomDetail(parent context.Context, roomID string) (domain.V
 	if err != nil {
 		return domain.Video{}, err
 	}
-	// Best-effort anchor lookup for display name and avatar; never block room open.
-	if anchorBody, aErr := c.scope.JSON(ctx, transport.LiveAnchorInfo, url.Values{"roomid": {strconv.FormatInt(video.Live.RoomID, 10)}}); aErr == nil {
-		if name, face, ok := decodeLiveAnchorInfo(anchorBody); ok {
-			if name != "" {
-				video.Creator = name
-			}
-			if face != "" {
-				images.avatar = face
+	// Best-effort anchor lookup for display name and avatar; isolate its budget
+	// from the room detail deadline so a slow anchor endpoint never blocks open.
+	const anchorHeadroom = 250 * time.Millisecond
+	budget := liveAnchorTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		if spare := time.Until(deadline) - anchorHeadroom; spare < budget {
+			budget = spare
+		}
+	}
+	if budget > 0 {
+		anchorCtx, cancelAnchor := context.WithTimeout(ctx, budget)
+		anchorBody, aErr := c.scope.JSON(anchorCtx, transport.LiveAnchorInfo, url.Values{"roomid": {strconv.FormatInt(video.Live.RoomID, 10)}})
+		cancelAnchor()
+		if aErr == nil {
+			if name, face, ok := decodeLiveAnchorInfo(anchorBody); ok {
+				if name != "" {
+					video.Creator = name
+				}
+				if face != "" {
+					images.avatar = face
+				}
 			}
 		}
 	}

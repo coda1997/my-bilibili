@@ -74,9 +74,10 @@ func (f liveOpenFunc) Open(ctx context.Context, in playback.Input) (playback.Eng
 }
 
 type liveStubEngine struct {
-	mu   sync.Mutex
-	s    playback.Snapshot
-	cmds []playback.Command
+	mu     sync.Mutex
+	s      playback.Snapshot
+	cmds   []playback.Command
+	closed bool
 }
 
 func (e *liveStubEngine) Snapshot() playback.Snapshot {
@@ -101,8 +102,15 @@ func (e *liveStubEngine) Command(c playback.Command) error {
 func (e *liveStubEngine) Close() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.closed = true
 	e.s.State = playback.Closed
 	return nil
+}
+
+func (e *liveStubEngine) isClosed() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.closed
 }
 
 func TestLiveSessionOfflineRefreshControlsAndLineSwitch(t *testing.T) {
@@ -242,6 +250,133 @@ func TestLiveSessionBoundedReconnectAndMidBroadcastOffline(t *testing.T) {
 	st = s.State()
 	if st.Reconnecting || st.ReconnectExhausted || st.SelectionError != catalog.None {
 		t.Fatalf("expected clean offline transition, got %+v", st)
+	}
+}
+
+func TestLiveSessionMidStreamOfflineStopsEngineAndAllowsRefresh(t *testing.T) {
+	src := &fakeLiveSource{status: catalog.LiveStreaming}
+	var mu sync.Mutex
+	var engines []*liveStubEngine
+	clock := time.Unix(1700000000, 0)
+	now := func() time.Time { return clock }
+	ctrl := playback.New(liveOpenFunc(func(_ context.Context, _ playback.Input) (playback.Engine, error) {
+		e := &liveStubEngine{s: playback.Snapshot{State: playback.Ready}}
+		mu.Lock()
+		engines = append(engines, e)
+		mu.Unlock()
+		return e, nil
+	}), now)
+
+	s, err := NewWithOptions(src, ctrl, Options{Autoplay: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.now = now
+	defer func() { _ = s.Close(); <-s.Done() }()
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSession(t, s, func(st State) bool { return st.Playback.State == playback.Ready && st.PlaybackLine == "hls-1" })
+	firstEngine := engines[0]
+	firstGen := s.State().Playback.Generation
+
+	// Streamer goes offline mid-broadcast while user switches line.
+	src.mu.Lock()
+	src.status = catalog.LiveOffline
+	src.mu.Unlock()
+	if err := s.SelectLine("flv-1"); err != nil {
+		t.Fatalf("SelectLine: %v", err)
+	}
+	awaitSession(t, s, func(st State) bool { return st.Video.Live.Status == catalog.LiveOffline })
+
+	// Advance several ticks to ensure the session is NOT closed by observeTerminal.
+	for range 5 {
+		clock = clock.Add(playback.PollInterval)
+		s.Tick()
+	}
+	st := s.State()
+	if !firstEngine.isClosed() || ctrl.Active() {
+		t.Fatalf("old engine not disposed on mid-stream offline: closed=%v active=%v", firstEngine.isClosed(), ctrl.Active())
+	}
+	if st.Closing || st.Playback.State != playback.Idle || st.PlaybackPart != "" || len(st.Lines) != 0 {
+		t.Fatalf("unexpected state after mid-stream offline: %+v", st)
+	}
+	select {
+	case <-s.Done():
+		t.Fatal("session closed prematurely after mid-stream offline")
+	default:
+	}
+
+	// Streamer comes back online -> RefreshLive must still succeed and start a new engine.
+	src.mu.Lock()
+	src.status = catalog.LiveStreaming
+	src.mu.Unlock()
+	if err := s.RefreshLive(); err != nil {
+		t.Fatalf("RefreshLive after mid-stream offline failed: %v", err)
+	}
+	awaitSession(t, s, func(st State) bool {
+		return st.Video.Live.Status == catalog.LiveStreaming && st.Playback.State == playback.Ready && st.Playback.Generation > firstGen
+	})
+	if len(engines) != 2 || engines[1].isClosed() {
+		t.Fatalf("expected fresh live engine after RefreshLive, got %d engines", len(engines))
+	}
+}
+
+func TestLiveSessionManualRefreshOfflineDisposesOldEngine(t *testing.T) {
+	for _, stoppedStatus := range []catalog.LiveStatus{catalog.LiveOffline, catalog.LiveRound} {
+		t.Run(string(rune('0'+stoppedStatus)), func(t *testing.T) {
+			src := &fakeLiveSource{status: catalog.LiveStreaming}
+			var mu sync.Mutex
+			var engines []*liveStubEngine
+			clock := time.Unix(1700000000, 0)
+			now := func() time.Time { return clock }
+			ctrl := playback.New(liveOpenFunc(func(_ context.Context, _ playback.Input) (playback.Engine, error) {
+				e := &liveStubEngine{s: playback.Snapshot{State: playback.Ready}}
+				mu.Lock()
+				engines = append(engines, e)
+				mu.Unlock()
+				return e, nil
+			}), now)
+
+			s, err := NewWithOptions(src, ctrl, Options{Autoplay: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.now = now
+			defer func() { _ = s.Close(); <-s.Done() }()
+			if err := s.Start(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			awaitSession(t, s, func(st State) bool { return st.Playback.State == playback.Ready })
+			oldEngine := engines[0]
+
+			// Streamer goes offline/round and user manually refreshes.
+			src.mu.Lock()
+			src.status = stoppedStatus
+			src.mu.Unlock()
+			if err := s.RefreshLive(); err != nil {
+				t.Fatalf("RefreshLive: %v", err)
+			}
+			awaitSession(t, s, func(st State) bool {
+				return st.DetailPhase == DetailReady && st.Video.Live.Status == stoppedStatus
+			})
+			st := s.State()
+			if !oldEngine.isClosed() || ctrl.Active() {
+				t.Fatalf("old engine still active after manual offline refresh: closed=%v active=%v", oldEngine.isClosed(), ctrl.Active())
+			}
+			if st.Closing || st.Playback.State != playback.Idle || st.PlaybackPart != "" || len(st.Qualities) != 0 || len(st.Lines) != 0 {
+				t.Fatalf("unexpected state after manual offline refresh: %+v", st)
+			}
+
+			// Refresh again after streamer returns -> resumes cleanly.
+			src.mu.Lock()
+			src.status = catalog.LiveStreaming
+			src.mu.Unlock()
+			if err := s.RefreshLive(); err != nil {
+				t.Fatalf("second RefreshLive failed: %v", err)
+			}
+			awaitSession(t, s, func(st State) bool { return st.Playback.State == playback.Ready && len(engines) == 2 })
+		})
 	}
 }
 

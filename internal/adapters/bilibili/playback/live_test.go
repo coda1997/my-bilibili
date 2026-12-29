@@ -2,6 +2,9 @@ package playback_test
 
 import (
 	"context"
+	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -117,5 +120,103 @@ func TestLiveSourceResolveQualitiesLinesAndStatusTransitions(t *testing.T) {
 	signedRes, err := signedSrc.Resolve(ctx, app.ResolveRequest{Part: signedVideo.Parts[0].ID, Quality: "10000"})
 	if err != nil || signedRes.Quality.ID != "10000" {
 		t.Fatalf("signed Resolve 10000 = (%+v, %v)", signedRes, err)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return fn(req) }
+
+func TestLiveSourceCapsCandidatesToSixteenInPriorityOrder(t *testing.T) {
+	server := fakebili.New(os.DirFS("../../../fixture/assets"))
+	defer server.Close()
+
+	// Build a valid getRoomPlayInfo payload containing 22 unique HTTPS CDN candidates
+	// (12 HLS fMP4 + 10 FLV) exceeding app's 16-line validation limit.
+	var hlsURLs, flvURLs []string
+	for i := 1; i <= 12; i++ {
+		hlsURLs = append(hlsURLs, fmt.Sprintf(`{"host":"https://cdn-hls-%02d.example.test","extra":"?qn=150","stream_ttl":600}`, i))
+	}
+	for i := 1; i <= 10; i++ {
+		flvURLs = append(flvURLs, fmt.Sprintf(`{"host":"https://cdn-flv-%02d.example.test","extra":"?qn=150","stream_ttl":600}`, i))
+	}
+	manyLinesJSON := fmt.Sprintf(`{
+		"code": 0,
+		"data": {
+			"room_id": 23058,
+			"live_status": 1,
+			"playurl_info": {
+				"playurl": {
+					"g_qn_desc": [{"qn": 150, "desc": "高清"}],
+					"stream": [
+						{
+							"protocol_name": "http_stream",
+							"format": [{
+								"format_name": "flv",
+								"codec": [{
+									"codec_name": "avc",
+									"current_qn": 150,
+									"accept_qn": [150],
+									"base_url": "/live/23058.flv",
+									"url_info": [%s]
+								}]
+							}]
+						},
+						{
+							"protocol_name": "http_hls",
+							"format": [{
+								"format_name": "fmp4",
+								"codec": [{
+									"codec_name": "avc",
+									"current_qn": 150,
+									"accept_qn": [150],
+									"base_url": "/live/23058.m3u8",
+									"url_info": [%s]
+								}]
+							}]
+						}
+					]
+				}
+			}
+		}
+	}`, strings.Join(flvURLs, ","), strings.Join(hlsURLs, ","))
+
+	rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == fakebili.LivePlayInfo {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(manyLinesJSON)),
+			}, nil
+		}
+		return server.RoundTrip(req)
+	})
+	service := transport.New(rt)
+	defer func() { service.Close(); <-service.Done() }()
+	scope, err := service.Bind()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat := catalogapi.New(scope, server)
+	defer cat.Close()
+
+	src, err := mediaapi.NewLiveSource(scope, cat, catalog.Entry{Kind: catalog.LiveEntry, ID: "23058"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	video, err := src.Detail(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := src.Resolve(context.Background(), app.ResolveRequest{Part: video.Parts[0].ID})
+	if err != nil {
+		t.Fatalf("Resolve with 22 candidates failed: %v", err)
+	}
+	if len(res.Lines) != 16 {
+		t.Fatalf("len(Lines) = %d, want 16", len(res.Lines))
+	}
+	// Top 12 should be HLS fMP4 (higher priority), followed by 4 FLV lines.
+	if res.Line.ID != "hls-1" || res.Lines[11].ID != "hls-12" || res.Lines[12].ID != "flv-1" || res.Lines[15].ID != "flv-4" {
+		t.Fatalf("unexpected priority truncation order: active=%+v lines=%+v", res.Line, res.Lines)
 	}
 }

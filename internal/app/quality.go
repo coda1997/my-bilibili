@@ -11,10 +11,7 @@ func (s *Session) initialSelection() {
 		s.selectionError, s.selectionRetry = catalog.None, ""
 		s.clearReconnect()
 		if s.video.Live.Status != catalog.LiveStreaming {
-			s.hasInput = false
-			s.qualities, s.lines = nil, nil
-			s.selectedQuality, s.playbackQuality = "", ""
-			s.selectedLine, s.playbackLine = "", ""
+			s.stopLivePlayback()
 			return
 		}
 		s.submitTarget(selectionRequest, ResolveRequest{Part: s.selected, Quality: s.selectedQuality, Line: s.selectedLine}, s.options.Autoplay, 0, true)

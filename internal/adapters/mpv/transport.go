@@ -51,6 +51,34 @@ func (a *nativeAPI) stringList(core uintptr, name string, values []string) int32
 	return result
 }
 
+func (a *nativeAPI) stringMap(core uintptr, name string, entries [][2]string) int32 {
+	keyStorage := make([][]byte, len(entries))
+	valStorage := make([][]byte, len(entries))
+	keys := make([]*byte, len(entries))
+	nodes := make([]nodeValue, len(entries))
+	for i, entry := range entries {
+		keyStorage[i] = append([]byte(entry[0]), 0)
+		valStorage[i] = append([]byte(entry[1]), 0)
+		keys[i] = &keyStorage[i][0]
+		nodes[i].Format = 1 // MPV_FORMAT_STRING
+		nodes[i].setPointer(unsafe.Pointer(&valStorage[i][0]))
+	}
+	list := nodeList{Count: int32(len(entries))}
+	if len(entries) > 0 {
+		list.Values = &nodes[0]
+		list.Keys = &keys[0]
+	}
+	n := nodeValue{Format: 8} // MPV_FORMAT_NODE_MAP
+	n.setPointer(unsafe.Pointer(&list))
+	result := a.optionNode(core, name, 6, unsafe.Pointer(&n))
+	runtime.KeepAlive(keyStorage)
+	runtime.KeepAlive(valStorage)
+	runtime.KeepAlive(keys)
+	runtime.KeepAlive(nodes)
+	runtime.KeepAlive(list)
+	return result
+}
+
 func (a *nativeAPI) transport(core uintptr, in playback.Input) bool {
 	keys := make([]string, 0, len(in.Headers))
 	for key := range in.Headers {

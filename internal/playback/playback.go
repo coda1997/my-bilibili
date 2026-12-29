@@ -375,6 +375,18 @@ func (c *Controller) CanConfigure() bool { return c.canConfigure }
 func (c *Controller) Snapshot() Snapshot { return c.s }
 func (c *Controller) Engine() Engine     { return c.engine }
 func (c *Controller) Active() bool       { return c.engine != nil }
+
+// Stop disposes the active engine and returns the controller to Idle without
+// closing the surrounding session. Subsequent Open calls remain valid and keep
+// monotonic generation numbering.
+func (c *Controller) Stop() {
+	c.dispose()
+	if c.s.State == Closed {
+		return
+	}
+	c.s = Snapshot{Generation: c.s.Generation, State: Idle, Rate: 1, Volume: 1}
+}
+
 func (c *Controller) Close() error {
 	c.stop(Closed, NoError)
 	return nil
