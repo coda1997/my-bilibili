@@ -78,127 +78,255 @@ func (v *View) playButton(disabled func() bool) {
 		Disabled(disabled).OnClick(func() { v.TogglePlayback() })
 }
 
-func (v *View) transport(width float32, partsMenu bool) {
-	current := v.mount.current
-	disabled := func() bool { return !Usable(current.Get().State) }
-	closing := func() bool { return Closed(current.Get().State) }
-	multiPart := func() bool { return !v.RealContent || len(current.Get().Video.Parts) > 1 }
-	v.seekControl(width)
-	row := gui.Row().Style(style.Gap(6), style.Align(style.Center))
-	if v.RealContent {
-		row.Style(style.Width(style.Fill), style.Wrap(true))
-		if width < 690 {
-			row.Style(style.Gap(2))
+func liveStatusText(status catalog.LiveStatus) string {
+	switch status {
+	case catalog.LiveStreaming:
+		return "直播中"
+	case catalog.LiveRound:
+		return "轮播中"
+	default:
+		return "未开播"
+	}
+}
+
+func lineByID(state app.State, id app.LineID) (app.StreamLine, bool) {
+	for _, line := range state.Lines {
+		if line.ID == id {
+			return line, true
 		}
 	}
-	row.Children(func() {
-		v.playButton(disabled)
-		gui.Show(multiPart, func() {
-			nextDisabled := func() bool {
-				frame := current.Get()
-				parts := frame.Video.Parts
-				return len(parts) == 0 || frame.SelectedPart == parts[len(parts)-1].ID || !partsReady(frame.State)
-			}
-			v.transportIcon("next-part", func() string { return v.words("Next", "下一集") }, func() *gui.SVG { return basic.NextIcon }).Tooltip(v.words("Next part", "播放下一集")).
-				Disabled(nextDisabled).OnClick(func() { v.action(v.Player.NextPart) })
-		})
-		basic.Text(func() string {
-			position := time.Duration(v.seek.value.Get() * float64(time.Second))
-			duration := current.Get().Playback.Duration
-			if v.RealContent && duration <= 0 {
-				return format.Clock(position) + " / --:--"
-			}
-			return format.Clock(position) + " / " + format.Clock(duration)
-		}).Style(basic.MediaCaption)
-		basic.Spacer()
-		if partsMenu {
-			gui.Show(multiPart, func() {
-				parts := v.menuButton("parts-menu", func() string { return v.words("Parts", "分集") }).Tooltip(v.words("Choose a part", "选择分集")).
-					Disabled(func() bool { return !partsReady(current.Get().State) })
-				v.popup(parts, v.partsOpen, "parts-popup", func() { v.partButtons(true, 240, parts.Focused()) })
-			})
+	return app.StreamLine{}, false
+}
+
+func lineName(state app.State, id app.LineID) string {
+	if id == "" {
+		return "默认线路"
+	}
+	if line, ok := lineByID(state, id); ok {
+		return line.Label
+	}
+	return "暂不可用"
+}
+
+func (v *View) lineMenu(compact bool) {
+	current := v.mount.current
+	disabled := func() bool { return !lineReady(current.Get().State) }
+	menu := v.menuButton("line-menu", func() string {
+		frame := current.Get()
+		if frame.PlaybackLine == "" {
+			return "线路"
 		}
-		speedLabel := v.words("Playback speed", "播放速度")
-		speed := v.menuButton("speed-menu", func() string { return strconv.FormatFloat(current.Get().Rate, 'f', -1, 64) + "×" }).
-			Style(style.Height(32), style.MinWidth(36)).Label(speedLabel).Tooltip(speedLabel).Disabled(disabled)
-		v.popup(speed, v.speedOpen, "speed-popup", func() {
-			gui.Column().Style(style.Gap(4)).Children(func() {
-				for _, rate := range []float64{.5, .75, 1, 1.25, 1.5, 2} {
-					key := strconv.FormatFloat(rate, 'f', -1, 64)
-					selected := func() bool { return rate == current.Get().Rate }
-					var button gui.Element
-					if v.RealContent {
-						button = basic.MediaMenuRow(110, selected)
-						button.Children(func() { basic.Text(key + "×") })
-					} else {
-						button = basic.Button(key+"×", basic.SecondaryAction).Style(style.Width(110))
+		label := lineName(frame.State, frame.PlaybackLine)
+		if compact {
+			label = strings.TrimPrefix(label, "HLS ")
+			label = strings.TrimPrefix(label, "FLV ")
+		}
+		return strings.TrimSpace(label)
+	}).Label("线路").Tooltip("切换直播线路").Disabled(disabled)
+	v.popup(menu, v.lineOpen, "line-popup", func() {
+		gui.Column().Style(style.Gap(4)).Children(func() {
+			focus := menu.Focused()
+			choices := gui.NewMemoFunc(func() []app.StreamLine { return current.Get().Lines }, slices.Equal[[]app.StreamLine])
+			gui.Dynamic(func() {
+				for index, choice := range choices.Get() {
+					label := func() string {
+						frame := current.Get()
+						switch choice.ID {
+						case frame.PlaybackLine:
+							return choice.Label + " · 当前线路"
+						case frame.SelectedLine:
+							return choice.Label + " · 已请求"
+						}
+						return choice.Label
 					}
-					button.Key("speed-" + key).Label(v.words("Set speed "+key+"×", "设置速度 "+key+"×")).AccessSelected(selected).OnClick(func() {
-						v.speedOpen.Set(false)
-						v.action(func() error { return v.Player.SetRate(rate) })
+					button := basic.MediaMenuRow(188, func() bool { return choice.ID == current.Get().PlaybackLine })
+					button.Children(func() {
+						basic.Text(choice.Label).Style(basic.Emphasis, style.SingleLine(true)).TooltipTruncated()
+						basic.Spacer()
+						gui.Show(func() bool {
+							frame := current.Get()
+							return choice.ID == frame.SelectedLine && choice.ID != frame.PlaybackLine
+						}, func() { basic.Text("已请求").Style(basic.Caption) })
 					})
-					if speed.Focused() && rate == current.Peek().Rate {
+					button.Key(fmt.Sprintf("line-%d", index)).Label(label).
+						AccessSelected(func() bool { return choice.ID == current.Get().SelectedLine }).Disabled(disabled).OnClick(func() {
+						v.lineOpen.Set(false)
+						v.action(func() error { return v.Player.SelectLine(choice.ID) })
+					})
+					if focus && choice.ID == current.Peek().SelectedLine {
 						button.AutoFocus()
 					}
 				}
 			})
 		})
-		if v.RealContent {
-			v.modeMenu(closing)
-			v.danmakuMenu(current, closing)
-			v.quality(width < 800)
-		}
-		v.volumeControl(min(80, max(48, width-540)), disabled)
-		if v.PictureInPicture != nil {
-			v.transportIcon("picture-toggle", func() string { return "画中画" }, func() *gui.SVG { return basic.PictureIcon }).
-				Tooltip("画中画（P）").Disabled(func() bool { return !CanFloat(current.Get().State) }).OnClick(v.PictureInPicture)
-		}
-		full := v.words("Fullscreen", "全屏")
-		if current.Peek().full {
-			full = v.words("Exit full", "退出全屏")
-		}
-		if v.RealContent && !current.Peek().full {
-			label := "剧场模式"
-			if v.theater {
-				label = "退出剧场模式"
-			}
-			v.transportIcon("theater-toggle", func() string { return label }, func() *gui.SVG { return basic.TheaterIcon }).Tooltip(label + " (T)").Disabled(closing).OnClick(v.ToggleTheater)
-		}
-		v.transportIcon("fullscreen-toggle", func() string { return full }, func() *gui.SVG {
-			if current.Get().full {
-				return basic.ShrinkIcon
-			}
-			return basic.ExpandIcon
-		}).Tooltip(v.words("Toggle fullscreen (F)", "切换全屏（F）")).
-			Disabled(closing).OnClick(func() { v.fullscreen(!v.Fullscreen()) })
 	})
-	if !v.RealContent {
-		gui.Row().Style(style.Width(width), style.Gap(8), style.Align(style.Center)).Children(func() {
-			basic.Text(func() string {
-				frame := current.Get()
-				return "Playing: " + v.partTitle(frame.State, frame.PlaybackPart)
-			}).Key("playback-part").Style(basic.MediaSecondary, style.SingleLine(true), style.Grow(1))
-			v.danmakuMenu(current, closing)
-		})
-		return
-	}
-	gui.Show(func() bool {
-		frame := current.Get()
-		return frame.SelectedQuality != frame.PlaybackQuality
-	}, func() {
-		gui.Row().Style(style.Width(width), style.Gap(8), style.Align(style.Center)).Children(func() {
-			basic.Text(func() string {
-				frame := current.Get()
-				if frame.PlaybackQuality == "" {
-					return "实际画质：待确认"
-				}
-				return "实际画质：" + qualityName(frame.State, frame.PlaybackQuality)
-			}).Key("playback-quality").Style(basic.MediaSecondary)
+}
 
-			basic.Text(func() string {
-				frame := current.Get()
-				return "请求画质：" + qualityName(frame.State, frame.SelectedQuality)
-			}).Key("selected-quality").Style(basic.Footnote, basic.OnMedia)
+func (v *View) transport(width float32, partsMenu bool) {
+	current := v.mount.current
+	disabled := func() bool { return !Usable(current.Get().State) }
+	closing := func() bool { return Closed(current.Get().State) }
+	multiPart := func() bool { return !v.RealContent || len(current.Get().Video.Parts) > 1 }
+	gui.DynamicOn(func() bool { return current.Get().Video.IsLive() }, func(live bool) {
+		if !live {
+			v.seekControl(width)
+		}
+		row := gui.Row().Style(style.Gap(6), style.Align(style.Center))
+		if v.RealContent {
+			row.Style(style.Width(style.Fill), style.Wrap(true))
+			if width < 690 {
+				row.Style(style.Gap(2))
+			}
+		}
+		row.Children(func() {
+			v.playButton(disabled)
+			if live {
+				v.transportIcon("live-refresh", func() string { return "刷新直播" }, func() *gui.SVG { return basic.RefreshIcon }).
+					Tooltip("刷新直播流").Disabled(func() bool {
+					s := current.Get().State
+					return Closed(s) || s.ResolvingPart != ""
+				}).OnClick(v.RefreshLive)
+				basic.Text(func() string {
+					frame := current.Get()
+					if frame.Video.Live == nil {
+						return "直播"
+					}
+					status := liveStatusText(frame.Video.Live.Status)
+					if frame.Video.Live.Online > 0 {
+						return status + " · " + format.ShortCount(frame.Video.Live.Online) + " 人气"
+					}
+					return status
+				}).Key("live-status-caption").Style(basic.MediaCaption)
+				basic.Spacer()
+				if v.RealContent {
+					v.quality(width < 800)
+					v.lineMenu(width < 800)
+				}
+			} else {
+				gui.Show(multiPart, func() {
+					nextDisabled := func() bool {
+						frame := current.Get()
+						parts := frame.Video.Parts
+						return len(parts) == 0 || frame.SelectedPart == parts[len(parts)-1].ID || !partsReady(frame.State)
+					}
+					v.transportIcon("next-part", func() string { return v.words("Next", "下一集") }, func() *gui.SVG { return basic.NextIcon }).Tooltip(v.words("Next part", "播放下一集")).
+						Disabled(nextDisabled).OnClick(func() { v.action(v.Player.NextPart) })
+				})
+				basic.Text(func() string {
+					position := time.Duration(v.seek.value.Get() * float64(time.Second))
+					duration := current.Get().Playback.Duration
+					if v.RealContent && duration <= 0 {
+						return format.Clock(position) + " / --:--"
+					}
+					return format.Clock(position) + " / " + format.Clock(duration)
+				}).Style(basic.MediaCaption)
+				basic.Spacer()
+				if partsMenu {
+					gui.Show(multiPart, func() {
+						parts := v.menuButton("parts-menu", func() string { return v.words("Parts", "分集") }).Tooltip(v.words("Choose a part", "选择分集")).
+							Disabled(func() bool { return !partsReady(current.Get().State) })
+						v.popup(parts, v.partsOpen, "parts-popup", func() { v.partButtons(true, 240, parts.Focused()) })
+					})
+				}
+				speedLabel := v.words("Playback speed", "播放速度")
+				speed := v.menuButton("speed-menu", func() string { return strconv.FormatFloat(current.Get().Rate, 'f', -1, 64) + "×" }).
+					Style(style.Height(32), style.MinWidth(36)).Label(speedLabel).Tooltip(speedLabel).Disabled(disabled)
+				v.popup(speed, v.speedOpen, "speed-popup", func() {
+					gui.Column().Style(style.Gap(4)).Children(func() {
+						for _, rate := range []float64{.5, .75, 1, 1.25, 1.5, 2} {
+							key := strconv.FormatFloat(rate, 'f', -1, 64)
+							selected := func() bool { return rate == current.Get().Rate }
+							var button gui.Element
+							if v.RealContent {
+								button = basic.MediaMenuRow(110, selected)
+								button.Children(func() { basic.Text(key + "×") })
+							} else {
+								button = basic.Button(key+"×", basic.SecondaryAction).Style(style.Width(110))
+							}
+							button.Key("speed-" + key).Label(v.words("Set speed "+key+"×", "设置速度 "+key+"×")).AccessSelected(selected).OnClick(func() {
+								v.speedOpen.Set(false)
+								v.action(func() error { return v.Player.SetRate(rate) })
+							})
+							if speed.Focused() && rate == current.Peek().Rate {
+								button.AutoFocus()
+							}
+						}
+					})
+				})
+				if v.RealContent {
+					v.modeMenu(closing)
+					v.danmakuMenu(current, closing)
+					v.quality(width < 800)
+				}
+			}
+			v.volumeControl(min(80, max(48, width-540)), disabled)
+			if v.PictureInPicture != nil {
+				v.transportIcon("picture-toggle", func() string { return "画中画" }, func() *gui.SVG { return basic.PictureIcon }).
+					Tooltip("画中画（P）").Disabled(func() bool { return !CanFloat(current.Get().State) }).OnClick(v.PictureInPicture)
+			}
+			full := v.words("Fullscreen", "全屏")
+			if current.Peek().full {
+				full = v.words("Exit full", "退出全屏")
+			}
+			if v.RealContent && !current.Peek().full {
+				label := "剧场模式"
+				if v.theater {
+					label = "退出剧场模式"
+				}
+				v.transportIcon("theater-toggle", func() string { return label }, func() *gui.SVG { return basic.TheaterIcon }).Tooltip(label + " (T)").Disabled(closing).OnClick(v.ToggleTheater)
+			}
+			v.transportIcon("fullscreen-toggle", func() string { return full }, func() *gui.SVG {
+				if current.Get().full {
+					return basic.ShrinkIcon
+				}
+				return basic.ExpandIcon
+			}).Tooltip(v.words("Toggle fullscreen (F)", "切换全屏（F）")).
+				Disabled(closing).OnClick(func() { v.fullscreen(!v.Fullscreen()) })
+		})
+		if !v.RealContent {
+			gui.Row().Style(style.Width(width), style.Gap(8), style.Align(style.Center)).Children(func() {
+				basic.Text(func() string {
+					frame := current.Get()
+					return "Playing: " + v.partTitle(frame.State, frame.PlaybackPart)
+				}).Key("playback-part").Style(basic.MediaSecondary, style.SingleLine(true), style.Grow(1))
+				if !live {
+					v.danmakuMenu(current, closing)
+				}
+			})
+			return
+		}
+		gui.Show(func() bool {
+			frame := current.Get()
+			return frame.SelectedQuality != frame.PlaybackQuality || live && frame.SelectedLine != "" && frame.SelectedLine != frame.PlaybackLine
+		}, func() {
+			gui.Row().Style(style.Width(width), style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
+				gui.Show(func() bool {
+					frame := current.Get()
+					return frame.SelectedQuality != frame.PlaybackQuality
+				}, func() {
+					basic.Text(func() string {
+						frame := current.Get()
+						if frame.PlaybackQuality == "" {
+							return "实际画质：待确认"
+						}
+						return "实际画质：" + qualityName(frame.State, frame.PlaybackQuality)
+					}).Key("playback-quality").Style(basic.MediaSecondary)
+
+					basic.Text(func() string {
+						frame := current.Get()
+						return "请求画质：" + qualityName(frame.State, frame.SelectedQuality)
+					}).Key("selected-quality").Style(basic.Footnote, basic.OnMedia)
+				})
+				gui.Show(func() bool {
+					frame := current.Get()
+					return live && frame.SelectedLine != "" && frame.SelectedLine != frame.PlaybackLine
+				}, func() {
+					basic.Text(func() string {
+						frame := current.Get()
+						return "请求线路：" + lineName(frame.State, frame.SelectedLine)
+					}).Key("selected-line").Style(basic.Footnote, basic.OnMedia)
+				})
+			})
 		})
 	})
 }

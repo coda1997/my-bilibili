@@ -141,7 +141,7 @@ func durationText(raw json.RawMessage) (time.Duration, bool) {
 	return time.Duration(seconds) * time.Second, seconds > 0
 }
 
-func decodeSearch(body []byte, expected int, creators bool) (domain.Page, []cardImages, error) {
+func decodeSearch(body []byte, expected int, options domain.SearchOptions) (domain.Page, []cardImages, error) {
 	invalid := func() (domain.Page, []cardImages, error) { return domain.Page{}, nil, domain.InvalidResponse }
 	data, ok := dataObject(body)
 	if !ok {
@@ -155,9 +155,12 @@ func decodeSearch(body []byte, expected int, creators bool) (domain.Page, []card
 		return invalid()
 	}
 	result := domain.Page{Number: expected, TotalPages: int(pages), TotalResults: int(total)}
-	if creators {
+	switch {
+	case options.Creators:
 		result.Creators = make([]domain.Creator, 0, len(rows))
-	} else {
+	case options.Live:
+		result.LiveRooms = make([]domain.LiveRoom, 0, len(rows))
+	default:
 		result.Videos = make([]domain.Summary, 0, len(rows))
 	}
 	locations := make([]cardImages, 0, len(rows))
@@ -168,7 +171,7 @@ func decodeSearch(body []byte, expected int, creators bool) (domain.Page, []card
 			return invalid()
 		}
 		kind, kOK := text(row["type"])
-		if creators {
+		if options.Creators {
 			creator, ok := decodeSearchCreator(row)
 			if !ok || kind != "bili_user" {
 				return invalid()
@@ -176,6 +179,15 @@ func decodeSearch(body []byte, expected int, creators bool) (domain.Page, []card
 			face, _ := text(row["upic"])
 			result.Creators = append(result.Creators, creator)
 			locations = append(locations, cardImages{avatar: face})
+			continue
+		}
+		if options.Live {
+			room, images, ok := decodeSearchLiveRoom(row)
+			if !ok || kind != "live_room" {
+				return invalid()
+			}
+			result.LiveRooms = append(result.LiveRooms, room)
+			locations = append(locations, images)
 			continue
 		}
 		// Video search also returns course cards without a playable BV ID.

@@ -85,6 +85,9 @@ func newClientCore(config clientConfig) (*clientCore, error) {
 	}
 	if config.newSource == nil {
 		config.newSource = func(scope *transport.Scope, details *catalogapi.Client, entry catalog.Entry) (app.Source, error) {
+			if entry.Kind == catalog.LiveEntry {
+				return mediaapi.NewLiveSource(scope, details, entry)
+			}
 			return mediaapi.NewSource(scope, details, entry)
 		}
 	}
@@ -214,6 +217,9 @@ func (c *clientCore) ownerChannels() []<-chan struct{} {
 			owners = append(owners, g.engaging.done)
 		}
 		if r := g.library.pending; r != nil {
+			owners = append(owners, r.done)
+		}
+		if r := g.live.pending; r != nil {
 			owners = append(owners, r.done)
 		}
 		if g.browser != nil {

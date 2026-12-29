@@ -104,6 +104,9 @@ func (s *Session) sendSettings() error {
 	if err := s.command(playback.Command{Kind: playback.Volume, Value: s.settings.level()}); err != nil {
 		return err
 	}
+	if s.video.IsLive() {
+		return nil
+	}
 	return s.command(playback.Command{Kind: playback.Rate, Value: s.settings.Rate})
 }
 

@@ -18,6 +18,7 @@ type requestOptions struct {
 	browser, credentials bool
 	// Feed requests and inline preparation share challenge and expiry handling.
 	feed, anonymousFeed bool
+	referer             string
 }
 
 // request performs exactly one RoundTrip. Using the RoundTripper directly
@@ -46,7 +47,11 @@ func (s *Scope) request(parent context.Context, endpoint, query string, limit in
 	if err != nil {
 		return nil, nil, catalog.Invalid
 	}
-	req.Header.Set("Referer", publicReferer)
+	referer := options.referer
+	if referer == "" {
+		referer = publicReferer
+	}
+	req.Header.Set("Referer", referer)
 	req.Header.Set("User-Agent", publicUserAgent)
 	now := s.client.now()
 	s.client.mu.Lock()

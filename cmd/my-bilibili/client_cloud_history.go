@@ -40,11 +40,11 @@ type cloudHistory struct {
 }
 
 func (c *clientCore) observeHistory(v *clientVideo) {
-	if v == nil || v.retiring {
+	if v == nil || v.retiring || v.live {
 		return
 	}
 	s := v.session.State()
-	if s.WatchSequence == 0 || s.Resuming || s.ResumeError != catalog.None || s.PlaybackPart == "" {
+	if s.Video.IsLive() || s.WatchSequence == 0 || s.Resuming || s.ResumeError != catalog.None || s.PlaybackPart == "" {
 		return
 	}
 	if c.watchedNavigation != v.navigation.Sequence || c.watchedSequence != s.WatchSequence {

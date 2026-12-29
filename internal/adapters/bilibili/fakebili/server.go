@@ -57,6 +57,11 @@ const (
 	FavoriteCopy    = "/x/v3/fav/resource/copy"
 	FavoriteRemove  = "/x/v3/fav/resource/batch-del"
 	FavoriteClean   = "/x/v3/fav/resource/clean"
+	LiveRecommend   = "/xlive/web-interface/v1/webMain/getMoreRecList"
+	LiveFollowing   = "/xlive/web-ucenter/user/following"
+	LiveRoomInfo    = "/room/v1/Room/get_info"
+	LiveAnchorInfo  = "/live_user/v1/UserInfo/get_anchor_in_room"
+	LivePlayInfo    = "/xlive/web-room/v2/index/getRoomPlayInfo"
 )
 
 // Fault applies to requests entering a path until replaced with Fault{}.
@@ -79,6 +84,7 @@ type Server struct {
 	attempts    map[string]int
 	accounts    map[string]*user
 	comments    map[int][]*comment
+	liveStatus  map[int64]int
 	nextComment int
 	next        int
 }
@@ -89,7 +95,7 @@ func New(assets fs.FS) *Server {
 	s := &Server{
 		assets: assets, stop: make(chan struct{}), faults: make(map[string]Fault),
 		attempts: make(map[string]int), accounts: make(map[string]*user),
-		comments: make(map[int][]*comment),
+		comments: make(map[int][]*comment), liveStatus: make(map[int64]int),
 	}
 	s.http = httptest.NewServer(http.HandlerFunc(s.serve))
 	return s
@@ -106,9 +112,20 @@ func (s *Server) SetFault(path string, fault Fault) {
 	s.faults[path] = fault
 }
 
+func (s *Server) SetLiveStatus(roomID int64, status int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.liveStatus[roomID] = status
+}
+
 func host(path string) string {
 	if id, ok := strings.CutPrefix(path, "/bfs/face/"); ok {
 		if n := number(strings.TrimSuffix(id, ".jpg@96w_96h_1c.jpg")); n > 0 && n <= archives && id == strconv.Itoa(n)+".jpg@96w_96h_1c.jpg" {
+			return "i1.hdslb.com"
+		}
+	}
+	if id, ok := strings.CutPrefix(path, "/bfs/live/new_room_cover/"); ok {
+		if n := number(strings.TrimSuffix(id, ".jpg@320w_180h_1c.jpg")); n > 0 && n <= 100 && id == strconv.Itoa(n)+".jpg@320w_180h_1c.jpg" {
 			return "i1.hdslb.com"
 		}
 	}
@@ -117,9 +134,14 @@ func host(path string) string {
 		return "www.bilibili.com"
 	case Generate, Poll:
 		return "passport.bilibili.com"
+	case LiveRecommend, LiveFollowing, LiveRoomInfo, LiveAnchorInfo, LivePlayInfo:
+		return "api.live.bilibili.com"
 	case "/part-1.mp4", "/part-2.mp4":
 		return "media.invalid"
 	default:
+		if strings.HasPrefix(path, "/live-stream/") {
+			return "media.invalid"
+		}
 		return "api.bilibili.com"
 	}
 }
@@ -242,7 +264,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if r.Referer() != "https://www.bilibili.com/" || r.UserAgent() == "" {
+	expectedReferer := "https://www.bilibili.com/"
+	if r.Host == "api.live.bilibili.com" {
+		expectedReferer = "https://live.bilibili.com/"
+	}
+	if r.Referer() != expectedReferer || r.UserAgent() == "" {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
@@ -282,6 +308,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		u.space(w, path, q, r.PostForm)
 	case Comments, CommentReplies, CommentLike, CommentAdd:
 		s.serveComments(w, path, q, r.PostForm, u)
+	case LiveRecommend, LiveFollowing, LiveRoomInfo, LiveAnchorInfo, LivePlayInfo:
+		s.serveLive(w, path, q, u)
 	case Following, CloudHistory, HistoryReport, WatchLater, FavoriteFolders, FavoriteVideos, WatchAdd, WatchDelete, WatchClear, FavoriteDeal,
 		HistorySearch, HistoryShadow, HistorySet, HistoryDelete, HistoryClear, FolderAdd, FolderEdit, FolderDelete, FavoriteMove, FavoriteCopy, FavoriteRemove, FavoriteClean:
 		if u == nil {
@@ -327,7 +355,7 @@ func (s *Server) authenticate(r *http.Request) (*user, int) {
 		}
 		delete(cookies, "buvid3")
 	}
-	if len(cookies) != 0 || u != nil && (path == Related || path == Fingerprint || r.Host != "api.bilibili.com") {
+	if len(cookies) != 0 || u != nil && (path == Related || path == Fingerprint || r.Host != "api.bilibili.com" && r.Host != "api.live.bilibili.com") {
 		return nil, -101
 	}
 	return u, 0

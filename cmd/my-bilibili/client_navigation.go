@@ -35,6 +35,16 @@ func (p navigationPlayer) SelectQuality(quality app.QualityID) error {
 	return p.Player.SelectQuality(quality)
 }
 
+func (p navigationPlayer) SelectLine(line app.LineID) error {
+	p.before()
+	return p.Player.SelectLine(line)
+}
+
+func (p navigationPlayer) RefreshLive() error {
+	p.before()
+	return p.Player.RefreshLive()
+}
+
 func (p navigationPlayer) NextPart() error {
 	p.before()
 	return p.Player.NextPart()
@@ -102,6 +112,10 @@ func (a *clientApplication) wireShell() {
 		a.shell.LibraryAction = a.libraryAction
 		a.shell.LibraryRouteChanged = func() {
 			a.syncLibrary(a.core.group)
+		}
+		a.shell.LiveAction = a.liveAction
+		a.shell.LiveRouteChanged = func() {
+			a.syncLive(a.core.group)
 		}
 	}
 	a.shell.Suspend = func(id desktop.NavigationID, pane desktop.TemporaryPane) {

@@ -42,11 +42,25 @@ const (
 	Closed  State = "closed"
 )
 
+type StreamFormat string
+
+const (
+	FormatDefault StreamFormat = ""
+	FormatFLV     StreamFormat = "flv"
+	FormatHLS     StreamFormat = "hls"
+)
+
+func (f StreamFormat) Valid() bool {
+	return f == FormatDefault || f == FormatFLV || f == FormatHLS
+}
+
 type Input struct {
 	FilePath string
 	URL      string
 	AudioURL string
 	Headers  map[string]string
+	Live     bool
+	Format   StreamFormat
 }
 
 func clean(s string) bool {
@@ -93,7 +107,10 @@ func headerName(s string) bool {
 }
 
 func (in Input) Validate() error {
-	if (in.FilePath == "") == (in.URL == "") || len(in.FilePath) > 4096 || !clean(in.FilePath) {
+	if (in.FilePath == "") == (in.URL == "") || len(in.FilePath) > 4096 || !clean(in.FilePath) || !in.Format.Valid() {
+		return Invalid
+	}
+	if in.Live && in.AudioURL != "" {
 		return Invalid
 	}
 	if in.URL != "" && !loopback(in.URL) || in.AudioURL != "" && (in.URL == "" || !loopback(in.AudioURL)) {

@@ -1,6 +1,9 @@
 package app
 
-import "my-bilibili/internal/catalog"
+import (
+	"my-bilibili/internal/catalog"
+	"my-bilibili/internal/playback"
+)
 
 type completion uint8
 
@@ -15,6 +18,9 @@ func (s *Session) SetModes(modes PlaybackModes) error {
 	if err := s.active(); err != nil {
 		return err
 	}
+	if s.video.IsLive() {
+		return playback.Unsupported
+	}
 	s.settings.Modes = modes
 	s.edits |= EditedModes
 	s.completion = stop
@@ -24,7 +30,7 @@ func (s *Session) SetModes(modes PlaybackModes) error {
 // Arm only when playing intent crosses EOF. Repeated native EOF samples
 // cannot restart a canceled transition or retry a failed selection.
 func (s *Session) onEnd() completion {
-	if s.pending != nil || s.selected != s.playback || s.selectionError != catalog.None ||
+	if s.video.IsLive() || s.pending != nil || s.selected != s.playback || s.selectionError != catalog.None ||
 		s.resume.active || s.initializing || !s.hasInput {
 		return stop
 	}

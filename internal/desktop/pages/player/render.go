@@ -113,6 +113,7 @@ func (v *View) render(window *gui.Context, width, height float32, shortcuts func
 	v.controlsHeld = false
 	v.partsOpen, v.speedOpen = gui.NewSignal(false), gui.NewSignal(false)
 	v.danmakuOpen, v.qualityOpen = gui.NewSignal(false), gui.NewSignal(false)
+	v.lineOpen = gui.NewSignal(false)
 	v.modeOpen = gui.NewSignal(false)
 	v.engagementDialog = gui.NewSignal(catalog.EngagementAction(0))
 	v.seek = sliderState{value: gui.NewSignal(seekSample(state))}
@@ -157,12 +158,13 @@ func (v *View) render(window *gui.Context, width, height float32, shortcuts func
 		mount.progress = basic.TheaterProgress(v.theater, func() bool { return mount.current.Get().theater })
 		mount.expanded = gui.Rect{W: width, H: height}
 	}
-	type layout struct{ full, real, theater, trailing bool }
+	type layout struct{ full, real, theater, trailing, live bool }
 	gui.DynamicOn(func() layout {
 		frame := mount.current.Get()
-		return layout{frame.full, frame.real, frame.theater, frame.real && !frame.full && v.wide && (v.Panel != nil || len(frame.Video.Parts) > 1)}
+		live := frame.Video.IsLive()
+		return layout{frame.full, frame.real, frame.theater, frame.real && !frame.full && !live && v.wide && (v.Panel != nil || len(frame.Video.Parts) > 1), live}
 	}, func(page layout) {
-		mount.inline = inlinePicture(width, height, page.trailing, v.Panel != nil)
+		mount.inline = inlinePicture(width, height, page.trailing, v.Panel != nil && !page.live)
 		// The wide page scrolls the picture with the description. The
 		// compact page scrolls only the details below the picture.
 		if page.trailing && v.Panel != nil && v.Panel.trailing && v.Panel.pageScroll != nil {
@@ -173,11 +175,11 @@ func (v *View) render(window *gui.Context, width, height float32, shortcuts func
 			v.player(width, height, true, true)
 		case page.theater:
 			gui.Show(func() bool { return mount.progress() < 1 }, func() {
-				v.realPage(width, height, page.trailing)
+				v.realPage(width, height, page.trailing, page.live)
 			})
 			v.player(width, height, false, true)
 		case page.real:
-			v.realPage(width, height, page.trailing)
+			v.realPage(width, height, page.trailing, page.live)
 		default:
 			v.previewPage(width, height)
 		}
@@ -247,6 +249,9 @@ func (v *View) Refresh() {
 	}
 	if !v.RealContent || !qualityReady(state) || state.PlaybackPart != v.qualityPart || state.Playback.Generation != v.generation {
 		v.qualityOpen.Set(false)
+	}
+	if !v.RealContent || !lineReady(state) || state.PlaybackPart != v.qualityPart || state.Playback.Generation != v.generation {
+		v.lineOpen.Set(false)
 	}
 	if state.Playback.Duration != previous.Playback.Duration || state.Playback.Generation != v.generation ||
 		state.PlaybackPart != v.qualityPart || !seekable(state) {

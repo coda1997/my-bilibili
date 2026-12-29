@@ -18,7 +18,7 @@ type watchRead struct {
 func (r *watchRead) finished() bool { return r.done == nil || channelDone(r.done) }
 
 func (a *clientApplication) syncWatch(g *clientScope, v *clientVideo, state app.State) {
-	if a.backend.verify != nil || state.DetailPhase != app.DetailReady || v.retiring {
+	if a.backend.verify != nil || v.live || state.Video.IsLive() || state.DetailPhase != app.DetailReady || v.retiring {
 		return
 	}
 	panel := v.player.Panel
@@ -114,7 +114,7 @@ func (c *clientCore) currentVisit(v *clientVideo) navigationRequest {
 }
 
 func (a *clientApplication) watchPanel(g *clientScope, v *clientVideo) *playerview.WatchPanel {
-	if a.backend.verify != nil {
+	if a.backend.verify != nil || v.live {
 		return nil
 	}
 	return &playerview.WatchPanel{

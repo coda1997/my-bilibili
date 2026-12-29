@@ -18,7 +18,7 @@ type requestSpec struct {
 
 func routeRequest(route Route, input url.Values, json bool) (requestSpec, error) {
 	r := requestSpec{params: make(url.Values), limit: jsonLimit}
-	if route < Nav || route > CreatorVideos || json == (route == DanmakuView || route == DanmakuSegment) {
+	if route < Nav || route > LivePlayInfo || json == (route == DanmakuView || route == DanmakuSegment) {
 		return r, catalog.Invalid
 	}
 	for key, values := range input {
@@ -146,6 +146,29 @@ func routeRequest(route Route, input url.Values, json bool) (requestSpec, error)
 		ps, err := strconv.ParseUint(r.params.Get("ps"), 10, 8)
 		valid = err == nil && decimal(r.params.Get("ps"), false, 8) && ps <= 18 &&
 			positiveUint64(r.params.Get("fresh_idx")) && r.params.Get("fresh_idx_1h") == r.params.Get("fresh_idx")
+	case LiveRecommend:
+		r.path = "/xlive/web-interface/v1/webMain/getMoreRecList"
+		allowed = []string{"platform"}
+		constants["platform"] = "web"
+	case LiveFollowing:
+		r.path = "/xlive/web-ucenter/user/following"
+		allowed = []string{"page", "page_size", "ignoreRecord", "hit_ab"}
+		constants["page_size"], constants["ignoreRecord"], constants["hit_ab"] = "10", "1", "true"
+		valid = decimal(r.params.Get("page"), false, 31)
+	case LiveRoomInfo:
+		r.path = "/room/v1/Room/get_info"
+		allowed = []string{"room_id"}
+		valid = decimal(r.params.Get("room_id"), false, 63)
+	case LiveAnchorInfo:
+		r.path = "/live_user/v1/UserInfo/get_anchor_in_room"
+		allowed = []string{"roomid"}
+		valid = decimal(r.params.Get("roomid"), false, 63)
+	case LivePlayInfo:
+		r.path = "/xlive/web-room/v2/index/getRoomPlayInfo"
+		allowed = []string{"room_id", "protocol", "format", "codec", "qn", "platform", "ptype", "dolby", "panorama"}
+		constants["protocol"], constants["format"], constants["codec"] = "0,1", "0,1,2", "0,1"
+		constants["platform"], constants["ptype"], constants["dolby"], constants["panorama"] = "web", "8", "5", "1"
+		valid = decimal(r.params.Get("room_id"), false, 63) && decimal(r.params.Get("qn"), false, 31)
 	}
 	if !valid {
 		return r, catalog.Invalid
@@ -217,6 +240,18 @@ func normalizeSearchParams(q url.Values) bool {
 			return false
 		}
 		options.Ascending = q.Get("order_sort") == "1"
+	case "live_room":
+		if q.Has("duration") || q.Has("tids") || q.Has("order_sort") {
+			return false
+		}
+		options.Live = true
+		if q.Has("order") {
+			if q.Get("order") == "" {
+				return false
+			}
+			options.Order = catalog.SearchOrder(q.Get("order"))
+		}
+		return options.Valid()
 	default:
 		return false
 	}

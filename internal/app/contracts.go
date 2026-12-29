@@ -32,9 +32,18 @@ type Quality struct {
 	Width, Height int
 }
 
+// LineID is an opaque live stream line choice (protocol/host). Empty selects default.
+type LineID string
+
+type StreamLine struct {
+	ID    LineID
+	Label string
+}
+
 type ResolveRequest struct {
 	Part    catalog.PartID
 	Quality QualityID
+	Line    LineID
 }
 
 // Resolution is a playable input for one part and the time it stops being
@@ -46,6 +55,8 @@ type Resolution struct {
 	ExpiresAt      time.Time
 	Quality        Quality
 	Qualities      []Quality
+	Line           StreamLine
+	Lines          []StreamLine
 	RefreshOnRetry bool
 }
 
@@ -84,6 +95,12 @@ type State struct {
 	PlaybackRetryError               catalog.Code
 	SelectedQuality, PlaybackQuality QualityID
 	Qualities                        []Quality
+	SelectedLine                     LineID       `json:"-"`
+	PlaybackLine                     LineID       `json:"-"`
+	Lines                            []StreamLine `json:"-"`
+	Reconnecting                     bool         `json:"-"`
+	ReconnectAttempt                 int          `json:"-"`
+	ReconnectExhausted               bool         `json:"-"`
 	Resuming                         bool
 	ResumeError                      catalog.Code
 	WatchSequence                    uint64
@@ -106,6 +123,8 @@ type Player interface {
 	RetryDetail() error
 	SelectPart(catalog.PartID) error
 	SelectQuality(QualityID) error
+	SelectLine(LineID) error
+	RefreshLive() error
 	NextPart() error
 	RetrySelection() error
 	RetryPlayback() error

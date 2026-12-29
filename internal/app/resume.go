@@ -47,6 +47,9 @@ func (s *Session) advanceReady(state playback.Snapshot) {
 	}
 	if s.initializing && ready {
 		s.initializing = false
+		if s.video.IsLive() {
+			s.clearReconnect()
+		}
 		if !s.resume.active && s.intent {
 			_ = s.command(playback.Command{Kind: playback.Play})
 		}

@@ -15,6 +15,7 @@ type Call struct {
 	Value   float64
 	Part    catalog.PartID
 	Quality app.QualityID
+	Line    app.LineID
 }
 type Player struct {
 	Current app.State
@@ -26,7 +27,12 @@ type Player struct {
 func (p *Player) State() app.State {
 	s := p.Current
 	s.Video.Parts = slices.Clone(s.Video.Parts)
+	if s.Video.Live != nil {
+		live := *s.Video.Live
+		s.Video.Live = &live
+	}
 	s.Qualities = slices.Clone(s.Qualities)
+	s.Lines = slices.Clone(s.Lines)
 	return s
 }
 func (p *Player) record(name string) error {
@@ -39,6 +45,11 @@ func (p *Player) SelectQuality(id app.QualityID) error {
 	p.Calls = append(p.Calls, Call{Name: "quality", Quality: id})
 	return p.Err
 }
+func (p *Player) SelectLine(id app.LineID) error {
+	p.Calls = append(p.Calls, Call{Name: "line", Line: id})
+	return p.Err
+}
+func (p *Player) RefreshLive() error { return p.record("refresh-live") }
 func (p *Player) SelectPart(id catalog.PartID) error {
 	p.Calls = append(p.Calls, Call{Name: "part", Part: id})
 	return p.Err

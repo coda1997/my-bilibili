@@ -71,6 +71,8 @@ func (v *Client) toolbar() gui.Element {
 				switch state.Get().pane.tab {
 				case feedTab:
 					return "为你推荐"
+				case liveTab:
+					return "直播"
 				case creatorTab:
 					return "UP 主空间"
 				case cloudTab:
@@ -82,7 +84,7 @@ func (v *Client) toolbar() gui.Element {
 				case followingTab, laterTab, favoritesTab:
 					return libraryTitle(state.Get().pane.tab)
 				default:
-					return "搜索视频与 UP 主"
+					return "搜索视频、UP 主与直播"
 				}
 			}).Style(basic.PageTitle)
 			basic.Spacer()
@@ -202,6 +204,9 @@ func (v *Client) sidebar(pane clientPane, height float32) {
 			}
 			if pane.recommendations {
 				item("client-recommendations", "推荐", basic.TVMark, feedTab)
+			}
+			if pane.live {
+				item("client-live", "直播", basic.LiveIcon, liveTab)
 			}
 			item("client-catalog", "视频搜索", basic.SearchIcon, catalogTab)
 			if v.LibraryAction != nil {

@@ -22,6 +22,8 @@ func search(w http.ResponseWriter, q url.Values) {
 		rows = searchVideos(q)
 	case "bili_user":
 		rows = searchCreators(q)
+	case "live_room":
+		rows = searchLiveRooms(q)
 	}
 	if rows == nil {
 		w.WriteHeader(http.StatusBadRequest)

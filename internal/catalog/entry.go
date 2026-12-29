@@ -49,8 +49,33 @@ func VideoURL(id VideoID, page int) (string, error) {
 	return link, nil
 }
 
-// ParseEntry accepts one identity or a canonical video URL. Tracking parameters
-// are discarded here and never become API query values or implicit searches.
+func positiveDecimalID(value string) (string, bool) {
+	if len(value) == 0 || len(value) > 19 {
+		return "", false
+	}
+	for _, c := range []byte(value) {
+		if c < '0' || c > '9' {
+			return "", false
+		}
+	}
+	id, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || id <= 0 {
+		return "", false
+	}
+	return strconv.FormatInt(id, 10), true
+}
+
+func liveEntry(text string) (Entry, bool) {
+	if strings.HasPrefix(text, "live:") {
+		if id, ok := positiveDecimalID(strings.TrimPrefix(text, "live:")); ok {
+			return Entry{Kind: LiveEntry, ID: id}, true
+		}
+	}
+	return Entry{}, false
+}
+
+// ParseEntry accepts one identity or a canonical video or live room URL.
+// Tracking parameters are discarded here and never become API query values or implicit searches.
 func ParseEntry(text string) (Entry, error) {
 	if len(text) > 2048 || !utf8.ValidString(text) {
 		return Entry{}, Invalid
@@ -62,6 +87,9 @@ func ParseEntry(text string) (Entry, error) {
 	if entry, ok := videoEntry(text); ok {
 		return entry, nil
 	}
+	if entry, ok := liveEntry(text); ok {
+		return entry, nil
+	}
 	u, err := url.Parse(text)
 	if err != nil {
 		return Entry{}, Invalid
@@ -69,7 +97,11 @@ func ParseEntry(text string) (Entry, error) {
 	if u.Scheme == "" && u.Host == "" {
 		return Entry{}, Invalid
 	}
-	if u.Scheme != "https" || !strings.EqualFold(u.Hostname(), "www.bilibili.com") {
+	if u.Scheme != "https" {
+		return Entry{}, Unsupported
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "www.bilibili.com" && host != "live.bilibili.com" {
 		return Entry{}, Unsupported
 	}
 	if u.User != nil || u.Opaque != "" || strings.Contains(text, "#") || u.RawPath != "" ||
@@ -77,6 +109,20 @@ func ParseEntry(text string) (Entry, error) {
 		return Entry{}, Invalid
 	}
 	path := strings.TrimSuffix(u.Path, "/")
+	if host == "live.bilibili.com" {
+		rawID, ok := strings.CutPrefix(path, "/")
+		if !ok || strings.Contains(rawID, "/") {
+			return Entry{}, Unsupported
+		}
+		id, ok := positiveDecimalID(rawID)
+		if !ok {
+			return Entry{}, Invalid
+		}
+		if _, err := url.ParseQuery(u.RawQuery); err != nil {
+			return Entry{}, Invalid
+		}
+		return Entry{Kind: LiveEntry, ID: id}, nil
+	}
 	if !strings.HasPrefix(path, "/video/") {
 		return Entry{}, Unsupported
 	}

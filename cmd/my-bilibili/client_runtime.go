@@ -242,7 +242,7 @@ func (a *clientApplication) idle() bool {
 	if a.verifier != nil || c.closing || g == nil || g.retiring || g.video != nil || c.pending != nil || c.retiring.Busy() {
 		return false
 	}
-	if c.account.Snapshot().Busy || g.saving != nil || g.engaging != nil || g.library.pending != nil || g.creator.busy() {
+	if c.account.Snapshot().Busy || g.saving != nil || g.engaging != nil || g.library.pending != nil || g.live.pending != nil || g.creator.busy() {
 		return false
 	}
 	return !g.browser.Busy() && (g.feed == nil || !g.feed.Busy()) && g.covers != nil && !g.covers.Busy()
@@ -309,6 +309,7 @@ func (a *clientApplication) syncViews() {
 	g := a.core.group
 	if a.core.closing || g == nil || g.retiring || g.scope.State().Closed {
 		a.shell.SetLibrary(browse.State{})
+		a.shell.SetLive(browse.LiveState{})
 		if a.scope != nil || a.core.closing {
 			if a.core.config.newFeed != nil {
 				a.publishFeed()
@@ -343,6 +344,7 @@ func (a *clientApplication) syncViews() {
 	a.finishEngagement(g)
 	a.syncCreator(g)
 	a.syncLibrary(g)
+	a.syncLive(g)
 	if request := a.core.lastRequest; request != nil && a.core.openError != catalog.None {
 		a.shell.OpenFailed(request.id, a.core.openError, true)
 		a.mounted = nil
@@ -385,7 +387,9 @@ func (a *clientApplication) syncViews() {
 		if a.newPictureWindow != nil {
 			v.player.PictureInPicture = func() { a.beginPicture(v, time.Now()) }
 		}
-		v.player.RetryDanmaku = a.core.RetryDanmaku
+		if !v.live {
+			v.player.RetryDanmaku = a.core.RetryDanmaku
+		}
 		v.player.OpenCreator = a.shell.OpenCreator
 		v.player.Panel = a.watchPanel(g, v)
 	}

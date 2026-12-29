@@ -44,6 +44,11 @@ type Session struct {
 	selectedQuality     QualityID
 	playbackQuality     QualityID
 	qualities           []Quality
+	selectedLine        LineID
+	playbackLine        LineID
+	lines               []StreamLine
+	selectionLine       LineID
+	reconnect           liveReconnectState
 	input               playback.Input
 	expiresAt           time.Time
 	hasInput            bool
@@ -122,7 +127,8 @@ func safeContentError(err error) catalog.Code {
 		case catalog.Invalid, catalog.Unsupported, catalog.Canceled, catalog.Timeout, catalog.Network,
 			catalog.InvalidResponse, catalog.Unavailable, catalog.Restricted, catalog.LoginRequired,
 			catalog.SessionExpired, catalog.VerificationRequired, catalog.RateLimited,
-			catalog.ServiceUnavailable, catalog.QualityUnavailable, catalog.Closed:
+			catalog.ServiceUnavailable, catalog.QualityUnavailable,
+			catalog.LiveOfflineCode, catalog.LiveRoundCode, catalog.Closed:
 			return content
 		}
 	}
@@ -147,14 +153,22 @@ func safeContentError(err error) catalog.Code {
 }
 
 func (s *Session) State() State {
+	reconnecting := s.reconnect.attempt > 0 && !s.reconnect.exhausted &&
+		(!s.reconnect.nextAt.IsZero() || s.pending != nil && s.pending.request.purpose == playbackRequest)
+	rate := s.settings.Rate
+	if s.video.IsLive() {
+		rate = 1
+	}
 	state := State{DetailPhase: s.detailPhase, DetailError: s.detailError, Video: cloneVideo(s.video),
 		SelectedPart: s.selected, PlaybackPart: s.playback, SelectionError: s.selectionError,
 		PlaybackRetryError: s.playbackRetryError, Playback: s.controller.Snapshot(),
 		SelectedQuality: s.selectedQuality, PlaybackQuality: s.playbackQuality, Qualities: cloneQualities(s.qualities),
+		SelectedLine: s.selectedLine, PlaybackLine: s.playbackLine, Lines: cloneLines(s.lines),
+		Reconnecting: reconnecting, ReconnectAttempt: s.reconnect.attempt, ReconnectExhausted: s.reconnect.exhausted,
 		Resuming: s.resume.active, ResumeError: s.resume.err, WatchSequence: s.watchSequence,
 		Seeking: s.seekGeneration != 0, SeekSequence: s.seekSequence,
 		Modes: s.settings.Modes, AwaitingNextVideo: s.completion == nextVideo,
-		DesiredPlaying: s.intent, Volume: s.settings.level(), Rate: s.settings.Rate}
+		DesiredPlaying: s.intent, Volume: s.settings.level(), Rate: rate}
 	if s.pending != nil && s.pending.request.purpose != detailRequest {
 		state.ResolvingPart, state.DesiredPlaying = s.pending.request.part, s.pending.intent
 	}
@@ -253,11 +267,11 @@ func (s *Session) submit(purpose sourcePurpose, part catalog.PartID, intent bool
 func (s *Session) submitTarget(purpose sourcePurpose, target ResolveRequest, intent bool, startAt time.Duration, newWatch bool) {
 	s.completion = stop
 	s.retireRequest()
-	if purpose == selectionRequest {
+	if purpose == selectionRequest && !s.video.IsLive() {
 		target.Quality = s.settings.Quality
 	}
 	ctx, cancel := s.requestContext(s.ctx, sourceTimeout)
-	request := sourceRequest{generation: s.sourceGeneration, purpose: purpose, part: target.Part, quality: target.Quality, ctx: ctx}
+	request := sourceRequest{generation: s.sourceGeneration, purpose: purpose, part: target.Part, quality: target.Quality, line: target.Line, ctx: ctx}
 	s.pending = &sourceAttempt{request: request, cancel: cancel, intent: intent, startAt: startAt, newWatch: newWatch}
 	// There is one UI-thread producer. retireRequest emptied this capacity-one
 	// mailbox, and the worker can only remove from it. Submission cannot wait.
@@ -333,7 +347,7 @@ func (s *Session) reopen(intent, newWatch, fromZero bool) error {
 		s.selectionError, s.selectionRetry = catalog.None, ""
 	}
 	startAt := s.ReplacementPosition()
-	if fromZero {
+	if fromZero || s.video.IsLive() {
 		startAt = 0
 	}
 	if s.usable(s.expiresAt) && !s.refreshOnRetry {
@@ -343,7 +357,7 @@ func (s *Session) reopen(intent, newWatch, fromZero bool) error {
 		}
 		return err
 	}
-	s.submitTarget(playbackRequest, ResolveRequest{Part: s.playback, Quality: s.playbackQuality}, intent, startAt, newWatch)
+	s.submitTarget(playbackRequest, ResolveRequest{Part: s.playback, Quality: s.playbackQuality, Line: s.playbackLine}, intent, startAt, newWatch)
 	return nil
 }
 
@@ -392,6 +406,9 @@ func (s *Session) NextPart() error {
 	if err := s.detailReady(); err != nil {
 		return err
 	}
+	if s.video.IsLive() {
+		return nil
+	}
 	i := s.partIndex(s.selected)
 	if i == len(s.video.Parts)-1 {
 		return nil
@@ -412,11 +429,11 @@ func (s *Session) RetrySelection() error {
 	if s.selectionRetry == "" {
 		return playback.Invalid
 	}
-	if s.selectionPurpose == qualityRequest && s.controller.Snapshot().State == playback.Ended {
+	if s.selectionPurpose == qualityRequest && !s.video.IsLive() && s.controller.Snapshot().State == playback.Ended {
 		return playback.Invalid
 	}
 	s.selectionError = catalog.None
-	s.submitTarget(s.selectionPurpose, ResolveRequest{Part: s.selectionRetry, Quality: s.selectionQuality}, s.selectionIntent, s.selectionStartAt, s.selectionNewWatch)
+	s.submitTarget(s.selectionPurpose, ResolveRequest{Part: s.selectionRetry, Quality: s.selectionQuality, Line: s.selectionLine}, s.selectionIntent, s.selectionStartAt, s.selectionNewWatch)
 	s.selectionRetry = ""
 	return nil
 }
@@ -437,6 +454,10 @@ func (s *Session) RetryPlayback() error {
 	s.playbackRetryError = catalog.None
 	if s.controller.Snapshot().State == playback.Loading {
 		return nil
+	}
+	if s.video.IsLive() {
+		s.clearReconnect()
+		return s.reopen(true, false, true)
 	}
 	return s.reopen(s.retryIntent, false, false)
 }
@@ -513,6 +534,9 @@ func (s *Session) Seek(position time.Duration) error {
 	if err := s.detailReady(); err != nil {
 		return err
 	}
+	if s.video.IsLive() {
+		return playback.Unsupported
+	}
 	state := s.controller.Snapshot()
 	if s.completion == nextVideo && position >= 0 && state.Duration > 0 {
 		s.submitTarget(playbackRequest, ResolveRequest{Part: s.playback, Quality: s.playbackQuality}, true, position, true)
@@ -552,6 +576,9 @@ func (s *Session) SetVolume(volume float64) error {
 }
 
 func (s *Session) SetRate(rate float64) error {
+	if s.video.IsLive() {
+		return playback.Unsupported
+	}
 	return s.setting(playback.Command{Kind: playback.Rate, Value: rate})
 }
 
@@ -605,7 +632,16 @@ func (s *Session) observeTerminal(state playback.Snapshot) {
 			s.resume.active, s.resume.err = false, safeContentError(state.Error)
 		}
 		s.intent, s.initializing = false, false
+		if s.video.IsLive() {
+			s.scheduleLiveReconnect(state.Generation)
+		}
 	case playback.Ended:
+		if s.video.IsLive() {
+			s.resume = resumeState{}
+			s.intent, s.retryIntent, s.initializing = false, false, false
+			s.scheduleLiveReconnect(state.Generation)
+			return
+		}
 		if s.intent {
 			s.completion = s.onEnd()
 		}
@@ -639,7 +675,7 @@ func (s *Session) failAttempt(attempt *sourceAttempt, code catalog.Code) {
 	case selectionRequest, qualityRequest:
 		s.selectionError = code
 		s.selectionRetry, s.selectionIntent = attempt.request.part, attempt.intent
-		s.selectionPurpose, s.selectionQuality = attempt.request.purpose, attempt.request.quality
+		s.selectionPurpose, s.selectionQuality, s.selectionLine = attempt.request.purpose, attempt.request.quality, attempt.request.line
 		s.selectionStartAt, s.selectionNewWatch = attempt.startAt, attempt.newWatch
 	}
 }
@@ -647,7 +683,8 @@ func (s *Session) failAttempt(attempt *sourceAttempt, code catalog.Code) {
 func (s *Session) matches(request sourceRequest) bool {
 	return !s.closed && sourceContextError(s.ctx) == nil && s.pending != nil &&
 		s.pending.request.generation == request.generation &&
-		s.pending.request.purpose == request.purpose && s.pending.request.part == request.part && s.pending.request.quality == request.quality
+		s.pending.request.purpose == request.purpose && s.pending.request.part == request.part &&
+		s.pending.request.quality == request.quality && s.pending.request.line == request.line
 }
 
 func (s *Session) accept(result sourceResult) {
@@ -673,6 +710,9 @@ func (s *Session) accept(result sourceResult) {
 			if err == nil {
 				err = validateQualities(result.resolution)
 			}
+			if err == nil {
+				err = validateLines(result.resolution)
+			}
 			if err == nil && result.request.purpose != selectionRequest && result.request.quality != "" && result.resolution.Quality.ID != result.request.quality {
 				err = catalog.QualityUnavailable
 			}
@@ -688,8 +728,15 @@ func (s *Session) accept(result sourceResult) {
 		err = requestErr
 	}
 	if err != nil {
-		s.failAttempt(attempt, safeContentError(err))
+		code := safeContentError(err)
 		s.retireRequest()
+		if result.request.purpose != detailRequest && s.handleLiveStatusError(code) {
+			return
+		}
+		s.failAttempt(attempt, code)
+		if s.video.IsLive() && result.request.purpose == playbackRequest && s.reconnect.attempt > 0 {
+			s.scheduleLiveReconnect(0)
+		}
 		return
 	}
 	s.retireRequest()
@@ -700,20 +747,27 @@ func (s *Session) accept(result sourceResult) {
 		return
 	}
 	if result.request.purpose == qualityRequest {
-		attempt.startAt = s.ReplacementPosition()
+		if s.video.IsLive() {
+			attempt.startAt = 0
+		} else {
+			attempt.startAt = s.ReplacementPosition()
+		}
 	}
 	before := s.controller.Snapshot().Generation
 	err = s.open(result.request.part, result.resolution.Input, result.resolution.ExpiresAt, attempt.intent, attempt.startAt, attempt.newWatch)
 	if s.controller.Snapshot().Generation != before {
 		s.playbackQuality = result.resolution.Quality.ID
-		if result.request.purpose == qualityRequest && err == nil {
+		s.playbackLine = result.resolution.Line.ID
+		if result.request.purpose == qualityRequest && err == nil && !s.video.IsLive() {
 			s.settings.Quality = s.playbackQuality
 			s.edits |= EditedQuality
 		}
 		s.qualities = cloneQualities(result.resolution.Qualities)
+		s.lines = cloneLines(result.resolution.Lines)
 		s.refreshOnRetry = result.resolution.RefreshOnRetry
 		if s.selected == s.playback {
 			s.selectedQuality = s.playbackQuality
+			s.selectedLine = s.playbackLine
 		}
 	}
 	if err != nil && !s.closed && (result.request.purpose == playbackRequest || s.controller.Snapshot().Generation == before) {
@@ -738,8 +792,12 @@ func (s *Session) Tick() {
 	// Its worker remains owned and prevents another concurrent source call.
 	if s.pending != nil {
 		if err := sourceContextError(s.pending.request.ctx); err != nil {
-			s.failAttempt(s.pending, safeContentError(err))
+			attempt := s.pending
 			s.retireRequest()
+			s.failAttempt(attempt, safeContentError(err))
+			if s.video.IsLive() && attempt.request.purpose == playbackRequest && s.reconnect.attempt > 0 {
+				s.scheduleLiveReconnect(0)
+			}
 		}
 	}
 	select {
@@ -747,6 +805,7 @@ func (s *Session) Tick() {
 		s.accept(result)
 	default:
 	}
+	s.tickLiveReconnect()
 	s.advanceReady(s.controller.Snapshot())
 	s.observeSeek(s.controller.Snapshot())
 }
@@ -757,6 +816,7 @@ func (s *Session) stopSource() {
 	}
 	s.closed = true
 	s.completion = stop
+	s.clearReconnect()
 	s.intent, s.retryIntent, s.initializing = false, false, false
 	s.resume = resumeState{}
 	s.selectionRetry = ""

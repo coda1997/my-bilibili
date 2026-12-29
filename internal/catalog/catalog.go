@@ -27,20 +27,27 @@ type Video struct {
 	Title, Creator, Description string
 	CoverID, AvatarID           string
 	Parts                       []Part
+	Live                        *LiveInfo `json:"-"`
 }
+
+func (v Video) IsLive() bool { return v.Live != nil }
 
 // ValidateVideo establishes the shared plain catalog invariants. Adapters also
 // validate service-specific identity and part membership before conversion.
 func ValidateVideo(video Video) error {
 	if !nonemptyIdentity(string(video.ID)) || !boundedText(video.Title, 1, 512) ||
 		!boundedText(video.Creator, 1, 256) || !boundedText(video.Description, 0, 65536) ||
-		!plainText(video.CoverID) || !plainText(video.AvatarID) || len(video.Parts) == 0 || len(video.Parts) > 1000 {
+		!plainText(video.CoverID) || !plainText(video.AvatarID) || len(video.Parts) == 0 || len(video.Parts) > 1000 ||
+		!validLiveInfo(video.Live) {
+		return Invalid
+	}
+	if video.IsLive() && len(video.Parts) != 1 {
 		return Invalid
 	}
 	seen := make(map[PartID]bool, len(video.Parts))
 	for _, part := range video.Parts {
 		if !nonemptyIdentity(string(part.ID)) || seen[part.ID] || !boundedText(part.Title, 1, 512) ||
-			part.Duration <= 0 || part.Duration > 7*24*time.Hour {
+			part.Duration < 0 || (!video.IsLive() && part.Duration == 0) || part.Duration > 7*24*time.Hour {
 			return Invalid
 		}
 		seen[part.ID] = true

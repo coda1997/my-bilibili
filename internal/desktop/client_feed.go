@@ -42,6 +42,8 @@ func (v *Client) VisibleCoverIDs() []string {
 	switch v.tab {
 	case feedTab:
 		return v.feed.VisibleCoverIDs()
+	case liveTab:
+		return v.live.VisibleCoverIDs()
 	case creatorTab:
 		return v.creator.view.VisibleCoverIDs()
 	case followingTab, cloudTab, laterTab, favoritesTab:
@@ -65,6 +67,8 @@ func (v *Client) NearbyCoverIDs() []string {
 	switch v.tab {
 	case feedTab:
 		return v.feed.NearbyCoverIDs()
+	case liveTab:
+		return v.live.NearbyCoverIDs()
 	case creatorTab:
 		return v.creator.view.NearbyCoverIDs()
 	case followingTab, cloudTab, laterTab, favoritesTab:

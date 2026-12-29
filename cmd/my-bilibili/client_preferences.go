@@ -52,11 +52,15 @@ func (p *clientPreferences) capture(v *clientVideo) {
 	if v == nil || v.retiring {
 		return
 	}
-	next := app.Preferences{Playback: v.session.Settings(), Danmaku: v.overlay.Settings()}
+	danmakuSettings := p.current.Danmaku
+	if v.overlay != nil {
+		danmakuSettings = v.overlay.Settings()
+	}
+	next := app.Preferences{Playback: v.session.Settings(), Danmaku: danmakuSettings}
 	edits := p.edits
 	if p.loaded != nil {
 		edits |= v.session.SettingsEdits()
-		if next.Danmaku != p.current.Danmaku {
+		if v.overlay != nil && next.Danmaku != p.current.Danmaku {
 			edits |= app.EditedDanmaku
 		}
 	}
@@ -90,8 +94,10 @@ func (c *clientCore) syncPreferences() {
 			if err := v.session.RestoreSettings(settings.Playback); err != nil {
 				log.Print("Could not apply playback preferences")
 			}
-			if err := v.overlay.Configure(settings.Danmaku); err != nil {
-				log.Print("Could not apply danmaku preferences")
+			if v.overlay != nil {
+				if err := v.overlay.Configure(settings.Danmaku); err != nil {
+					log.Print("Could not apply danmaku preferences")
+				}
 			}
 		}
 	default:

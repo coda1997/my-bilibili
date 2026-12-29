@@ -1,7 +1,9 @@
 package player
 
 import (
+	"fmt"
 	"math"
+	"strings"
 
 	"github.com/egoist/mygo/style"
 	gui "github.com/egoist/mygo/ui"
@@ -12,6 +14,7 @@ import (
 	"my-bilibili/internal/desktop/components/navigation"
 	"my-bilibili/internal/desktop/components/video"
 	"my-bilibili/internal/desktop/design/basic"
+	"my-bilibili/internal/desktop/format"
 )
 
 // WatchPanel is scoped to one video. The composition root observes the chosen
@@ -154,7 +157,7 @@ func (layout watchLayout) render(width, height float32, trailing bool) gui.Eleme
 	return page
 }
 
-func (v *View) realPage(width, height float32, trailing bool) {
+func (v *View) realPage(width, height float32, trailing, live bool) {
 	current := v.mount.current
 	layout := watchLayout{
 		progress: v.mount.progress,
@@ -175,7 +178,7 @@ func (v *View) realPage(width, height float32, trailing bool) {
 			})
 		},
 	}
-	if v.Panel != nil || trailing {
+	if !live && (v.Panel != nil || trailing) {
 		layout.panel = func(w, h float32) {
 			gui.DynamicOn(func() int {
 				frame := current.Get()
@@ -198,7 +201,7 @@ func (v *View) realPage(width, height float32, trailing bool) {
 			})
 		}
 	}
-	if panel := v.Panel; panel != nil && (panel.pageScroll == nil || panel.trailing != trailing) {
+	if panel := v.Panel; !live && panel != nil && (panel.pageScroll == nil || panel.trailing != trailing) {
 		if panel.pageScroll != nil && !panel.trailing {
 			panel.inlinePageY[panel.ShowComments] = basic.ScrollOffset(panel.pageScroll)
 		}
@@ -216,7 +219,7 @@ func (v *View) realPage(width, height float32, trailing bool) {
 		}
 	}
 	page := layout.render(width, height, trailing)
-	if v.Panel != nil {
+	if !live && v.Panel != nil {
 		v.Panel.page = page
 		page.TrackScroll(v.Panel.pageScroll)
 		basic.ScrollEdge(page, v.Panel.pageScroll)
@@ -231,6 +234,38 @@ func (v *View) realPage(width, height float32, trailing bool) {
 	}
 }
 
+func liveMetadata(info *catalog.LiveInfo) string {
+	if info == nil {
+		return ""
+	}
+	parts := []string{liveStatusText(info.Status)}
+	area := info.AreaName
+	if info.ParentAreaName != "" && info.ParentAreaName != info.AreaName {
+		if area != "" {
+			area = info.ParentAreaName + " · " + area
+		} else {
+			area = info.ParentAreaName
+		}
+	}
+	if area != "" {
+		parts = append(parts, area)
+	}
+	if info.RoomID > 0 {
+		roomText := fmt.Sprintf("房间 %d", info.RoomID)
+		if info.ShortID > 0 && info.ShortID != info.RoomID {
+			roomText += fmt.Sprintf("（短号 %d）", info.ShortID)
+		}
+		parts = append(parts, roomText)
+	}
+	if info.Online > 0 {
+		parts = append(parts, format.ShortCount(info.Online)+" 人气")
+	}
+	if info.Attention > 0 {
+		parts = append(parts, format.ShortCount(info.Attention)+" 关注")
+	}
+	return strings.Join(parts, " · ")
+}
+
 func (v *View) videoInfo(width float32) {
 	mount := v.mount
 	current := mount.current
@@ -241,10 +276,15 @@ func (v *View) videoInfo(width float32) {
 		return current.Get().Video.Title
 	}).Key("video-title").Style(style.Width(width),
 		basic.PageTitle, style.MaxLines(2)).TooltipTruncated()
+	live := current.Peek().Video.IsLive()
+	if live {
+		basic.Text(func() string { return liveMetadata(current.Get().Video.Live) }).Key("live-room-meta").
+			Style(style.Width(width), basic.Secondary)
+	}
 	inline := width >= 740
 	gui.Row().Style(style.Width(width), style.Gap(10), style.Align(style.Center)).Children(func() {
 		authorWidth := width
-		if v.actions != nil {
+		if !live && v.actions != nil {
 			authorWidth -= 190
 		}
 		type author struct {
@@ -255,11 +295,13 @@ func (v *View) videoInfo(width float32) {
 		gui.DynamicOn(func() author {
 			frame := current.Get()
 			video := frame.Video
-			return author{video.CreatorID, video.Creator, video.AvatarID, inline && frame.canEngage}
+			return author{video.CreatorID, video.Creator, video.AvatarID, !live && inline && frame.canEngage}
 		}, func(up author) {
 			var images creator.Avatars
 			if v.Panel != nil {
 				images = v.Panel.Covers
+			} else if v.opening.Images != nil {
+				images, _ = v.opening.Images.(creator.Avatars)
 			}
 			available := authorWidth
 			if up.engagement {
@@ -267,25 +309,31 @@ func (v *View) videoInfo(width float32) {
 			}
 			byline(images, up.name, up.avatar, up.id, v.OpenCreator, available)
 		})
-		if v.actions != nil || inline {
+		if !live && (v.actions != nil || inline) {
 			basic.Spacer()
 		}
-		if inline {
+		if !live && inline {
 			gui.Show(func() bool { return current.Get().canEngage }, func() { v.engagementControls(420) })
 		}
-		if v.actions != nil {
+		if !live && v.actions != nil {
 			gui.DynamicOn(func() video.SaveControls {
 				item := current.Get().Video
 				return video.SaveControls{Video: item.ID, Title: item.Title, FavoriteCount: shortCount(item.Stats.Favorites)}
 			}, v.actions.SaveButtons)
 		}
 	})
-	if !inline {
+	if !live && !inline {
 		gui.Show(func() bool { return current.Get().canEngage }, func() { v.engagementControls(width) })
 	}
-	v.engagementFeedback(width)
+	if !live {
+		v.engagementFeedback(width)
+	}
 	gui.Show(func() bool { return current.Get().Video.Description != "" }, func() {
-		basic.Text("视频详情").Style(basic.Headline)
+		heading := "视频详情"
+		if live {
+			heading = "直播间公告"
+		}
+		basic.Text(heading).Style(basic.Headline)
 		basic.Text(func() string { return current.Get().Video.Description }).Key("video-description").Style(style.Width(width), basic.Secondary).Selectable()
 	})
 }

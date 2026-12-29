@@ -25,6 +25,22 @@ func OpeningPage(width, height float32, opening video.Opening, status func()) {
 	layout.render(width, height, width >= 1000)
 }
 
+// LiveOpeningPage precedes a live session without mounting a VOD side panel.
+func LiveOpeningPage(width, height float32, opening video.Opening, status func()) {
+	layout := watchLayout{
+		picture: func(w, h float32) {
+			gui.Box().Key("client-detail-state").Role(gui.RoleGroup).Label("直播画面").
+				Style(style.Width(w), style.Height(h), basic.VideoBackground, basic.VideoClip).Children(func() {
+				poster(opening, w, h, nil)
+				gui.Column().Style(style.Position(style.Absolute), style.Left(18), style.Top(18),
+					style.Gap(7), style.Align(style.Start)).Children(status)
+			})
+		},
+		info: func(w float32) { openingInfo(opening, w) },
+	}
+	layout.render(width, height, false)
+}
+
 // Keep the native surface mounted under the poster. Only subscribe to cached
 // pixels until this visit has painted its first picture.
 func poster(opening video.Opening, width, height float32, current *gui.Signal[playerPresentation]) {

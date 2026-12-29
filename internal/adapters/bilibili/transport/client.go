@@ -21,6 +21,7 @@ const jsonLimit = 1 << 20
 const segmentLimit = 4 << 20
 const concurrencyLimit = 4
 const publicReferer = "https://www.bilibili.com/"
+const liveReferer = "https://live.bilibili.com/"
 const publicUserAgent = "my-bilibili-p0/1"
 
 type SessionState struct {
@@ -54,12 +55,19 @@ const (
 	CreatorInfo
 	CreatorStats
 	CreatorVideos
+	LiveRecommend
+	LiveFollowing
+	LiveRoomInfo
+	LiveAnchorInfo
+	LivePlayInfo
 )
 
 func (r Route) library() bool { return r >= LibraryAccount && r <= Relation }
 
+func (r Route) liveRoute() bool { return r >= LiveRecommend && r <= LivePlayInfo }
+
 func (r Route) scopedRead() bool {
-	return r.library() || r == CommentPage || r == CommentReplies || r >= CreatorInfo && r <= CreatorVideos
+	return r.library() || r == CommentPage || r == CommentReplies || r >= CreatorInfo && r <= CreatorVideos || r == LiveFollowing
 }
 
 type Client struct {
@@ -300,7 +308,7 @@ func (s *Scope) get(parent context.Context, route Route, params url.Values, json
 	if err := s.check(ctx); err != nil {
 		return nil, err
 	}
-	if (route == DanmakuView || route.library()) && s.epoch == 0 {
+	if (route == DanmakuView || route.library() || route == LiveFollowing) && s.epoch == 0 {
 		return nil, catalog.LoginRequired
 	}
 	if route == Recommendations {
@@ -328,10 +336,15 @@ func (s *Scope) get(parent context.Context, route Route, params url.Values, json
 		query = sign(request.params, keys.mixin, now.Unix())
 	}
 	options := requestOptions{browser: request.needs&browserPreparation != 0, credentials: route != Related && route != Comments, feed: route.scopedRead()}
+	origin := "https://api.bilibili.com"
+	if route.liveRoute() {
+		origin = "https://api.live.bilibili.com"
+		options.referer = liveReferer
+	}
 	if route == Recommendations {
 		options = requestOptions{feed: true, credentials: s.epoch != 0, anonymousFeed: s.epoch == 0}
 	}
-	body, _, err := s.request(ctx, "https://api.bilibili.com"+request.path, query, request.limit, options)
+	body, _, err := s.request(ctx, origin+request.path, query, request.limit, options)
 	if err != nil {
 		return nil, err
 	}

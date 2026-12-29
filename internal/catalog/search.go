@@ -9,13 +9,15 @@ const (
 	ByFavorites SearchOrder = "stow"
 	ByFans      SearchOrder = "fans"
 	ByLevel     SearchOrder = "level"
+	ByOnline    SearchOrder = "online"
+	ByLiveTime  SearchOrder = "live_time"
 )
 
 // The zero value searches all videos by relevance.
 type SearchOptions struct {
-	Creators, Ascending bool
-	Order               SearchOrder
-	Duration, Category  int
+	Creators, Live, Ascending bool
+	Order                     SearchOrder
+	Duration, Category        int
 }
 
 type SearchCategory struct {
@@ -33,9 +35,16 @@ func SearchCategories() []SearchCategory {
 }
 
 func (o SearchOptions) Valid() bool {
+	if o.Creators && o.Live {
+		return false
+	}
 	if o.Creators {
 		return o.Duration == 0 && o.Category == 0 &&
 			(o.Order == "" && !o.Ascending || o.Order == ByFans || o.Order == ByLevel)
+	}
+	if o.Live {
+		return o.Duration == 0 && o.Category == 0 && !o.Ascending &&
+			(o.Order == "" || o.Order == ByOnline || o.Order == ByLiveTime)
 	}
 	if o.Ascending || o.Duration < 0 || o.Duration > 4 {
 		return false

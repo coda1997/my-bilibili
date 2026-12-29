@@ -11,9 +11,10 @@ type EntryKind uint8
 const (
 	BVEntry EntryKind = iota + 1
 	AVEntry
+	LiveEntry
 )
 
-// Entry is a locally parsed video identity. Page zero selects the first part.
+// Entry is a locally parsed video or live room identity. Page zero selects the first part.
 type Entry struct {
 	Kind EntryKind
 	ID   string
@@ -44,6 +45,8 @@ const (
 	RateLimited          Code = "rate-limited"
 	ServiceUnavailable   Code = "service-unavailable"
 	QualityUnavailable   Code = "quality-unavailable"
+	LiveOfflineCode      Code = "live-offline"
+	LiveRoundCode        Code = "live-round"
 	Closed               Code = "closed"
 )
 
@@ -60,7 +63,8 @@ func FailureCode(err error) Code {
 	if errors.As(err, &code) {
 		switch code {
 		case Invalid, Unsupported, Canceled, Timeout, Network, InvalidResponse, Unavailable, Restricted,
-			LoginRequired, SessionExpired, VerificationRequired, RateLimited, ServiceUnavailable, QualityUnavailable, Closed,
+			LoginRequired, SessionExpired, VerificationRequired, RateLimited, ServiceUnavailable, QualityUnavailable,
+			LiveOfflineCode, LiveRoundCode, Closed,
 			AlreadyLiked, NotLiked, CoinLimit, InsufficientCoins, OwnVideo, AlreadyTripled:
 			return code
 		}
@@ -80,6 +84,7 @@ type Page struct {
 	Number, TotalPages, TotalResults int
 	Videos                           []Summary
 	Creators                         []Creator
+	LiveRooms                        []LiveRoom
 }
 
 type SearchSource interface {
@@ -121,6 +126,7 @@ type SearchState struct {
 	Generation                     uint64
 	Results                        []Summary
 	Creators                       []Creator
+	LiveRooms                      []LiveRoom
 	Page, TotalPages, TotalResults int
 	LoadingMore, AtLimit           bool
 	Error                          Code
